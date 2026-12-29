@@ -59,8 +59,9 @@ except ImportError:  # zero-dependency fallback
     from . import miniyaml as yaml  # type: ignore
 
 ACTIONS = ("long", "short", "flat", "hold")
-#: What ``inputs:`` may name (kept in step with ``inputs.NAMES``).
-INPUT_NAMES = ("funding", "open_interest")
+#: What ``inputs:`` may name (kept in step with ``inputs.NAMES``). ``market_open`` is worked out from
+#: the market's own hours (``sessions.py``) and is never missing.
+INPUT_NAMES = ("funding", "open_interest", "market_open")
 MODES = ("algo",)
 TIMEFRAME_RE = re.compile(r"^\d+[mhdw]$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -446,7 +447,7 @@ def load_strategy(folder: Path) -> Strategy:
         event_pause=events.own(meta.get("event_pause")),
         built_from=built_from,
         inputs=list(meta.get("inputs") or []),
-        warnings=built_from_warnings(built_from),
+        warnings=built_from_warnings(built_from) + _hours_warnings(folder, meta.get("inputs")),
         case_against=case_against.read(body),
     )
 
@@ -479,6 +480,20 @@ def built_from_warnings(built_from: List[str]) -> List[str]:
     if unknown:
         return [f"built_from: the Library has no item called {', '.join(repr(u) for u in unknown)}"]
     return []
+
+
+def _hours_warnings(folder: Path, inputs: Any) -> List[str]:
+    """``atr_active`` without the ``market_open`` input is a plain ATR, silently: say so."""
+    if "market_open" in (inputs or []):
+        return []
+    try:
+        code = (folder / "signal.py").read_text()
+    except (OSError, UnicodeDecodeError):
+        return []
+    if "atr_active" not in code:
+        return []
+    return ["signal.py uses atr_active, but strategy.md does not list market_open under inputs:, so "
+            "closed candles are not left out and it is a plain ATR"]
 
 
 def validate_meta(meta: dict, folder: Path) -> List[str]:

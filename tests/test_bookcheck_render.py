@@ -20,6 +20,12 @@ def _module(name):
     return re.sub(r"^export ", "", src, flags=re.M)
 
 
+def _state(*names):
+    """Lines of state.js as they are, so what these tests see over the link is what the page does."""
+    src = _module("state").splitlines()
+    return "\n".join(next(x for x in src if x.startswith(f"const {n} = ")) for n in names)
+
+
 def _fix(mode="off", **over):
     if mode != "off":
         book_check.set_rule({"mode": mode}, source="dashboard", page=True)
@@ -32,7 +38,8 @@ HARNESS = """
 const el = {innerHTML: ""};
 const document = {querySelector: () => el, addEventListener: () => {}, activeElement: null};
 __UTIL__
-const S = {data: {trading: {limits: {max_notional_usd: 5000, max_risk_per_trade_usd: 100}}}};
+const S = {remote: __REMOTE__, data: {trading: {limits: {max_notional_usd: 5000, max_risk_per_trade_usd: 100}}}};
+__STATE__
 const fmtUsd = (n, d = 2) => (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", {maximumFractionDigits: d});
 const itip = t => `<i>${esc(t)}</i>`, askConfirm = () => {}, getJSON = async () => ({}), post = async () => ({});
 __BC__
@@ -43,9 +50,10 @@ process.stdout.write(typeof out === "undefined" ? bcCard() : JSON.stringify(out)
 """
 
 
-def _run(fix, do=""):
+def _run(fix, do="", remote=None):
     js = (HARNESS.replace("__UTIL__", _module("util")).replace("__BC__", _module("bookcheck"))
-          .replace("__FIX__", json.dumps(fix)).replace("__DO__", do))
+          .replace("__FIX__", json.dumps(fix)).replace("__DO__", do)
+          .replace("__REMOTE__", json.dumps(remote)).replace("__STATE__", _state("remoteCan", "hereOnly")))
     r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     return r.stdout

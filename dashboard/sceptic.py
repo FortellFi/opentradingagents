@@ -225,10 +225,11 @@ def setting_status(loaded: Optional[Dict] = None) -> Dict:
             "choices": {"modes": list(MODES), "before": list(STEPS), "default": DEFAULT}}
 
 
-def needs_the_page(change: Dict) -> Optional[str]:
+def needs_the_page(change: Dict, old: Optional[Dict] = None) -> Optional[str]:
     """Why only the person may make this change, or None when it is as strict as now or stricter.
-    Raises ValueError for a change that is not a setting."""
-    old = load()
+    Raises ValueError for a change that is not a setting. ``old``: the setting it is compared with
+    (``load``), read now when not given."""
+    old = old or load()
     rule = validate({**old["rule"], **(change or {})})
     if old["problem"]:
         return (f"the sceptic setting in force cannot be read, so a stricter one cannot be told from a looser "
@@ -239,19 +240,22 @@ def needs_the_page(change: Dict) -> Optional[str]:
 
 def set_rule(change: Dict, source: str, page: bool = False) -> Dict:
     """Write the setting. ``page`` is the person on the dashboard page: only then may it loosen.
-    Raises ValueError and writes nothing on a refusal."""
+    Raises ValueError and writes nothing on a refusal. Read, judged and written as one step, so a
+    stricter setting saved at the same moment is never put back. Trading never waits for it: ``load``
+    takes no lock, and nothing that holds the deployments lock takes this one."""
     from . import versions
-    old = load()
-    rule = validate({**old["rule"], **(change or {})})
-    if rule["mode"] == "required" and not versions.enabled():
-        raise ValueError("required cannot go with the version lock off: every edit would run without a review. "
-                         "Switch the lock on first (opentradingagents version-lock --on).")
-    why = None if page else needs_the_page(change)
-    if why:
-        raise ValueError(why)
-    state.write_json(SETTING_FILE, {**rule, "set_by": source, "set_at": int(time.time())})
-    state.journal("sceptic_setting", old=old["rule"], new=rule, says=describe(rule), source=source,
-                  **({k: v for k, v in state.agent_tags().items() if k == "model"} if not page else {}))
+    with state.exclusive(SETTING_FILE):
+        old = load()
+        rule = validate({**old["rule"], **(change or {})})
+        if rule["mode"] == "required" and not versions.enabled():
+            raise ValueError("required cannot go with the version lock off: every edit would run without a review. "
+                             "Switch the lock on first (opentradingagents version-lock --on).")
+        why = None if page else needs_the_page(change, old)
+        if why:
+            raise ValueError(why)
+        state.write_json(SETTING_FILE, {**rule, "set_by": source, "set_at": int(time.time())})
+        state.journal("sceptic_setting", old=old["rule"], new=rule, says=describe(rule), source=source,
+                      **({k: v for k, v in state.agent_tags().items() if k == "model"} if not page else {}))
     return setting_status()
 
 

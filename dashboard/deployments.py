@@ -108,7 +108,7 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
     Its rules are copied first (``versions.save``) and the row stores their id, so an edit to
     the files later does not reach this row until it is switched. A copy that cannot be saved (a
     full disk) refuses the start before anything is written."""
-    from . import spec
+    from . import sessions, spec
     s = spec.get(strategy)                      # validates the name
     if s.is_universe:
         raise ValueError(universe_refusal(strategy))
@@ -137,7 +137,9 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
         # already on paper returned above and is never stopped by it.
         sceptic.may_start(strategy, symbol, "paper", fp)
         now = int(time.time())
-        entry = {**want, "since": now, **versions.lock_fields(fp, "start", now)}
+        entry = {**want, "since": now, **versions.lock_fields(fp, "start", now),
+                 # a stock that trades 24/7: what a stop at the US open costs, as set when this run started
+                 **sessions.paper_mark(s, symbol)}
         items.append(entry)
         _save(items)
     state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol,

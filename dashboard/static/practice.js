@@ -116,8 +116,9 @@ function prunOrder(o, fresh){
     isNum(o.leverage) ? [`Leverage`, `${o.leverage}x`] : null,
   ].filter(Boolean);
   const notional = isNum(o.notional_usd) ? ` <small>about ${esc(fmtUsd(o.notional_usd))}</small>` : "";
+  const note = o.size_note ? `<div class="prun-risk-sub">${esc(o.size_note)}</div>` : "";   // your own size settings
   return `<div class="prun-sec">${esc(title)}</div>
-    <div class="prun-order">${prunSide(o.side)} ${esc(fmtQtyPR(qty))} ${esc(baseOf(o.symbol))}${notional}</div>
+    <div class="prun-order">${prunSide(o.side)} ${esc(fmtQtyPR(qty))} ${esc(baseOf(o.symbol))}${notional}</div>${note}
     <div class="btv-pg prun-pg">${cells.map(([k, v]) =>
       `<div class="btv-pcell"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("")}</div>`;
 }

@@ -407,9 +407,20 @@ Watching is paper, so there is one command for both:
 ```
 $CLI promote <strategy> --symbol BTCUSDT --to paper   # start watching and forward-testing
 $CLI paper                                            # what every forward test has done
+$CLI paper <strategy> --symbol BTCUSDT                # one track, with its recent 7 and 30 day form
 $CLI stages                                           # which step each strategy is on
 $CLI discard <strategy> --symbol BTCUSDT              # the only way out
 ```
+
+`$CLI paper <strategy> --symbol ...` carries a `last_days` block: the last 7 and 30 days beside the
+long tested result, so you can see when one has stopped working. Each window names its kind
+(`real` live trades, else `paper`), with the trade count beside it; a strategy that trades live reads
+from its live trades on the account trading now. It never re-runs a backtest. `last_days.windows[].says`
+is the plain line; `last_days.says` sums it up. A window is marked `worse: true` only when its average
+result per trade is lower than the test's own trades would give by bad luck in all but 1 of 100
+draws. That takes at least 8 recent trades and 30 tested ones; with fewer it says it cannot tell. The
+mark is information only and switches nothing off. A short run or no closed trades in a window read as
+"running N days" or "no trades", not a zero.
 
 ### When a strategy has a news check
 
@@ -761,6 +772,8 @@ is set to trade on, else `execution.venue`, else the only connected venue. `--ve
 tests another one, and `--fee-bps` / `--slippage-bps` replace the numbers (0 runs free). The
 result's `costs` says what was charged and why. When `costs.assumed` is true no venue was known:
 say so, and ask where the user plans to trade before calling the result good.
+On a stock that trades 24/7, `costs.open_stop` is the extra loss of stops hit as the US market opens
+(up to 0.25 R each; `--open-stop-cost off` leaves it out). A run without it is not comparable with one that has it.
 Never present them as a promise.
 
 ## Share a result — including the ones that failed

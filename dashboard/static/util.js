@@ -91,6 +91,23 @@ export function copyWithFeedback(btn, text){
   } catch (e){ show(false); }
 }
 
+/* ── the real market behind a stock that trades 24/7 ─────────────────────────
+   One line in this device's own time zone, from the times the server sends with an open trade
+   (dashboard/sessions.py): "US market opens Mon 8:00 PM", "US market open now, closes Tue 2:30 AM",
+   "US market closed for Christmas, opens Mon 8:00 PM". Read against the clock here, so it turns at the
+   bell without a new read. Empty for a market with no hours (crypto, commodities, FX). */
+export function marketHoursText(h, at = Date.now()){
+  if (!h || !isNum(h.closes_at)) return "";
+  const m = h.market || "The market";
+  const clock = ms => { const d = new Date(ms);
+    return `${d.toLocaleDateString("en-US", {weekday: "short"})} ${d.toLocaleTimeString("en-US", {hour: "numeric", minute: "2-digit"}).replace(/\s/g, " ")}`; };
+  if (at >= h.closes_at) return `${m} closed`;
+  if (h.open || (isNum(h.opens_at) && at >= h.opens_at)) return `${m} open now, closes ${h.early_close ? "early " : ""}${clock(h.closes_at)}`;
+  if (!isNum(h.opens_at)) return "";
+  return h.holiday ? `${m} closed for ${h.holiday}, opens ${clock(h.opens_at)}` : `${m} opens ${clock(h.opens_at)}`;
+}
+export function marketHoursLine(h){ const t = marketHoursText(h); return t ? `<span class="mkth">${esc(t)}</span>` : ""; }
+
 /** Turn a raw venue/engine error into one short, plain sentence, never shown to the user as
  *  raw JSON or an HTTP method/path/status. Known codes map to fixed wording; otherwise we lift
  *  the venue's own "message"/"error" sentence out of any JSON body; otherwise a generic line.
@@ -110,6 +127,8 @@ export function friendlyError(text){
   const s = String(text == null ? "" : text).trim();
   if (!s) return "The order was refused";
   const low = s.toLowerCase();
+  // a site's certificate, already in plain words (certs.py): "as expired" there is no signal and no key
+  if (low.includes("security certificate")) return s.replace(/\.$/, "");
   if (low.includes("tier_limit") || low.includes("more margin") || low.includes("needs more margin"))
     return "Not enough margin for this size";
   if (low.includes("wrong side of the price")) return "Stop on the wrong side of the price";

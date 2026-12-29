@@ -28,7 +28,7 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Optional
 
-from . import ratelimit, state
+from . import certs, ratelimit, state
 from .providers import bls_calendar, fed_calendar, polite, sec_edgar, treasury
 
 SETTINGS_FILE = "sources.json"
@@ -288,9 +288,9 @@ def test(source_id: str) -> Dict:
         _update(source_id, last_ok=int(time.time()), last_error=None)
         return {"ok": True, "result": res, "status": status(source_id)}
     except (polite.SourceError, ValueError, OSError) as ex:
-        msg = str(ex)[:300]
-        _update(source_id, last_error={"at": int(time.time()), "text": msg})
-        return {"ok": False, "error": msg, "status": status(source_id)}
+        said = certs.fields(ex, limit=300)
+        _update(source_id, last_error={"at": int(time.time()), "text": said["error"]})
+        return {"ok": False, **said, "status": status(source_id)}
 
 
 # ------------------------------------------------------------------ status (what the page shows)

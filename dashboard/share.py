@@ -479,7 +479,9 @@ def render(f: Dict, strategy: str, note: str, version: str, secrets: Iterable[st
         f"- **Settings:** {red(params)}",
         f"- **Period and trades:** {f['period']}, {_fmt_num(f['trades'])} trades",
         f"- **Costs (per side):** fee {_fmt_num(costs.get('fee_bps'))} bps, "
-        f"slippage {_fmt_num(costs.get('slippage_bps'))} bps",
+        f"slippage {_fmt_num(costs.get('slippage_bps'))} bps"
+        + (f"; a stop at the {(costs['open_stop'] or {}).get('market')} open loses "
+           f"{_fmt_num(costs['open_stop'].get('extra_r'))} R more" if (costs.get('open_stop') or {}).get('extra_r') else ""),
         "",
         "**Performance**",
         "",
