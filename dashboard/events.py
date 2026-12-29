@@ -54,7 +54,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import state
+from . import certs, state
 
 #: The kinds of events, in the order they are shown.
 KINDS = ("us-cpi", "us-jobs", "us-fomc")
@@ -990,8 +990,8 @@ def refresh(source_id: Optional[str] = None, now_ms: Optional[int] = None) -> Di
         try:
             by, bad = _feed(sid)
         except (polite.SourceError, ValueError, OSError) as e:
-            results.append({"source": sid, "ok": False, "error": str(e)[:300],
-                            "says": f"{sid}: {str(e)[:300]}; the schedule was kept as it was"})
+            results.append({"source": sid, "ok": False, **certs.fields(e, limit=300),
+                            "says": f"{sid}: {certs.brief(e, 300)}; the schedule was kept as it was"})
             continue
         for k in kinds:
             known = [e for e in cal["events"] if e["kind"] == k]

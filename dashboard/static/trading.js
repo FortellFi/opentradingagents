@@ -748,11 +748,21 @@ export function connectModalHTML(){
         <button type="button" class="iconbtn" data-tr="form-close" aria-label="Close">✕</button>
         ${sub}</div>
       ${body}
-      <div class="cxfoot"><span class="msg">${noKeys ? "Nothing is sent from here." : T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(T.formMsg.text)}</span>`
+      ${T.formMsg && !T.formMsg.ok ? toldHTML(T.formMsg.told, "Not connected") : ""}
+      <div class="cxfoot"><span class="msg">${noKeys ? "Nothing is sent from here." : T.formMsg && !T.formMsg.ok ? `<span class="bad">${esc(toldSteps(T.formMsg.told) ? "Not connected. What to do is above." : T.formMsg.text)}</span>`
         : `Checks the keys by reading your balance. Nothing is bought or sold.`}</span>
         <span class="right"><button type="button" class="dbtn" data-tr="form-close">Cancel</button>
           <button class="dbtn primary" type="submit" ${T.formBusy || needsCcxt || noKeys ? "disabled" : ""}>${T.formBusy ? "Testing your keys…" : "Connect &amp; test"}</button></span></div>
     </form></div></div>`;
+}
+/* A certificate this computer could not verify (certs.py): the cause and the next step in parts, and
+   the technical text folded behind them for support. */
+export function toldSteps(d){ return d && Array.isArray(d.steps) && d.steps.length ? d.steps : null; }
+export function toldHTML(d, title){
+  const s = toldSteps(d); if (!s) return "";
+  return `<section class="cxtold" role="alert"><h4>${esc(title)}</h4>
+    <dl>${s.map(x => `<dt>${esc(x.label)}</dt><dd>${esc(x.text)}</dd>`).join("")}</dl>
+    ${d.technical ? `<details class="sr-details"><summary>Technical text for support</summary><p class="cxtech">${esc(d.technical)}</p></details>` : ""}</section>`;
 }
 const say_err = t => `<p class="cxsay warn">The install did not finish: ${esc(t)}</p>`;
 export const journal = () => (trading().journal || []).slice().sort((x, y) => (tsMs(y.at) || 0) - (tsMs(x.at) || 0));   // newest first, whatever order it arrives in
@@ -967,7 +977,7 @@ export function connRowHTML(c, tr){
       ${acts}
     </div>
     ${floorNoteHTML(c, tr)}
-    ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
+    ${m && toldSteps(m.told) ? toldHTML(m.told, "The test did not get through") : m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
 }
 /* The loss floor was reached on this connection: your agent closed what it opened there and
    places nothing new until you raise the floor (Review limits) or re-measure the account. */
@@ -1102,7 +1112,7 @@ export function connCard(c, tr){
       <button class="dbtn danger" data-tr="conn-remove" data-name="${esc(c.name)}" ${busy ? "disabled" : ""}>${busy === "remove" ? "Removing…" : "Remove"}</button>
     </div>
     ${c.experimental || (v && v.experimental) ? EXP_TAG : ""}
-    ${m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
+    ${m && toldSteps(m.told) ? toldHTML(m.told, "The test did not get through") : m ? `<span class="msg ${m.ok ? "up" : "down"}" role="status">${esc(m.text)}</span>` : ""}</div>`;
 }
 /* A compact card for a venue with no connection: logo, name, what it needs, and Connect (which
    opens the existing connect flow for that venue). */
@@ -1449,7 +1459,7 @@ export async function submitConnection(){
       T.formOpen = false;
     }
     openSetup(name);   // straight into choosing the account's limits, what to trade, and how
-  } catch (e){ T.formMsg = {ok: false, text: `${choiceOf(f) === sent ? "Not connected." : `${name} is not connected.`} ${e.message}`}; }
+  } catch (e){ T.formMsg = {ok: false, text: `${choiceOf(f) === sent ? "Not connected." : `${name} is not connected.`} ${e.message}`, told: e.data}; }
   T.formBusy = false; await loadState(); paint();
 }
 export async function connAction(name, what){
@@ -1457,7 +1467,7 @@ export async function connAction(name, what){
   try {
     const j = await post(`/api/connections/${what}`, {name});
     if (what === "test") T.connMsg[name] = {ok: true, text: `Working.${isNum(j.balance) ? ` Balance ${j.balance.toLocaleString("en-US", {maximumFractionDigits: 2})} ${j.currency || ""}` : ""}`};
-  } catch (e){ T.connMsg[name] = {ok: false, text: e.message}; }
+  } catch (e){ T.connMsg[name] = {ok: false, text: e.message, told: e.data}; }
   delete T.connBusy[name]; await loadState(); paint();
 }
 export async function installCcxt(){
@@ -1661,7 +1671,7 @@ export function setupModalHTML(){
           ? "We couldn't read an account on this connection. Start an evaluation at the venue first, then reopen this."
           : "This venue didn't report an account, so there are no numbers to suggest limits from. You can still set your limits by asking your agent.")
         : "No account is active on this connection yet. Start one at the venue first.";
-      step1 = `<p class="cxsay">${esc(msg)}</p>`;
+      step1 = toldHTML({steps: d.account_steps, technical: d.account_technical}, "The account could not be read") || `<p class="cxsay">${esc(msg)}</p>`;
     } else {
       const acct = accts[su.acct || 0] || accts[0];
       const chooser = accts.length > 1
