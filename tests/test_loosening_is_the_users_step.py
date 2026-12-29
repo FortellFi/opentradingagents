@@ -151,7 +151,7 @@ def test_clearing_a_reached_floor_needs_the_page(desk):
 
 def test_connecting_needs_the_page(desk, monkeypatch):
     added = []
-    monkeypatch.setattr(trader.Trader, "add_connection", lambda self, n, c, s: added.append(n) or {"ok": True})
+    monkeypatch.setattr(trader.Trader, "add_connection", lambda self, n, c, s, **k: added.append(n) or {"ok": True})
     body = {"name": "two", "kind": "ccxt", "exchange": "binanceusdm", "max_total_loss_usd": 9000}
     assert desk("/api/connections/add", body)[0] == 403
     assert not added and state.load_config()["limits"]["max_total_loss_usd"] == 1000.0
@@ -330,6 +330,9 @@ ROUTES = {
     "/api/practice": None, "/api/lessons": None, "/api/stop-entries": "looser",
     "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
     "/api/chat/send": "page", "/api/chat/clear": "page", "/api/chat/perm": "page", "/api/chat/decide": "page",
+    # the remote link's own settings, which also need the passphrase (tests/test_remote.py)
+    "/api/remote/lower": None, "/api/remote/end-sessions": None, "/api/remote/raise": "page",
+    "/api/remote/unlock": "page", "/api/remote/passphrase": "page", "/api/remote/clear-passphrase": "page",
 }
 
 
@@ -342,6 +345,6 @@ def test_every_post_route_says_whether_it_needs_the_page():
     for p in parts:
         head, _, body = p.partition(":\n")
         for route in re.findall(r'"(/api/[^"]*)"', head):
-            found[route] = "_not_the_page(" in body
+            found[route] = "_not_the_page(" in body or "browser=True" in body
     assert found == {r: bool(need) for r, need in ROUTES.items()}
     assert src.count('"Sec-Fetch-Site"') == 1                  # one shared check, no copies

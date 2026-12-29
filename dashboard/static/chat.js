@@ -12,7 +12,8 @@ const acToken = (document.querySelector('meta[name="opentradingagents-token"]') 
 let acOpen = false;
 let acPoll = 0;
 let acData = {messages: [], summary: {state: "not_listening", session: null, agent: null, waiting: 0, last_status: null, ask: false}, given: null, perms: null, proposal: null};
-let acRemote = false;   // true when the dashboard is being viewed from another computer: chat is read-only there
+const acLink = !!document.querySelector('meta[name="opentradingagents-remote"]');   // this page came over the remote link
+let acRemote = acLink;  // true when the dashboard is being viewed from another computer: the chat is not there
 let acCtxOn = true;
 let acConfirmClear = false;
 let acBusy = false;       // a box decision is in flight
@@ -388,7 +389,7 @@ async function acRefresh(){
     const ta = acEl("acInput");
     if (ta) ta.placeholder = acData.summary.state === "not_listening" ? "Write a message, it waits for your agent" : "Reply to your agent";
   } catch (e){
-    if (e && e.status === 403 && e.data && e.data.remote){ acRemote = true; acPaintBody(); }
+    if (e && e.status === 403 && e.data && (e.data.remote || e.data.remote_refused)){ acRemote = true; acPaintBody(); }
     /* otherwise the dot still shows state from /api/state; a transient read failure is quiet */
   }
 }
@@ -487,7 +488,7 @@ function acPaintBody(force){
   const ft = acEl("acComposer") && acEl("acComposer").parentElement;
   const pill = acEl("acNewPill");
   if (acRemote){
-    body.innerHTML = `<div class="sysnote"><b>Chat works only on the computer that runs the dashboard.</b> You are viewing this dashboard from another computer, so the chat is read-only here.</div>`;
+    body.innerHTML = `<div class="sysnote"><b>Chat works only on the computer that runs the dashboard.</b> You are viewing this dashboard from another computer, so the chat cannot be read or used here.</div>`;
     if (ft) ft.style.display = "none"; if (pill) pill.hidden = true; acLastSig = "remote";
     return;
   }
@@ -979,6 +980,7 @@ async function acDoClear(){
 /* ── boot ── */
 function acBoot(){
   const btn = acEl("askBtn");
+  if (btn && acLink){ btn.hidden = true; return; }   // the server refuses the chat over the link
   if (btn) btn.addEventListener("click", () => acToggle());
   document.addEventListener("click", e => {
     if (e.target.closest && e.target.closest("#askPanel")) acBodyClick(e);
