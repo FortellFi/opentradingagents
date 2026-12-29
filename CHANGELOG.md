@@ -540,6 +540,8 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- Over the remote link, the Finish setup card could show the balance and settings from before a change for up
+  to 30 seconds, when it was read right after that change.
 - What you choose while a signal is being worked out now wins over it. The live loop hands an entry to the
   trader with the setting it saw a moment before; when you switched the strategy to Off or Ask, switched its
   version or dropped it in between, the entry could still go out. The trader now reads the live row again, under
