@@ -2072,7 +2072,8 @@ class _Handler(BaseHTTPRequestHandler):
             # ``refresh`` renews the saved copy. The outbound read happens on this computer only; no
             # part of the person is sent, and a failed read keeps the saved copy (see model_list.py).
             from . import model_list
-            self._json(200, {"model_list": model_list.catalog(force=bool(q.get("refresh")))})
+            here = self.source != "remote"   # over the link only the saved copy is read, also when asked to renew
+            self._json(200, {"model_list": model_list.catalog(force=here and bool(q.get("refresh")), allow_fetch=here)})
         elif u.path == "/api/book-check":
             # The order book check: the setting with the reasons for its defaults, its changes, the
             # entries it refused and the ones it looked at (the trade journal), and which connected
