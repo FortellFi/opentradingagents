@@ -1079,16 +1079,19 @@ def cmd_agent(args) -> None:
     "whatever my agent uses"). It grants no right and changes no permission; always report the model
     you really used through OPENTRADINGAGENTS_MODEL, never the preferred one."""
     topic = getattr(args, "topic", None)
+    listing = getattr(args, "list_models", None)      # None: not asked for, else the text to search for
+    if topic is None and listing == "models":         # "agent --list models"
+        topic, listing = "models", ""
     raw = args.set            # action="append" gives a list; a direct caller may pass one string
     sets = [] if raw is None else ([raw] if isinstance(raw, str) else list(raw))
     if topic == "models":
         from . import agent_models
-        if getattr(args, "list_models", False) or getattr(args, "refresh", False):
+        if listing is not None or getattr(args, "refresh", False):
             from . import model_list
             # the CLI fetches in the foreground so the printed list is the new one, not a thread that
             # ends with the command: a refresh, or a first list with no saved copy, waits for the fetch
             cat = model_list.catalog(force=bool(getattr(args, "refresh", False)), blocking=True)
-            search = (getattr(args, "search", None) or "").strip().lower()
+            search = (getattr(args, "search", None) or listing or "").strip().lower()
             if search:
                 groups = []
                 for g in cat.get("groups", []):
@@ -2220,8 +2223,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="save the agent label (e.g. grokbot); with 'models', set a kind (e.g. design=model-a)")
     sp.add_argument("--clear", action="store_true",
                     help="remove the saved agent label; with 'models', reset every kind to the default")
-    sp.add_argument("--list", dest="list_models", action="store_true",
-                    help="with 'models', print the models the picker offers (from a public source)")
+    # it takes the search text itself: before Python 3.12 a second positional after an option is refused
+    sp.add_argument("--list", dest="list_models", nargs="?", const="", metavar="TEXT",
+                    help="with 'models', print the models the picker offers (from a public source), "
+                         "or only those whose name or id contains TEXT")
     sp.add_argument("--refresh", action="store_true",
                     help="with 'models --list', renew the saved copy of the model list before printing")
 
