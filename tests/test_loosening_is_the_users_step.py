@@ -325,7 +325,11 @@ ROUTES = {
     "/api/screen": None,                    # reads candles for a list of markets to test
     "/api/ccxt/install": None, "/api/promote": "looser", "/api/news-check/answer": "page",
     "/api/news-sources": "looser",
-    "/api/alerts/": "page", "/api/version/switch": "page", "/api/stop": None, "/api/discard": None,
+    "/api/alerts/": "page",
+    # price watches: no key, no address, no trading; a program on this computer may add one, and the
+    # remote link is refused at every level (remote.POST_RIGHTS). Not a loosening.
+    "/api/market-alerts/": None,
+    "/api/version/switch": "page", "/api/stop": None, "/api/discard": None,
     "/api/profile": "looser", "/api/rules": "looser", "/api/trade-settings": "looser",
     "/api/accounts/start": "page", "/api/accounts/keep": "page", "/api/accounts/reopen": "page",
     "/api/accounts/label": None, "/api/approvals/decide": "looser", "/api/kill": "looser",

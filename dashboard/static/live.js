@@ -1,6 +1,6 @@
 /** The event stream in, and what each event changes. */
 import {isNum} from "./util.js";
-import {alertSignal} from "./alerts.js";
+import {alertSignal, marketOnState} from "./alerts.js";
 import {paintClock, paintLive, tradeSig} from "./feed.js";
 import {S, active, byId, idOf, render, sigKey, sigLog} from "./state.js";
 import {T, onApproval, onPositions, onTrade} from "./trading.js";
@@ -23,6 +23,7 @@ export function applyState(d){
   checkUiBuild(d.ui_build);
   render();
   newsOnState(d);   // a check recorded from the command line: refresh the desk, count and alert once
+  marketOnState(d); // a "tell me when" watch fired: ring the bell once through the shared alert path
 }
 /* When a deploy changes the UI build, the server's fingerprint changes. Remember the one we loaded
    with and, when a later poll differs, offer a calm refresh once per new build. Never auto-reload:

@@ -655,6 +655,22 @@ class Worker:
             gone = self.st["queue"].pop(worst)
             self.ch(gone["ch"])["dropped"] = self.ch(gone["ch"]).get("dropped", 0) + 1
 
+    def enqueue_market(self, msg: Dict, conf: Dict) -> None:
+        """A "tell me when" price watch (market_alerts.py). It does not use the trade levels: it
+        goes only to channels that turned this kind on (``market``), each with its own switch, and
+        never when a channel is off. Same dedup as ``enqueue`` so a restart sends none twice."""
+        sent = set(self.st["sent"])
+        queued = {(q["ch"], q["id"]) for q in self.st["queue"]}
+        for name, c in conf["channels"].items():
+            if not c.get("on", True) or not c.get("market"):
+                continue
+            if msg["at"] < int(c.get("added_at") or 0):
+                continue
+            if f"{name}|{msg['id']}" in sent or (name, msg["id"]) in queued:
+                continue
+            self.st["queue"].append({**msg, "ch": name, "tries": 0, "next": 0})
+            self._dirty = True
+
     def gather(self, conf: Dict, now: float) -> None:
         rows_cache: List[List[Dict]] = []
 
@@ -1090,6 +1106,41 @@ def send_test(name: Optional[str] = None) -> Dict:
     return {"tests": out}
 
 
+# ------------------------------------------------------------------ "tell me when" price watches
+
+def market_channels() -> List[str]:
+    """The names of away channels that turned the "tell me when" kind on."""
+    return [n for n, c in _conf()["channels"].items() if c.get("on", True) and c.get("market")]
+
+
+def set_channel_market(name: str, on: bool, tags: Optional[Dict] = None) -> Dict:
+    """Turn the "tell me when" kind on or off for one away channel. Its own switch, kept apart
+    from the trade levels, and off by default so an existing channel is never changed by surprise."""
+    conf = _conf()
+    c = conf["channels"].get(name)
+    if not c:
+        raise AlertError("no channel by that name")
+    c["market"] = bool(on)
+    _save_conf(conf)
+    state.journal("alerts_channel", action="market_on" if on else "market_off", channel=name,
+                  **(tags or state.agent_tags()))
+    return status()
+
+
+def queue_market(mid: str, at: int, title: str, lines: List[str]) -> None:
+    """Hand a fired price watch to the away-alert worker, for the channels that turned this kind
+    on. A plain one-way message: no amounts, no account, no link, nothing that acts on trading.
+    With no such channel, or no worker, nothing is sent and the dashboard notice still stands."""
+    msg = _msg(f"market:{mid}:{int(at)}", at, "market", "market_alert",
+               data(title, 60), [data(ln, 160) for ln in (lines or [])])
+    w = start_if_needed()
+    if not w:
+        return
+    with _lock:
+        w.enqueue_market(msg, _conf())
+        w._dirty = True
+
+
 # ------------------------------------------------------------------ status (masked only)
 
 WHERE = "the dashboard: Connections > Away alerts"
@@ -1106,7 +1157,8 @@ def status() -> Dict:
         failing = bool(s.get("fails_in_row"))
         chans.append({"name": name, "service": c.get("service"), "service_name": SERVICES.get(c.get("service"), "?"),
                       "masked": c.get("masked"), "on": c.get("on", True), "levels": {**DEFAULT_LEVELS, **(c.get("levels") or {})},
-                      "amounts": bool(c.get("amounts")), "local_ok": bool(c.get("allow_local")),
+                      "amounts": bool(c.get("amounts")), "market": bool(c.get("market")),
+                      "local_ok": bool(c.get("allow_local")),
                       "last_sent": s.get("last_sent"), "last_failure": s.get("last_failure"),
                       "last_failure_at": s.get("last_failure_at"), "failing": failing,
                       "queued": sum(1 for q in st.get("queue") or [] if q.get("ch") == name),

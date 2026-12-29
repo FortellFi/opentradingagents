@@ -723,7 +723,40 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 .aw-lv .seg{flex-wrap:wrap;background:var(--bg-sub)}
 .aw-lv .seg button[aria-pressed=true]{background:var(--accent-bg);color:var(--accent);box-shadow:none}
 .aw-row .vc-acts .dbtn{height:30px;padding:0 12px;font-size:12.5px}
-#awmodal .cxwrap{z-index:70}
+#awmodal .cxwrap,#mamodal .cxwrap{z-index:70}
+/* market alerts ("tell me when"): the card on Settings > Alerts and its add dialog */
+.ma-note{margin:.25rem 0 0}
+/* compact watch rows: a sentence with a state tag and a small remove, then a quiet second line */
+.ma-rows{display:flex;flex-direction:column}
+.ma-row{padding:.6rem 1rem;border-top:1px solid var(--line)}
+.ma-row:first-child{border-top:0}
+.ma-row.off{opacity:.72}
+.ma-row-main{display:flex;align-items:center;gap:.5rem}
+.ma-sentence{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ma-row-main .dtag{flex:none}
+.ma-x{flex:none;width:26px;height:26px;line-height:24px;font-size:16px;color:var(--muted)}
+.ma-x:hover{color:var(--bad)}
+@media (max-width:600px){.ma-row-main{align-items:flex-start}.ma-sentence{white-space:normal}}
+.ma-row-sub{color:var(--muted);font-size:12.5px;margin-top:.15rem}
+/* the lower section sits inside the card's own padding, not flush to the edge */
+.ma-foot{padding:.75rem 1rem 1rem}
+.ma-chns{margin-top:.5rem}
+.ma-chn{display:flex;align-items:center;gap:.5rem;margin:.35rem 0}
+.ma-chn-n{font-weight:600}
+.ma-clear{margin-top:.5rem}
+/* the add dialog reads as one sentence, with the price shown live under it */
+.ma-body{padding:14px 20px 12px}
+.ma-sent{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.25rem 0 .1rem;font-size:14.5px}
+.ma-sent .ma-word{color:var(--muted)}
+.ma-sent .in{height:34px}
+.ma-sent .ma-mkt{max-width:120px;text-transform:uppercase}
+.ma-sent .ma-num{max-width:90px}
+.ma-sent .ma-kindsel{max-width:170px}
+.ma-sent .ma-winsel{max-width:120px}
+.ma-price{margin:.1rem 0 .4rem;min-height:1.2em}
+.ma-more{margin:.3rem 0}
+.ma-more summary{cursor:pointer;color:var(--accent);font-size:13px}
+.ma-more .ma-adv{margin-top:.5rem}
 @media(max-width:480px){#away-card .dhead{flex-wrap:nowrap}#away-card .dhead .dnote{display:none}}
 /* the account, as a few small labelled numbers */
 /* the aligned rows */
@@ -4822,6 +4855,7 @@ try { if (localStorage.getItem("ota.side") === "collapsed") document.documentEle
 </main>
 <div id="cxmodal"></div>
 <div id="awmodal"></div>
+<div id="mamodal"></div>
 <div id="setupmodal"></div>
 <div id="tradeModal"></div>
     <footer class="foot">Backtests are hypothetical; each one says whether it charged fees and
