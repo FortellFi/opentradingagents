@@ -116,6 +116,7 @@ export function paintClock(){
     ? `Live prices from ${((ws && ws.sources) || ["the market"]).join(", ")}: ${watching.join(", ")}`
     : "Live prices start when you activate a strategy.") + polledNote;
   paintSideState(s, txt, watching.length);
+  paintRemote();
   paintStrip();
 }
 
@@ -270,6 +271,25 @@ function paintStrip(){
   const keys = new Set(list.map(i => i.key));
   if (_stripPrev.size) list.forEach(it => { if (!_stripPrev.has(it.key)) el.querySelectorAll(`[data-k="${CSS.escape(it.key)}"]`).forEach(n => { n.classList.add("ts-new"); setTimeout(() => n.classList.remove("ts-new"), 1500); }); });
   _stripPrev = keys;
+}
+
+const REMOTE_TIP = {
+  read: "You are on the remote link.\nYou can: see everything.\nTo stop or change anything: use the computer that runs the dashboard.",
+  view: "You are on the remote link.\nYou can: see everything, and press Stop all trading, which closes every open position at once, or Stop new trades.\nEverything else: on the computer that runs the dashboard.",
+  full: "You are on the remote link.\nYou can: everything except entering exchange keys.\nUpdates: every few seconds.",
+  keys: "You are on the remote link.\nYou can: everything, keys included.\nKeys typed here pass through the tunnel company's servers.",
+};
+/* A calm pill that names what the remote link may do. Hidden on this computer's own page. */
+export function paintRemote(){
+  const el = $("#remote");
+  if (!el) return;
+  const r = S.remote;
+  if (!r){ if (!el.hidden) el.hidden = true; return; }
+  if (el.hidden) el.hidden = false;
+  const t = $("#remote-text");
+  if (t.textContent !== r.says) t.textContent = r.says;
+  const tip = REMOTE_TIP[r.allow_keys ? "keys" : r.access] || REMOTE_TIP.view;
+  if (el.title !== tip) el.title = tip;
 }
 
 /* The rail's "Live data" card says the same thing as the topbar, in a sentence. */
