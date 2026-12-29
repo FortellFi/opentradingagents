@@ -76,7 +76,8 @@ def test_every_setting_that_counts_changes_the_id(make):
     one = {"timeframe": dict(tf="1h"), "lookback": dict(lookback=51), "params": dict(params="  fast: 6"),
            "data": dict(extra="data: binance\n"), "risk": dict(extra="risk:\n  allow_short: false\n"),
            "universe": dict(extra="universe:\n  kind: basket\n  symbols: [ZEPH, NODE]\n"),
-           "exits": dict(extra="exits:\n  time_limit: 9\n"), "inputs": dict(extra="inputs: [funding]\n")}
+           "exits": dict(extra="exits:\n  time_limit: 9\n"), "inputs": dict(extra="inputs: [funding]\n"),
+           "event_pause": dict(extra="event_pause: true\n")}
     assert set(one) == set(fingerprint.SETTINGS)
     ids = {k: fingerprint.of(make(**v)) for k, v in one.items()}
     assert base not in ids.values() and len(set(ids.values())) == len(ids)
@@ -88,6 +89,14 @@ def test_inputs_count_only_when_a_strategy_has_them(make):
     a = fingerprint.of(make(extra="inputs: [funding, open_interest]\n"))
     assert a == fingerprint.of(make(extra="inputs: [open_interest, funding]\n"))
     assert a != fingerprint.of(make(extra="inputs: [funding]\n"))
+
+
+def test_event_pause_counts_only_when_a_strategy_opts_in(make):
+    # a strategy that does not opt in keeps the id it had before the own block counted
+    assert fingerprint.of(make()) == fingerprint.of(make(extra="event_pause: false\n"))
+    on = fingerprint.of(make(extra="event_pause: true\n"))
+    assert on != fingerprint.of(make())
+    assert on != fingerprint.of(make(extra="event_pause:\n  before_hours: 2\n"))
 
 
 def test_every_strategy_field_is_part_of_the_id_or_says_why_not():
