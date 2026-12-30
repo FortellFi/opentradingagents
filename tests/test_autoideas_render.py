@@ -802,3 +802,65 @@ def test_a_parked_idea_uses_its_title_when_the_name_is_empty():
                "progress": []}
     h = _render("(AI.learned = " + json.dumps(learned) + ", aiLearnedModal())", _data())
     assert "gap-fill on GLID" in h
+
+
+# ------------------------------------------------------------------ the first run of five, and its later offer
+
+def _first(state="running", ids=("a", "b"), now=None, **over):
+    fr = {"state": state, "wanted": 5, "done": len(ids) - bool(now), "passed": 0, "failed": len(ids) - bool(now), "unfinished": 0, "ids": list(ids),
+          "now": now, "left": 0, "started_at": 1_700_000_000, "ended_at": None, "says": "", "more": None}
+    return {**fr, **over}
+
+
+EXAMPLE = {"name": "example-ma-cross", "market": "BTCUSDT", "state": "paper"}
+FIVE = [_idea("fail", id="a", name="sample-trend", state="dropped", cause="costs"), _idea("pass", id="b", name="atr-breakout", state="trial"),
+        _idea("unfinished", id="c", name="gap-go", state="unfinished")]
+
+
+def test_the_first_ideas_show_how_far_the_step_and_a_stop():
+    now = {"id": "b", "number": 2, "step": "testing", "asset": "crypto", "name": "atr-breakout", "market": "ZEPHUSDT", "text": "buys the break"}
+    h = _render("aiCard()", _data(now=now, first_run=_first(now="b"), recent=[FIVE[0]], last=FIVE[0], example=EXAMPLE))
+    assert "First ideas <b>2 of 5</b>" in h and h.count('class="ai-step ') == 4 and 'data-ai="frstop"' in h
+    assert "In progress" in h and "sample-trend" in h and "After these 5" in h
+    assert "Example, not a find" in h and "example-ma-cross" in h
+    off = _render("aiCard()", _data(now=now, first_run=_first(now="b"), recent=[FIVE[0]], last=FIVE[0]), full="false")
+    assert "First ideas" in off and "frstop" not in off and "Example, not a find" not in off
+
+
+def test_the_end_says_passed_dropped_and_no_result_apart():
+    fr = _first("done", ("a", "b", "c"), done=3, wanted=3, passed=1, failed=1, unfinished=1, ended_at=10 ** 11, more={"count": 5, "over_limit": 0, "asks": None})
+    h = _render("aiCard()", _data(first_run=fr, recent=FIVE, last=FIVE[0]))
+    assert "1 passed to paper, 1 did not, 1 had no result." in h and 'data-ai="frmore"' in h and 'data-ai="frclose"' in h
+    assert "No result" in h and 'class="fr-mk none"' in h
+    assert "data-fr-asks" not in h
+    over = {**fr, "more": {"count": 5, "over_limit": 2, "asks": "5 more go 2 over <b>"}}
+    assert 'data-fr-asks="5 more go 2 over &lt;b&gt;"' in _render("aiCard()", _data(first_run=over, recent=FIVE, last=FIVE[0]))
+
+
+def test_a_stopped_one_says_why_and_goes_on_with_what_is_left():
+    fr = _first("stopped", ("a", "b"), left=3, ended_at=10 ** 11, says="Your agent program is signed out: sign in to it, then start again.")
+    h = _render("aiCard()", _data(first_run=fr, recent=FIVE, last=FIVE[0]))
+    assert "signed out: sign in to it" in h and "Go on with 3" in h and "0 passed, 2 did not." in h
+
+
+def test_an_end_state_is_gone_a_day_later():
+    h = _render("aiCard()", _data(first_run=_first("done", ended_at=1_000_000), recent=FIVE, last=FIVE[0]))
+    assert "First ideas" not in h and 'id="ai-countdown"' in h
+
+
+def test_a_scheduled_idea_after_the_end_is_not_shown_as_one_of_the_five():
+    now = {"id": "z", "number": 9, "step": "idea", "asset": "crypto"}
+    h = _render("aiCard()", _data(now=now, first_run=_first("done", ended_at=10 ** 11), recent=FIVE, last=FIVE[0]))
+    assert h.count('class="ai-step ') == 4 and "In progress" not in h
+
+
+def test_the_later_offer_takes_the_place_of_the_small_one_and_a_refusal_is_said_there():
+    offer = {"show": True, "because": "venue", "ready": True, "problem": None, "cost": "Uses your own AI plan.", "count": 5}
+    h = _render("aiCard()", _data(state="off", now=None, first_offer=offer))
+    assert "Find ideas for you?" in h and "You picked a venue." in h and 'data-ai="frstart"' in h and 'data-ai="turnon"' not in h
+    no = _render("aiCard()", _data(state="off", now=None, first_offer={**offer, "ready": False, "problem": "Sign in <first>."}))
+    assert "Sign in &lt;first&gt;." in no and re.search(r'data-ai="frstart" disabled', no)
+    said = _render('(AI.msg = {text: "Not now.", bad: true}, aiCard())', _data(state="off", now=None, first_offer=offer))
+    assert 'role="alert">Not now.' in said
+    _off(_render("aiCard()", _data(state="off", now=None, first_offer=offer), full="false"))
+    assert 'data-ai="turnon"' in _render("aiCard()", _data(state="off", now=None, first_offer={**offer, "show": False}))

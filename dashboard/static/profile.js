@@ -14,9 +14,8 @@ import {amMount} from "./agentmodels.js";
    to both. A user who answered in the chat sees their own answers here; a user
    who answers here has told Claude, and it will not ask again.
 
-   Not a wizard. The first run is a wizard because there is an order to it; this
-   is where somebody comes back to change one thing, and making them click
-   through six steps to do that would be the wrong shape.                     */
+   The first run asks only the goal and the venue; everything else is answered
+   here, or where it takes effect.                                            */
 export const P = {data: null, plan: null, late: null, news: null, scept: null, loading: false, err: null, msg: "", goalAcct: null};
 // An answered question shows as one row; "Change" opens its control in place. OPEN holds the keys
 // the user has opened to change. Unanswered applicable questions are always open.
@@ -31,12 +30,15 @@ export async function profLoad(){
   catch (e){ P.err = e.message; }
   P.loading = false; paintProfile(true);
 }
-export async function profAnswer(key, value){
+export async function profAnswer(key, value, opts){
+  // quiet: the first screens save these same answers and show the result in their own window, so
+  // nothing is said here, and an error goes back to them so they stay open with what was typed.
+  const quiet = opts && opts.quiet;
   try {
     // the answer comes back as the whole interview, so there is nothing to re-fetch
     P.data = await post("/api/profile", {answers: {[key]: value}});
-    P.msg = "Saved. Your agent sees this on its next turn.";
-  } catch (e){ P.msg = `Not saved: ${e.message}`; }
+    if (!quiet) P.msg = "Saved. Your agent sees this on its next turn.";
+  } catch (e){ if (quiet) throw e; P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
   // the first-run screen asks these same questions and listens for this
   document.dispatchEvent(new CustomEvent("profile-saved"));
@@ -146,9 +148,19 @@ export function goalTargets(){
   const list = (P.data || {}).goal_targets;
   return Array.isArray(list) ? list : [];
 }
+// How much to make, said before there is an account (goal_make_usd): the first account connected takes it over.
+export function goalAmountBlock(){
+  const a = (P.data || {}).answers || {}, kind = (a.goal || {}).kind;
+  if (conns().length || (kind !== "trade" && a.goal_make_usd == null)) return "";
+  return `<div class="goaltgt"><div class="profgrp2">How much to make</div>
+    ${hereOnly(`<div class="goaltgt-row"><label class="goaltgt-make"><span class="goaltgt-l">Make $</span>
+      <input class="goaltgt-num" type="number" min="0" step="any" inputmode="decimal" data-goalamount
+        value="${a.goal_make_usd == null ? "" : esc(String(a.goal_make_usd))}" aria-label="How much to make"></label></div>`)}
+    <p class="dnote" style="margin-top:7px">Auto ideas aims at this. The first account you connect takes it over. Press Enter to save; empty means just grow.</p></div>`;
+}
 export function goalTargetBlock(){
   const list = goalTargets();
-  if (!list.length) return "";
+  if (!list.length) return goalAmountBlock();
   const sel = list.find(a => a.connection === P.goalAcct) || list[0];
   const seg = list.length > 1
     ? `<div class="goaltgt-seg" role="group">${list.map(a => `<button type="button" class="goaltgt-segb${a.connection === sel.connection ? " on" : ""}" data-look data-goalacct="${esc(a.connection)}" aria-pressed="${a.connection === sel.connection}">${esc(a.label || a.connection)}</button>`).join("")}</div>`
@@ -264,7 +276,7 @@ export function paintProfile(force){
     const applies = q => q.applies !== false;
     const byKey = {}; d.questions.forEach(q => { byKey[q.key] = q; });
     const tagFor = q => !applies(q) ? `<span class="dnote profwhen">asked when you trade</span>`
-      : missing.includes(q.key) ? `<span class="unset">not answered</span>` : "";
+      : (d.unanswered || missing).includes(q.key) ? `<span class="unset">not answered</span>` : "";
     // Whether a question has an answer at all (independent of whether it currently applies).
     const answered = (q, a) => q.kind === "goal" ? !!(a && a.kind)
       : q.kind === "many" ? Array.isArray(a) && a.length > 0
@@ -272,7 +284,7 @@ export function paintProfile(force){
       : a != null && a !== "";
     // One escaped line for a collapsed, answered row.
     const shownAnswer = (q, a) => q.kind === "goal"
-        ? `${esc(a.text || GOAL_WORD[a.kind] || "")}${a.kind ? ` <span class="goalkindtag">${esc(GOAL_WORD[a.kind] || a.kind)}</span>` : ""}`
+        ? `${esc(a.text || GOAL_WORD[a.kind] || "")}${a.kind && a.text && a.text !== GOAL_WORD[a.kind] ? ` <span class="goalkindtag">${esc(GOAL_WORD[a.kind] || a.kind)}</span>` : ""}`
         : q.kind === "one" ? optLabel(q, a)
         : q.kind === "money" ? `$${esc(String(a))}` : esc(String(a));
     // Each item reads as a short label with the answer as the main thing; the full question lives in
@@ -550,6 +562,8 @@ document.addEventListener("click", e => {
 document.addEventListener("change", e => {
   const m = e.target.closest && e.target.closest("input[data-goalmake]");
   if (m) saveTarget(m.dataset.goalconn, m.value);
+  const amt = e.target.closest && e.target.closest("input[data-goalamount]");
+  if (amt) profAnswer("goal_make_usd", amt.value.trim() === "" ? null : amt.value.trim());
 });
 // "Set an amount" in the settings of Auto ideas: this page, with the goal open
 document.addEventListener("ai-open-goal", () => {
