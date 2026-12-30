@@ -127,7 +127,8 @@ def test_the_wait_holds_no_lock(agent, engine):  # noqa: F811
 def test_the_routes(agent, api):  # noqa: F811
     status, body = api("/api/auto-ideas")
     assert status == 200 and body["state"] == "off" and set(body) == {
-        "settings", "state", "agent", "now", "next_at", "next_asset", "tally", "today", "today_left", "recent", "last", "problem", "says"}
+        "settings", "state", "agent", "now", "next_at", "next_asset", "tally", "today", "today_left", "recent", "last", "problem", "says",
+        "goal", "accounts", "parts", "trial", "nothing_fits", "counts", "picked"}
     assert api("/api/auto-ideas/list?limit=5") == (200, {"ideas": [], "more": False})
     assert api("/api/auto-ideas/list?before=x")[0] == 400
     how = api("/api/auto-ideas/how")[1]

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent / "support"))
+import fake_parts  # noqa: E402
 from fake_agent import FakeAgent  # noqa: E402
 
 from dashboard import agent_program, auto_draft, auto_ideas as ai, deployments, locked_code, spec, state, testplan  # noqa: E402
@@ -54,6 +55,10 @@ def idea(name="turn-up", code=TURN, **more):
 @pytest.fixture
 def prices(strat_home, monkeypatch, tmp_path):
     monkeypatch.setenv("TMPDIR", str(tmp_path))      # of the children: another test counts the usual folder
+    # Here only the judge is there, and it has nothing against any idea: what the run does without the other
+    # parts, and what the app's own rules decide. With all of them: test_auto_ideas_v2.py.
+    fake_parts.install(monkeypatch, only=("idea_judge",))
+    monkeypatch.setattr(ai, "crowded", lambda: False)        # whatever else runs beside these tests
     def write(bad=(), error="no such market"):
         (strat_home / "data").mkdir(exist_ok=True)
         (strat_home / "data" / "testsrc.py").write_text(SOURCE % {"bad": list(bad), "error": error})
@@ -205,8 +210,10 @@ def test_two_markets_are_both_in_the_plan_and_only_a_pass_starts(agent, engine):
     agent.answer(idea(second_market="ETHUSDT"))
     on()
     last = go(engine)["last"]
-    assert [m["result"] for m in last["markets"]] == ["pass", "pass"] and testplan.read()[0]["planned"] == 2
-    assert {d["symbol"] for d in deployments.load()} == {MKT, "ETHUSDT"} and testplan.tally(state.read_runs())["trials"] == 2
+    # judged together, so no market is chosen by its result: one list of markets is one try, as everywhere in the app
+    assert [m["result"] for m in last["markets"]] == ["pass", "pass"] and testplan.read()[0]["planned"] == 1
+    assert testplan.read()[0]["terms"]["markets"] == [[MKT, "ETHUSDT"]] and state.read_runs()[0]["symbols"] == [MKT, "ETHUSDT"]
+    assert {d["symbol"] for d in deployments.load()} == {MKT, "ETHUSDT"} and testplan.tally(state.read_runs())["trials"] == 1
 
 
 def test_paper_only_when_the_person_switched_it_on(agent, engine):

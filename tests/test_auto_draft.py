@@ -200,3 +200,13 @@ def test_a_second_code_file_beside_it_keeps_it_off_paper():
     ad.place("an-idea", "md", GOOD)
     (spec.user_dir() / "an-idea" / "yaml.py").write_text("x = 1\n")
     assert ad.digest_of("an-idea") is None
+
+
+def test_a_refused_priority_never_stops_a_check(monkeypatch):
+    """On a Mac a process at 20 may not ask for 19: the dashboard was started below everything else."""
+    def no(n):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(ad.os, "nice", no, raising=False)
+    ad.last_in_line()
+    monkeypatch.delattr(ad.os, "nice")
+    ad.last_in_line()

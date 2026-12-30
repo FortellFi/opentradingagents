@@ -338,6 +338,8 @@ ROUTES = {
     "/api/auto-ideas/read": "page",
     # Auto ideas goes no further than paper. Paper by itself and a looser bar are refused inside (403)
     "/api/auto-ideas/settings": None, "/api/auto-ideas/on": None, "/api/auto-ideas/pause": None, "/api/auto-ideas/run": None,
+    # a lesson is a note, and how much to make is a number to aim at: neither changes a limit, a mode or a permission
+    "/api/auto-ideas/lesson": None, "/api/goal": None,
     # a preferred model grants no right and changes no permission, so it needs no page check
     "/api/agent-models": None,
     # the remote link's own settings, which also need the passphrase (tests/test_remote.py)

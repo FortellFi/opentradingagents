@@ -304,6 +304,13 @@ export function claudeLine(e){
     const q = e.text ? `: “${esc(trim(String(e.text), 80))}”` : "";
     return caIcon(tone) + caKw(verb, tone) + q;
   }
+  if (e.event === "goal_set")
+    return caIcon("accent") + (e.make_usd == null ? `Set the goal to ${caKw("grow", "accent")}` : `Set the goal: make ${caKw("$" + esc(String(e.make_usd)), "accent")}`);
+  if (e.event === "auto_idea_trial"){
+    const tone = e.state === "proven" ? "up" : e.state === "retired" ? "down" : "mut";
+    return caIcon(tone) + `Paper trial ${caKw(e.state === "proven" ? "proven" : e.state === "retired" ? "retired" : "ended", tone)}` + strat
+      + (e.says ? `: ${esc(trim(String(e.says), 90))}` : "");
+  }
   if (e.event === "data_source"){
     // item 8: say what changed, from what the journal row holds. The source id maps to a plain name;
     // when it is one we do not know, the line still says a data source changed, never a bare "data source".

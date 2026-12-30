@@ -11,6 +11,20 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Auto ideas starts from your goal, picks from the library and learns** (`idea_brief.py`, `idea_pick.py`, `blocks.py`,
+  `idea_judge.py`, `idea_trial.py`, `idea_memory.py`, `idea_park.py`, `goals.py`, `ideas.py`). Before a question it reads your
+  goal, the room you can lose and what your venue offers, and picks a kind of idea that fits: by the agent's odds (the
+  default), at random, or within what you choose. The question holds about a dozen building blocks, the lessons that
+  apply, and your account only as a number of trades. Each idea is tested on 4, 6 or 8 markets of one kind together
+  with the same numbers. It passes only when your pass rules and a judge, who asks whether it brings the goal closer,
+  both say yes. The newest six months stay out of every first test (`backtest --until`, `test-plan lock --until`) and are
+  opened once, by what passed. Each idea ends with one state, one main cause and what it taught; a good one that does
+  not fit your account is parked with what would change it, and "nothing fits" names the cheapest change. At most three
+  are on a paper trial at once, each with a fixed end, and the others wait in line. New: `opentradingagents goal`,
+  `idea-test`, `auto-ideas show`, `how`, `lesson`, `--learned` and `--blocks`; `GET /api/auto-ideas/learned` and
+  `/blocks`, `GET` and `POST /api/goal`, `POST /api/auto-ideas/lesson` (the last two never over the remote link); 48
+  more indicator functions; `library/blocks/` and `library/facts.json`, this project's own words. It is still off until
+  you turn it on, settings from before keep working, and nothing here switches trading on.
 - **Auto ideas**, off by default (`auto_ideas.py`, `opentradingagents auto-ideas`, `GET /api/auto-ideas`, `/list`
   and `/how`, `POST /api/auto-ideas/on`, `/pause`, `/run` and `/settings`, the `auto_ideas` event). While the
   dashboard is open, every 2, 4, 8 or 24 hours, your own agent program writes one new idea, the app locks the

@@ -1,5 +1,6 @@
 """`opentradingagents` command line. Every command prints JSON so agents can parse it."""
 import argparse
+import calendar
 import json
 import math
 import re
@@ -8,7 +9,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, auto_ideas, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
                fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
@@ -212,6 +213,42 @@ def _open_stop_for(args, cfg: dict, source: str, symbol: str, timeframe: str) ->
     return sessions.open_stop(cfg, source, symbol, timeframe, typed=getattr(args, "open_stop_cost", None))
 
 
+def _day(ms: int) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(ms / 1000))
+
+
+def _until_arg(text: str) -> int:
+    """``--until``: the start of a day (UTC) in ms. Only candles closed by then are used."""
+    try:
+        at = calendar.timegm(time.strptime(text, "%Y-%m-%d")) * 1000
+    except ValueError:
+        raise argparse.ArgumentTypeError("a date as YYYY-MM-DD") from None
+    if at > time.time() * 1000:
+        raise argparse.ArgumentTypeError("a date in the past")
+    return at
+
+
+def _history(args, source: str, symbols: List[str], timeframe: str):
+    """The candles of a run, ``(by market, skipped)``. With ``--until`` the same number of them, before that day."""
+    until, newer = getattr(args, "until", None), 0
+    if until:
+        size = data.timeframe_ms(timeframe)
+        newer = int((time.time() * 1000 - until) // size) + 2
+    if len(symbols) > 1:
+        got, skipped = data.load_many(source, symbols, timeframe, args.bars + newer)
+    else:
+        got, skipped = {symbols[0]: data.load(source, symbols[0], timeframe, args.bars + newer)}, []
+    if until:
+        for m in list(got):
+            got[m] = [c for c in got[m] if c["ts"] + size <= until][-args.bars:]
+            if len(got[m]) < data.MIN_BARS:
+                skipped.append({"symbol": m, "error": f"only {len(got.pop(m))} candles before {_day(until)}, "
+                                                      f"need at least {data.MIN_BARS}"})
+        if len(got) < min(2, len(symbols)):
+            raise SystemExit("too few prices: " + "; ".join(f"{x['symbol']}: {x['error']}" for x in skipped))
+    return got, skipped
+
+
 def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_for) -> dict:
     """What a backtest does, in the words a test plan keeps (``testplan.differences``). The same
     function writes the plan and reads a run, so the two never name a setting differently.
@@ -226,7 +263,9 @@ def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_f
     # the event pause in force on each market; a pooled or ranked run does not apply it
     rec = {testplan.market_word(m): events.rule_record(events.gate_for(s, m[0])) for m in markets if len(m) == 1}
     held = {k: v for k, v in rec.items() if v}
-    return {"markets": markets, "timeframe": s.timeframe, "bars": args.bars, "data_source": source,
+    # history that stops before a date is another history: a run without it is not the planned one
+    bars = f"{args.bars} up to {_day(args.until)}" if getattr(args, "until", None) else args.bars
+    return {"markets": markets, "timeframe": s.timeframe, "bars": bars, "data_source": source,
             "holdout_pct": args.holdout or 0, "oos_gap": str(args.oos_gap),
             "exits": None if s.is_universe else _exits(args, s, cfg), "rules": dict(cfg["rules"]),
             "costs": {testplan.market_word(m): cost(m) for m in markets}, **({"event_pause": held} if held else {})}
@@ -234,7 +273,7 @@ def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_f
 
 #: The backtest flags a test plan locks. ``--plan`` runs with the plan's own.
 PLAN_FLAGS = ("symbol", "symbols", "universe", "all_markets", "bars", "data", "venue", "fee_bps", "slippage_bps",
-              "funding_bps", "open_stop_cost", "time_limit", "trail", "holdout", "oos_gap")
+              "funding_bps", "open_stop_cost", "time_limit", "trail", "holdout", "oos_gap", "until")
 
 
 def _typed(args, name: str) -> bool:
@@ -255,7 +294,7 @@ def _use_plan(args, s) -> None:
     plan = mine[-1]
     if plan["problem"]:
         raise ValueError(f"plan {plan['id']} cannot be run: {plan['problem']}. Lock a new one with --change")
-    flags = {"open_stop_cost": None, **plan["flags"]}   # a plan from before that cost names none
+    flags = {"open_stop_cost": None, "until": None, **plan["flags"]}   # a plan from before those two names none
     planned = flags.pop("symbol") or []
     other = [k for k, v in flags.items() if _typed(args, k) and getattr(args, k) != v]
     if args.symbol and args.symbol.upper() not in planned:
@@ -471,7 +510,7 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
                          "e.g. csv:data/{symbol}.csv")
     charged = _costs(args, cfg, s)
     inputs_mod.require(s, source)
-    candles, skipped = data.load_many(source, wanted, s.timeframe, args.bars)
+    candles, skipped = _history(args, source, wanted, s.timeframe)
     pooled_inputs = {}
     if s.inputs:
         for sym in list(candles):
@@ -573,7 +612,8 @@ def cmd_backtest(args) -> None:
     ti["now"] = _plan_now(args, s, cfg, source, [this_symbols], lambda m: charged)
     _plan_or_refuse(args, s, ti)
     if s.is_universe:
-        candles = {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols}
+        candles = (_history(args, source, symbols, s.timeframe)[0] if getattr(args, "until", None) else
+                   {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols})
         res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
                                     slippage_bps=charged["slippage_bps"], funding_bps=args.funding_bps,
                                     trials=ti["trials"], trial_variance=ti["trial_variance"])
@@ -583,7 +623,7 @@ def cmd_backtest(args) -> None:
         _event_not_applied(res, s, symbols)
     else:
         inputs_mod.require(s, source)
-        candles = data.load(source, symbol, s.timeframe, args.bars)
+        candles = _history(args, source, [symbol], s.timeframe)[0][symbol]
         candles, used_inputs = inputs_mod.attach(s, source, symbol, candles)
         open_stop = _open_stop_for(args, cfg, source, symbol, s.timeframe)
         bt_kwargs = dict(params=_params(args.param), fee_bps=charged["fee_bps"],
@@ -892,6 +932,7 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
             **({"inputs": res["inputs"]} if res.get("inputs") else {}),
             code=ti["this"]["code"],   # the rules without their settings: a copy under another name shares it
             **({"test_plan": res["test_plan"]} if res.get("test_plan") else {}),
+            **({"until": args.until} if getattr(args, "until", None) else {}),
             **(record_extra or {}),
         )
         res["run"] = run["n"]
@@ -1208,14 +1249,44 @@ def cmd_promote(args) -> None:
                      + (" " + st["says"] if st.get("edited") else ""))})
 
 
+def _names(text: Optional[str]) -> Optional[List[str]]:
+    return None if text is None else [x.strip() for x in text.split(",") if x.strip()]
+
+
 def cmd_auto_ideas(args) -> None:
     """Auto ideas from the command line, after the person's yes in the chat. The runs are the dashboard's:
     this writes the settings, and a dashboard that is open follows within seconds."""
     act, src = args.action, state.agent_source()
+    if args.learned:
+        _print(auto_ideas.what_is_known())
+        return
+    if args.blocks is not None:
+        auto_ideas.make_view()
+        _print(auto_ideas.find_blocks(args.blocks, args.kind, args.limit))
+        return
+    if act == "how":
+        _print({**auto_ideas.HOW, "says": "The steps of a run, and what each part of the dashboard teaches the next idea."})
+        return
+    if act in ("show", "list"):
+        auto_ideas.make_view()      # how the trials stand now
+    if act == "show":
+        if not str(args.target or "").isdigit():
+            raise SystemExit("Say which idea: opentradingagents auto-ideas show NUMBER (the numbers are in auto-ideas list)")
+        _print(auto_ideas.one(int(args.target), prompt=args.prompt))
+        return
+    if act == "lesson":
+        if not (args.target and args.act):
+            raise SystemExit("Say which lesson and what to do: opentradingagents auto-ideas lesson ID --act edit|mute|unmute|delete "
+                             "[--text \"...\"]. The ids are in auto-ideas --learned")
+        _print(auto_ideas.lesson(args.target, args.act, args.text, src))
+        return
+    if args.target is not None:
+        raise SystemExit(f"auto-ideas {act} takes nothing after it")
     if act == "list":
         got = auto_ideas.listing(args.before_number, args.limit)
-        keep = ("number", "name", "asset", "market", "text", "result", "reason", "on_paper", "paper_note", "model")
-        _print({"ideas": [{k: r[k] for k in keep} for r in got["ideas"]], "more": got["more"]})
+        keep = ("number", "name", "asset", "market", "text", "result", "state", "reason", "cause", "learned", "on_paper", "paper_note", "model")
+        _print({"ideas": [{k: r[k] for k in keep} for r in got["ideas"]], "more": got["more"],
+                "says": "opentradingagents auto-ideas show NUMBER gives one idea in full."})
         return
     if act in ("on", "off"):
         auto_ideas.set_settings({"on": act == "on"}, src)
@@ -1224,21 +1295,31 @@ def cmd_auto_ideas(args) -> None:
     elif act == "run":
         if not auto_ideas.dashboard_runs():
             raise SystemExit("The dashboard is not running, and it does the runs. Open it first: opentradingagents dashboard")
-        auto_ideas.ask_now(src)
+        auto_ideas.ask_now(src, seed=args.seed)
     elif act == "settings":
         bar = {k: getattr(args, k) for k in auto_ideas.BAR if getattr(args, k) is not None}
+        mine = {k: v for k, v in (("families", _names(args.families)), ("reasons", _names(args.reasons)), ("tools", _names(args.tools)),
+                                  ("data", _names(args.data)), ("markets", _names(args.only_markets)),
+                                  ("hold", None if args.hold is None else "" if args.hold == "any" else args.hold),
+                                  ("text", args.words)) if v is not None}
+        learn = {**{k: True for k in _names(args.learn_from) or []}, **{k: False for k in _names(args.not_from) or []}}
         new = {**{k: v for k, v in (("every_hours", args.every), ("max_per_day", args.max_per_day), ("model", args.model),
                                     ("markets", args.markets.split(",") if args.markets else None),
-                                    ("to_paper", None if args.to_paper is None else args.to_paper == "on")) if v is not None},
-               **({"bar": bar} if bar else {})}
+                                    ("to_paper", None if args.to_paper is None else args.to_paper == "on"), ("who", args.who),
+                                    ("mix", args.mix), ("blocks_max", args.blocks_max), ("side", args.side),
+                                    ("test_markets", args.test_markets)) if v is not None},
+               **({"account": args.account or None} if args.account is not None else {}),
+               **({"mine": mine} if mine else {}), **({"learn_from": learn} if learn else {}), **({"bar": bar} if bar else {})}
         if args.before is not None:
             auto_ideas.set_before(args.before, src)
         if new:
             auto_ideas.set_settings(new, src)
+    auto_ideas.make_view()        # a page reads what is stored; a command works it out, and stores it for the page too
     st = auto_ideas.status()
-    out = {k: st[k] for k in ("state", "says", "settings", "agent", "now", "next_at", "next_asset", "tally", "today_left", "problem")}
+    out = {k: st[k] for k in ("state", "says", "goal", "settings", "agent", "now", "next_at", "next_asset", "tally", "counts", "trial",
+                              "nothing_fits", "today_left", "problem")}
     if st["last"]:
-        out["last"] = {k: st["last"][k] for k in ("number", "name", "result", "reason", "on_paper")}
+        out["last"] = {k: st["last"][k] for k in ("number", "name", "result", "state", "reason", "cause", "learned", "on_paper")}
     if act == "run":
         out["says"] = "Asked. The dashboard starts it within a few seconds."
     elif st["settings"]["on"] and not auto_ideas.dashboard_runs():
@@ -1287,6 +1368,34 @@ def cmd_news_check(args) -> None:
     elif st["state"] == "waiting_user":
         out["next"] = "Tell the user what you found. They answer in the dashboard."
     _print(out)
+
+
+def cmd_goal(args) -> None:
+    """How much to make and how much can still be lost on an account. The amount to make is set after the
+    person's yes; what can be lost is that account's own limit and is never changed here."""
+    if args.make is not None and args.clear:
+        raise SystemExit("Give --make or --clear, not both.")
+    if args.make is not None or args.clear:
+        got = auto_ideas.set_goal(args.connection, None if args.clear else args.make, state.agent_source())
+        _print({"goal": got, "says": "Saved. " + str(got.get("says") or "")})
+        return
+    got = auto_ideas.goal_now(args.connection)
+    _print({"goal": got, "says": got.get("says"),
+            "next": "opentradingagents goal --make DOLLARS [--connection NAME] sets how much to make; --clear just grows"})
+
+
+def cmd_idea_test(args) -> None:
+    """Put one strategy before the judge of Auto ideas: several markets together, with costs, against the goal. The newest six months
+    stay sealed. It starts nothing, and it counts as a try."""
+    s, cfg = spec.get(args.name), state.load_config()
+    if s.is_universe:
+        raise SystemExit(f"{s.name} ranks markets against each other. The judge tests a rule for one market on several.")
+    markets = [m.upper() for m in _names(args.symbols) or s.markets]
+    # on record before the result: a test that is not saved is a try all the same, and one list of markets is one
+    state.journal("test_not_saved", **state.agent_tags(), strategy=s.name,
+                  **{"try": {"strategy": s.name, "symbols": sorted(markets), "timeframe": s.timeframe,
+                             "fingerprint": fingerprint.of(s), "code": testplan.code_id(s)}})
+    _print(auto_ideas.test_one(s.name, markets, args.data or s.data or cfg["data"]["source"], s.timeframe, args.bars, args.connection))
 
 
 def cmd_news_sources(args) -> None:
@@ -2483,6 +2592,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--all-markets", action="store_true",
                     help="a pooled run over every market in the strategy's markets:")
     sp.add_argument("--bars", type=int, default=3000)
+    sp.add_argument("--until", type=_until_arg, metavar="YYYY-MM-DD",
+                    help="use only candles closed before this day (UTC): the newer prices stay unseen")
     sp.add_argument("--data", help="a source name (see `opentradingagents list --sources`), csv:<path> or -")
     sp.add_argument("--param", action="append", help="override a param, e.g. --param fast=12")
     sp.add_argument("--venue", help="charge this venue's usual costs: a venue name or one of your "
@@ -2554,8 +2665,34 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("auto-ideas", cmd_auto_ideas, "your agent writes one new idea on a schedule while the dashboard is open, the "
                                           "app tests it with costs, and never goes further than paper. Off by default")
     sp.add_argument("action", nargs="?", default="status",
-                    choices=("status", "on", "off", "pause", "resume", "run", "settings", "list"),
-                    help="after the user's yes in the chat: on, off, pause, resume, run (one now), settings")
+                    choices=("status", "on", "off", "pause", "resume", "run", "settings", "list", "show", "lesson", "how"),
+                    help="after the user's yes in the chat: on, off, pause, resume, run (one now), settings. To read: status, list, "
+                         "show NUMBER (one idea in full), how. lesson ID --act changes a lesson")
+    sp.add_argument("target", nargs="?", help="with show: the number of an idea; with lesson: its id")
+    sp.add_argument("--learned", action="store_true", help="what it learned: lessons with their proof, parked ideas, three measures")
+    sp.add_argument("--blocks", nargs="?", const="", metavar="WORD", help="the building blocks an idea is made of, all or those with a word")
+    sp.add_argument("--kind", choices=("reason", "exit", "state", "tool", "data"), help="with --blocks: one kind")
+    sp.add_argument("--prompt", action="store_true", help="with show: also the exact question it was asked with")
+    sp.add_argument("--seed", type=int, help="with run: the random number of an earlier idea, to draw the same way again")
+    sp.add_argument("--act", choices=("edit", "mute", "unmute", "delete"), help="with lesson: what to do")
+    sp.add_argument("--text", help="with lesson --act edit: the new words")
+    sp.add_argument("--who", choices=auto_ideas.WHO, help="who picks: agent (by what fits and what is known), random (among what fits) or "
+                                                         "mine (within what the user chose, below)")
+    for flag, what in (("--families", "kinds of idea: " + ", ".join(auto_ideas.FAMILIES)), ("--reasons", "reasons, by their id in --blocks"),
+                       ("--tools", "tools, by their id in --blocks"), ("--data", "data beside price, by its id in --blocks")):
+        sp.add_argument(flag, metavar="LIST", help=f"with --who mine: {what}. \"\" for any")
+    sp.add_argument("--only-markets", dest="only_markets", metavar="LIST", help="with --who mine: crypto,stocks,commodities. \"\" for any")
+    sp.add_argument("--hold", choices=(*auto_ideas.HOLDS, "any"), help="with --who mine: how long a trade lasts")
+    sp.add_argument("--words", help="with --who mine: the idea in the user's own words. It is a wish, never a rule")
+    sp.add_argument("--account", metavar="CONNECTION", help="whose goal, room and costs count. \"\" for the one that trades")
+    sp.add_argument("--mix", choices=auto_ideas.MIX, help="new ideas, a mix, or make better what runs")
+    sp.add_argument("--blocks-max", dest="blocks_max", type=int, choices=(1, 2, 3), help="most tools, states and data one idea may combine")
+    sp.add_argument("--side", choices=auto_draft.SIDES, help="long, short or both")
+    sp.add_argument("--test-markets", dest="test_markets", type=int, choices=auto_ideas.TEST_MARKETS,
+                    help="how many markets each idea is tested on. Only more works here: fewer is set on the dashboard page")
+    learns = ", ".join(k for k, *_ in auto_ideas.SOURCES)
+    sp.add_argument("--learn-from", dest="learn_from", metavar="LIST", help=f"what an idea may learn from, switched on: {learns}")
+    sp.add_argument("--not-from", dest="not_from", metavar="LIST", help="the same, switched off (the goal always counts)")
     sp.add_argument("--every", type=int, choices=auto_ideas.HOURS, metavar="HOURS", help="one idea every 2, 4, 8 or 24 hours")
     sp.add_argument("--markets", metavar="LIST", help="which markets it rotates through: crypto,stocks,commodities")
     sp.add_argument("--max-per-day", type=int, choices=auto_ideas.PER_DAY, metavar="N", help="most ideas a day: 4, 8 or 12")
@@ -2569,7 +2706,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--before", metavar="TRIED:PASSED", help="with settings, while the list is empty: ideas tried another "
                                                              "way before, added to the count, e.g. 120:6")
     sp.add_argument("--before-number", type=int, metavar="N", help="with list: ideas with a lower number")
-    sp.add_argument("--limit", type=int, default=20, help="with list: how many")
+    sp.add_argument("--limit", type=int, default=20, help="with list and --blocks: how many")
+
+    sp = add("goal", cmd_goal, "how much to make on an account, beside what can still be lost there (its own limit)")
+    sp.add_argument("--connection", help="which account (default: the one Auto ideas aims at, else the one that trades)")
+    sp.add_argument("--make", type=float, metavar="DOLLARS", help="after the user's yes: how much to make, counted from its start")
+    sp.add_argument("--clear", action="store_true", help="take the amount away: the goal is then to grow")
+
+    sp = add("idea-test", cmd_idea_test, "ask the judge of Auto ideas about a strategy: several markets together, with costs, against "
+                                         "the goal. The newest six months stay sealed; it starts nothing")
+    sp.add_argument("name")
+    sp.add_argument("--symbols", metavar="A,B,C", help="the markets (default: those in its strategy.md)")
+    sp.add_argument("--data", help="price source (default: its own)")
+    sp.add_argument("--bars", type=int, help="candles before the sealed months (default: as Auto ideas does)")
+    sp.add_argument("--connection", help="whose goal and costs (default: the one Auto ideas aims at)")
     sp = add("sceptic", cmd_sceptic, "the sceptic check (off by default): facts against a strategy, a brief for a "
                                      "different reviewer, its verdict, where it stands, and the setting")
     sp.add_argument("action", choices=["facts", "brief", "record", "status", "setting"])
@@ -2606,6 +2756,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument(flag, help="lock: as in backtest")
     sp.add_argument("--all-markets", action="store_true", help="lock: as in backtest")
     sp.add_argument("--bars", type=int, default=3000, help="lock: as in backtest")
+    sp.add_argument("--until", type=_until_arg, metavar="YYYY-MM-DD", help="lock: as in backtest")
     for flag, default in (("--fee-bps", None), ("--slippage-bps", None), ("--funding-bps", 0.0), ("--holdout", None)):
         sp.add_argument(flag, type=float, default=default, help="lock: as in backtest")
     sp.add_argument("--open-stop-cost", type=_open_stop_arg, default=None, metavar="R", help="lock: as in backtest")

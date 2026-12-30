@@ -865,6 +865,9 @@ class Live:
         self.live_positions: List[Dict] = []
         # Auto ideas: off until the person turns it on. It has no way to the trader (auto_ideas.py).
         self.auto_ideas = auto_ideas.Engine(publish=self.publish)
+        # the last cached read of each account, for the goal: never a new one
+        auto_ideas.read_live = lambda: {n: {"equity_usd": (e or {}).get("balance"), "loss_room_usd": (e or {}).get("loss_room")}
+                                        for n, e in self.accounts.public_snapshot().items()}
         self._bets: Optional[Dict] = None   # effective-independent-bets, warmed in the background
         self.ccxt_status = {"installing": False, "error": None}
         self._exchanges: Optional[List[Dict]] = None
@@ -2028,7 +2031,7 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001 - a missing picture must not break a page
                 self._json(404, {"error": str(e)})
         elif u.path == "/api/profile":
-            self._json(200, state.onboarding())
+            self._json(200, {**state.onboarding(), "goal_targets": auto_ideas.view().get("accounts") or []})
         elif u.path == "/api/desk/scorecards":
             # Read-only: per-strategy realised P&L / win% and the account equity series,
             # aggregated from the closed trades the journal already records. Nothing here
@@ -2068,11 +2071,13 @@ class _Handler(BaseHTTPRequestHandler):
             # journal and the signal log plus the background price cache; it never calls a
             # venue in this path, so it cannot disturb trading.
             try:
-                self._json(200, whatif.build(
+                got = whatif.build(
                     strategy=q.get("strategy"), symbol=q.get("symbol"),
                     connection=q.get("connection"), since=q.get("since"), rule=q.get("rule"),
                     account=q.get("account"),
-                    extra_slots=int(q.get("extra_slots") or 0), cfg=self.live.cfg))
+                    extra_slots=int(q.get("extra_slots") or 0), cfg=self.live.cfg)
+                # beside it, how the parked ideas of Auto ideas would have done: from its stored view
+                self._json(200, {**got, "parked_ideas": auto_ideas.learned().get("forward")})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
         elif u.path == "/api/strategy":
@@ -2236,6 +2241,20 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(e)})
         elif u.path == "/api/auto-ideas/how":
             self._json(200, auto_ideas.HOW)
+        elif u.path == "/api/auto-ideas/learned":
+            # The lessons, the parked ideas and whether it is getting better. Stored files only.
+            self._json(200, auto_ideas.learned())
+        elif u.path == "/api/auto-ideas/blocks":
+            try:
+                self._json(200, auto_ideas.find_blocks(q.get("q"), q.get("kind"), q.get("limit")))
+            except ValueError as e:
+                self._json(400, {"error": str(e)})
+        elif u.path == "/api/goal":
+            # How much to make and how much can still be lost, per account. The kind and words of the goal are in the profile.
+            try:
+                self._json(200, auto_ideas.goal_of(q.get("connection") or None))
+            except ValueError as e:
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/weights":
             # the setting and each live row's weight, from local files only
             self._json(200, weights.view(self.live.trader.positions().values()))
@@ -2501,7 +2520,7 @@ class _Handler(BaseHTTPRequestHandler):
                         state.answer(k, v, from_dashboard=self._from_page(), tighten_only=not self._from_page())
                         if k == "max_total_loss_usd" and self._from_page():
                             release_raised_floor(state.load_config()["limits"].get(k), self.live)
-                return self._json(200, state.onboarding())
+                return self._json(200, {**state.onboarding(), "goal_targets": auto_ideas.view().get("accounts") or []})
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which
                 # is the whole point of showing them as settings rather than as a readout.
@@ -2572,8 +2591,12 @@ class _Handler(BaseHTTPRequestHandler):
                 # token like every other action, rate-limited and time-limited per pair.
                 from . import practice
                 try:
-                    return self._json(200, _run_practice(body["strategy"], str(body["symbol"]),
-                                                          body.get("connection"), self.live.cfg, T))
+                    got = _run_practice(body["strategy"], str(body["symbol"]), body.get("connection"), self.live.cfg, T)
+                    # the adapter was asked anyway: its smallest order is kept for what fits this account
+                    least = (got.get("order") or {}).get("min_order_usd") if isinstance(got, dict) else None
+                    if least:
+                        auto_ideas.learn_market(got.get("connection"), body["symbol"], {"min_notional": least})
+                    return self._json(200, got)
                 except practice.PracticeUsage as e:
                     return self._json(400, {"error": str(e)})
                 except TimeoutError as e:
@@ -2738,7 +2761,14 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/auto-ideas/pause":
                 return self._auto_ideas(lambda: auto_ideas.set_settings({"paused": body.get("paused")}, who["source"], page=self._from_page()))
             elif u.path == "/api/auto-ideas/run":
-                return self._auto_ideas(lambda: auto_ideas.ask_now(who["source"]))
+                return self._auto_ideas(lambda: auto_ideas.ask_now(who["source"], seed=body.get("seed")))
+            elif u.path == "/api/auto-ideas/lesson":
+                # done by a child, so no work of it is in this process and no lock is held while it waits
+                return self._json(200, auto_ideas.in_child("lesson", {**{k: body.get(k) for k in ("id", "act", "text")}, "source": who["source"]}))
+            elif u.path == "/api/goal":
+                # How much to make on one account (null: just grow). What can be lost is that account's limit and is
+                # never set here. The kind and words of the goal stay on /api/profile.
+                return self._json(200, auto_ideas.in_child("goal", {**{k: body.get(k) for k in ("connection", "make_usd")}, "source": who["source"]}))
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()

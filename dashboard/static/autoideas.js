@@ -23,8 +23,11 @@ export const AI = {
   form: null,            // the settings edit buffer while mode === "settings"
   started: false,        // the form opened from "off" (Start), not from the header (Save)
   how: null,             // cached GET /api/auto-ideas/how
-  overlay: null,         // body-level window: {kind:"how"} | {kind:"detail", idea} | {kind:"list"}
+  overlay: null,         // body-level window: {kind:"how"|"detail"|"list"|"settings"|"run"|"learned"}
   list: null,            // {ideas, more, busy} for the "See all" window
+  learned: null,         // {lessons, parked, progress, busy, err} for the What I have learned window
+  names: {},             // id -> name of the building blocks seen in a search, for the chosen chips
+  picks: {},             // per-kind search state for "I choose": {reason:{q,rows,busy}, data, tool}
   focusReturn: null,
 };
 
@@ -43,6 +46,21 @@ const AI_IC = {
   play: SV('<path d="M7 5l12 7-12 7z"/>'),
   info: SV('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'),
   check: SV('<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>'),
+  spark: SV('<path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><path d="M6.5 6.5l2.6 2.6M14.9 14.9l2.6 2.6M17.5 6.5l-2.6 2.6M9.1 14.9l-2.6 2.6"/>'),
+  star: SV('<path d="M12 3l2 5 5 1-4 4 1 5-4-2-4 2 1-5-4-4 5-1z"/>'),
+  sliders: SV('<path d="M4 6h8M18 6h2M4 12h4M10 12h10M4 18h12M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="7" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>'),
+  target: SV('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>'),
+  book: SV('<path d="M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2z"/><path d="M9 4v16"/>'),
+  layers: SV('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'),
+  filter: SV('<path d="M3 5h18l-7 8v6l-4 2v-8z"/>'),
+  cal: SV('<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 9h16M8 3v4M16 3v4"/>'),
+  flask: SV('<path d="M9 3h6M10 3v6l-5 9a1 1 0 001 1h12a1 1 0 001-1l-5-9V3"/>'),
+  paper: SV('<path d="M12 3v18M8 7h6a2.5 2.5 0 010 5H9a2.5 2.5 0 000 5h7"/>'),
+  pulse: SV('<path d="M3 12h4l2-6 4 12 2-6h6"/>'),
+  branch: SV('<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v4a3 3 0 003 3h3"/><path d="M15 12l3-3-3-3"/>'),
+  loop: SV('<path d="M12 14c2-3 5-3 7-3V5c-2 0-5 0-7 3-2-3-5-3-7-3v6c2 0 5 0 7 3z"/><path d="M12 14v5"/>'),
+  redo: SV('<path d="M4 12a8 8 0 0113-6.2"/><path d="M17 2.5v4h-4"/><path d="M20 12a8 8 0 01-13 6.2"/><path d="M7 21.5v-4h4"/>'),
+  search: SV('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/>'),
 };
 const AI_TICK = CHECK_ICON;
 const AI_CROSS = SV('<path d="M6 6l12 12M18 6L6 18"/>');
@@ -51,6 +69,39 @@ const AI_MARKETS = [["crypto", "Crypto"], ["stocks", "Stocks and ETFs"], ["commo
 const aiMkt = k => (AI_MARKETS.find(m => m[0] === k) || [k, k])[1];
 const AI_EVERY = [[2, "Every 2 hours", "2 h"], [4, "Every 4 hours", "4 h"], [8, "Every 8 hours", "8 h"], [24, "Once a day", "Daily"]];
 const AI_CAP = [[4, "4"], [8, "8"], [12, "12"]];
+
+/* ── the kinds, the three ways to pick, and the More-control choices ──
+ * The kinds are ideas.FAMILIES (ten), in plain words. What the parts know arrives a
+ * little after the first start, so every window works with a field that is still missing. */
+const AI_FAMILIES = [
+  ["trend", "Trend"], ["momentum", "Momentum"], ["breakout", "Breakout"], ["pullback", "Pullback"],
+  ["mean_reversion", "Mean reversion"], ["volume", "Volume"], ["volatility", "Volatility"],
+  ["seasonality", "Seasonal"], ["funding_positioning", "Funding and positioning"], ["other", "Other"],
+];
+const aiFam = k => (AI_FAMILIES.find(f => f[0] === k) || [k, k])[1];
+const AI_HOLD = [["", "Any"], ["hours", "Hours"], ["days", "A few days"], ["weeks", "Weeks"]];
+const AI_SIDE = [["long", "Long only"], ["short", "Short only"], ["both", "Both"]];
+const AI_MIX = [["new", "More new"], ["mix", "A mix"], ["improve", "Improve"]];
+const AI_BLOCKS = [[1, "1"], [2, "2"], [3, "3"]];
+const AI_TESTM = [[4, "4"], [6, "6"], [8, "8"]];
+// the three ways to pick: [slug, name, line, badge]
+const AI_WHO = [
+  ["agent", "My agent chooses", "It weighs your goal, your limits and what fits, then picks.", "Default"],
+  ["random", "Surprise me", "A random idea from the ones that fit your account.", ""],
+  ["mine", "I choose", "You set the kind, the tools and the markets.", ""],
+];
+const AI_WHO_IC = {agent: "spark", random: "star", mine: "sliders"};
+// one switch per source an idea may learn from. "goal" is always on and cannot be turned off.
+const AI_LEARN = [
+  ["goal", "Goal and limits", true], ["library", "Library and Data", false], ["strategies", "Open strategies", false],
+  ["screener", "Screener", false], ["events", "Events", false], ["backtests", "Backtests and sceptic check", false],
+  ["paper", "Paper, 7 and 30 day results", false], ["live", "Live trades", false], ["whatif", "What if", false],
+  ["lessons", "Lessons", false],
+];
+const AI_LEARN_DEFAULT = () => { const o = {}; AI_LEARN.forEach(([k]) => { o[k] = true; }); return o; };
+const AI_MINE_KINDS = [["reasons", "reason", "Reasons the price should move", "Search reasons"],
+  ["data", "data", "Data beside price", "Search the data that is there"],
+  ["tools", "tool", "Tools", "Search indicators and concepts"]];
 // The AI model field uses the shared picker (modelpick.js). Its list comes from a public source, not
 // a hardcoded set, and is filtered to the models Auto ideas' own program can run. Empty = your agent's
 // default. The engine still checks the id and returns the reason beside the field.
@@ -102,8 +153,17 @@ export function aiOnEvent(d){
   aiPaintOverlay();
 }
 function aiFormFrom(s){
+  s = s || {};
+  const mine = s.mine || {};
   return {every_hours: s.every_hours, markets: [...(s.markets || [])], max_per_day: s.max_per_day,
-    model: s.model || "", to_paper: !!s.to_paper, bar: {...(s.bar || {})}};
+    model: s.model || "", to_paper: !!s.to_paper, bar: {...(s.bar || {})},
+    // a missing key is its default, so an old settings file still opens.
+    who: s.who || "agent", account: s.account || null, mix: s.mix || "new",
+    blocks_max: isNum(s.blocks_max) ? s.blocks_max : 3, side: s.side || "both",
+    test_markets: isNum(s.test_markets) ? s.test_markets : 6,
+    mine: {families: [...(mine.families || [])], reasons: [...(mine.reasons || [])], tools: [...(mine.tools || [])],
+           data: [...(mine.data || [])], markets: [...(mine.markets || [])], hold: mine.hold || "", text: mine.text || ""},
+    learn_from: {...AI_LEARN_DEFAULT(), ...(s.learn_from || {}), goal: true}};
 }
 // the five numbers of the pass bar, editable on the page (stricter anywhere, looser only here)
 const AI_BAR = [
@@ -133,6 +193,47 @@ function aiHeadPlain(){
 }
 const AI_WORD = {waiting: "On", running: "Testing", paused: "Paused", cap: "Daily limit reached",
   no_agent: "No agent", signed_out: "Signed out", failed: "Paused"};
+// the state of one idea (idea_judge): the plain word (contract words) and the pill tone
+const AI_STATE_WORD = {dropped: "Tested and dropped", candidate: "Candidate", trial: "On trial",
+  proven: "Proven on paper", retired: "Retired", parked: "Parked", unfinished: "Unfinished"};
+const AI_STATE_TONE = {dropped: "bad", candidate: "info", trial: "warn", proven: "good",
+  retired: "", parked: "", unfinished: ""};
+// a dropped idea's one main cause, as a short label from the fixed set (never the raw code)
+const AI_CAUSE_LABEL = {costs: "Costs too high", no_edge: "No edge", too_few_trades: "Too few trades",
+  one_market: "One market only", drop_too_big: "Drop too big", sealed_failed: "Failed on unseen months",
+  duplicate: "Same as another", does_not_fit: "Does not fit"};
+function aiCauseLabel(idea){ return (idea.cause && AI_CAUSE_LABEL[idea.cause]) || ""; }
+// a passed idea waiting its turn for a paper trial (at most three run at once): its place in line
+function aiWaitWord(idea){ return isNum(idea.waits) ? `Waiting for paper, number ${idea.waits}` : ""; }
+// the short line shown in a row or strip: a dropped idea shows its cause label, the rest the reason
+function aiCause(idea){ return idea.state === "dropped" ? (aiCauseLabel(idea) || idea.reason || "") : (idea.reason || ""); }
+// the box on the Desk shows the dropped idea's cause label and then its reason sentence
+function aiCauseFull(idea){
+  if (idea.state !== "dropped") return idea.reason || "";
+  const lab = aiCauseLabel(idea);
+  return lab ? (idea.reason ? `${lab}. ${idea.reason}` : lab) : (idea.reason || "");
+}
+// On paper never shows on a dropped or retired idea
+function aiOnPaper(idea){ return !!idea.on_paper && idea.state !== "dropped" && idea.state !== "retired"; }
+// "N label", singular or plural
+function aiPlural(n, one, many){ return `${Number(n).toLocaleString()} ${n === 1 ? one : (many || one + "s")}`; }
+// money for each $1 risked, from an R number; at most two decimals
+function aiMoney(r){ return isNum(r) ? `${r >= 0 ? "+" : "-"}$${Math.abs(r).toFixed(2)}` : null; }
+// a measure's "got": the engine's ready-to-print "shown" when it is there, else formatted by unit
+function aiGot(m){
+  if (!m) return "-";
+  if (m.shown !== null && m.shown !== undefined && m.shown !== "") return m.shown;
+  if (m.got === null || m.got === undefined) return "-";
+  if (m.unit === "R") return aiMoney(m.got);
+  if (m.unit === "share"){ const p = m.got > 1 ? m.got : m.got * 100; return `${Math.round(p)}%`; }
+  return isNum(m.got) ? Math.round(m.got).toLocaleString() : String(m.got);
+}
+// an old costed figure, at most two decimals (no three-decimal numbers)
+function aiOldNum(m){ return isNum(m.got) ? (Math.round(m.got * 100) / 100).toLocaleString() : String(m.got); }
+// a folded block, with the same chevron the "More control" fold uses
+function aiFold(title, inner){
+  return `<details class="ai2-fold"><summary>${esc(title)}<span class="ai2-foldch">${SV('<path d="M9 6l6 6-6 6"/>')}</span></summary>${inner}</details>`;
+}
 function aiHead(){
   const d = AI.data, st = d.state;
   // the state word is the state only (On, Paused, ...). A run shows the idea number. The last result
@@ -188,9 +289,38 @@ function aiStepsRow(active, outcome){
 }
 function aiEta(s){ const m = Math.round(s / 60); return m <= 1 ? "About a minute left" : `About ${m} minutes left`; }
 
+// "3 candidates, 1 proven on paper" from the counts map, left out when the map is missing
+function aiKeptWord(c){
+  if (!c) return "";
+  const bits = [];
+  if (isNum(c.candidates)) bits.push(`${c.candidates} candidate${c.candidates === 1 ? "" : "s"}`);
+  if (isNum(c.proven)) bits.push(`${c.proven} proven on paper`);
+  return bits.join(", ");
+}
+/* the Desk card when nothing fits the account: the honest banner, the counts, and what comes next.
+ * Shown only when the server serves nothing_fits; otherwise the ordinary between view runs. */
+function aiNothingFits(){
+  const d = AI.data, nf = d.nothing_fits, c = d.counts || {};
+  const kept = aiKeptWord(c);
+  const parkedN = isNum(c.parked) ? c.parked : (nf && nf.parked);
+  const note = isNum(parkedN)
+    ? `Parked ideas come back on their own when your goal, your size, the venue or your data change. ${parkedN} ${parkedN === 1 ? "is" : "are"} waiting in What I have learned.`
+    : `Parked ideas come back on their own when your goal, your size, the venue or your data change.`;
+  const next = nf.change
+    ? `<span class="ai-kvv" style="font-size:13.5px">${esc(nf.change)}</span>`
+    : `<span class="ai-kvv mut">Waiting for a change</span>`;
+  return `<div class="ai-banner warn" role="status"><b>Nothing fits this account now.</b> ${esc(nf.says || "")}</div>
+    <div class="ai-row">
+      ${isNum(c.tested) ? `<div class="ai-kv"><span class="ai-kvl">Tested so far</span><span class="ai-kvv">${c.tested.toLocaleString()} ideas</span></div>` : ""}
+      ${kept ? `<div class="ai-kv"><span class="ai-kvl">Kept</span><span class="ai-kvv" style="font-size:13.5px">${esc(kept)}</span></div>` : ""}
+    </div>
+    <div class="ai-row"><div class="ai-kv"><span class="ai-kvl">${nf.change ? "The cheapest change" : "Next idea"}</span>${next}</div></div>
+    <div class="ai-note">${esc(note)} <button type="button" class="ai-link" data-ai="learned">What I have learned</button></div>`;
+}
 /* between runs: the next run, the tally, the luck line, today's squares and the recent list */
 function aiBetween(){
   const d = AI.data;
+  if (d.nothing_fits) return aiNothingFits();
   const prob = d.problem ? `<div class="ai-banner ${d.state === "cap" ? "mut" : "warn"}" role="status">${esc(d.problem.says)}</div>` : "";
   const nextKv = d.next_at && d.state !== "paused" && d.state !== "off"
     ? `<div class="ai-kv"><span class="ai-kvl">Next idea in</span><span class="ai-kvv" id="ai-countdown" data-ai-next="${d.next_at}">${esc(aiCountdown(d.next_at))}${d.next_asset ? `<small>${esc(aiMkt(d.next_asset))}</small>` : ""}</span></div>`
@@ -200,9 +330,12 @@ function aiBetween(){
   const today = aiToday(d.today, d.today_left);
   const result = d.last ? aiResultStrip(d.last) : "";
   const listed = isNum(d.tally.listed) ? d.tally.listed : (d.recent || []).length;
-  const recent = (d.recent && d.recent.length)
-    ? `<div class="ai-recent"><div class="ai-recenth"><b>Recent ideas</b><button type="button" class="ai-link" data-ai="list">See all ${listed.toLocaleString()}</button></div>${aiList(d.recent)}</div>`
-    : `<div class="ai-recent"><div class="ai-empty">No ideas yet. The first one writes itself on the schedule.</div></div>`;
+  // the last idea already has its own box above, so the list starts at the one before it
+  let recentRows = d.recent || [];
+  if (d.last && recentRows.length && recentRows[0].id === d.last.id) recentRows = recentRows.slice(1);
+  const recent = recentRows.length
+    ? `<div class="ai-recent"><div class="ai-recenth"><b>Recent ideas</b><span class="ai2-recentlinks"><button type="button" class="ai-link" data-ai="learned">What I have learned</button><button type="button" class="ai-link" data-ai="list">See all ${listed.toLocaleString()}</button></span></div>${aiList(recentRows)}</div>`
+    : `<div class="ai-recent"><div class="ai-empty">No earlier ideas yet. The next one writes itself on the schedule.</div></div>`;
   return `${prob}<div class="ai-row">${nextKv}${tally}</div>${luck}${today}${result}${recent}`;
 }
 function aiToday(today, left){
@@ -220,37 +353,44 @@ function aiToday(today, left){
 const AI_FIG = [["return_pct", "Return"], ["max_drawdown_pct", "Worst drop"], ["trades", "Trades"]];
 function aiMeasure(idea, key){ return (idea.measures || []).find(m => m.key === key); }
 function aiFigVal(key, m){
-  if (!m || !isNum(m.got)) return "n/a";
+  if (!m || !isNum(m.got)) return "-";
   if (key === "return_pct") return `${m.got > 0 ? "+" : ""}${m.got.toFixed(0)}%`;
   if (key === "max_drawdown_pct") return `${Math.abs(m.got).toFixed(0)}%`;
   return m.got.toLocaleString();
 }
 function aiResultStrip(idea){
-  const r = idea.result;
+  const r = idea.result, waitw = aiWaitWord(idea);
   if (r === "pass"){
     const figs = AI_FIG.map(([k, l]) => `<span class="ai-fig"><span class="ai-figl">${l}</span><span class="ai-figv">${esc(aiFigVal(k, aiMeasure(idea, k)))}</span></span>`).join("");
+    const badge = waitw ? `<span class="ai-ipaper"${idea.paper_note ? ` title="${esc(idea.paper_note)}"` : ""}>${esc(waitw)}</span>`
+      : aiOnPaper(idea) ? '<span class="ai-ipaper">On paper now</span>' : "";
     return `<button type="button" class="ai-strip pass" data-ai="detail" data-ai-id="${esc(idea.id)}">
-      <span class="ai-striptop"><span class="ai-stripr">Passed</span><span class="ai-stripnm">${esc(idea.name || "")}</span>${idea.on_paper ? '<span class="ai-ipaper">On paper now</span>' : ""}</span>
+      <span class="ai-striptop"><span class="ai-stripr">Passed</span><span class="ai-stripnm">${esc(idea.name || "")}</span>${badge}</span>
       <span class="ai-figs">${figs}</span></button>`;
   }
   const word = r === "fail" ? "Did not pass" : "Unfinished";
+  // the box carries the dropped idea's cause label and then its reason sentence
   return `<button type="button" class="ai-strip ${r === "fail" ? "fail" : "mut"}" data-ai="detail" data-ai-id="${esc(idea.id)}">
-    <span class="ai-striptop"><span class="ai-stripr">${word}</span>${idea.name ? `<span class="ai-stripnm">${esc(idea.name)}</span>` : ""}</span>
-    <span class="ai-stripreason">${esc(idea.reason || "")}</span></button>`;
+    <span class="ai-striptop"><span class="ai-stripr">${esc((idea.state && AI_STATE_WORD[idea.state]) || word)}</span>${idea.name ? `<span class="ai-stripnm">${esc(idea.name)}</span>` : ""}</span>
+    <span class="ai-stripreason">${esc(aiCauseFull(idea))}</span></button>`;
 }
 function aiList(rows){
   return `<div class="ai-tbl">${rows.map(aiRow).join("")}</div>`;
 }
 function aiRow(idea){
-  const tag = idea.result === "pass" ? '<span class="dtag good">Pass</span>'
+  const waitw = aiWaitWord(idea);
+  const tag = waitw ? `<span class="dtag warn">${esc(waitw)}</span>`
+    : idea.state && AI_STATE_WORD[idea.state]
+    ? `<span class="dtag ${AI_STATE_TONE[idea.state] || ""}">${esc(AI_STATE_WORD[idea.state])}</span>`
+    : idea.result === "pass" ? '<span class="dtag good">Pass</span>'
     : idea.result === "fail" ? '<span class="dtag bad">Fail</span>' : '<span class="dtag">Unfinished</span>';
   const nm = idea.name ? esc(idea.name) : '<span class="mut">New idea</span>';
-  const paper = idea.on_paper ? '<span class="ai-ipaper">On paper</span>' : "";
-  return `<button type="button" class="ai-lrow" data-ai="detail" data-ai-id="${esc(idea.id)}">
+  const paper = aiOnPaper(idea) ? '<span class="ai-ipaper">On paper</span>' : "";
+  return `<button type="button" class="ai-lrow" data-ai="detail" data-ai-id="${esc(idea.id)}"${waitw && idea.paper_note ? ` title="${esc(idea.paper_note)}"` : ""}>
     <span class="ai-lmain"><span class="ai-lnm">${nm}</span><span class="ai-lidea">${esc(idea.text || "")}</span></span>
     <span class="ai-lmkt">${esc(idea.market ? idea.market : aiMkt(idea.asset))}</span>
     ${tag}
-    <span class="ai-lreason"><span class="ai-rtext">${esc(idea.reason || "")}</span>${paper}</span>
+    <span class="ai-lreason"><span class="ai-rtext">${esc(aiCause(idea))}</span>${paper}</span>
     <span class="ai-lwhen">${esc(ago(idea.at * 1000))}</span></button>`;
 }
 
@@ -276,8 +416,15 @@ export function aiTileLine(){
 }
 
 /* ── settings in its own window: the card behind stays as it is ──────── */
-function aiSnap(f){ return JSON.stringify({every_hours: f.every_hours, max_per_day: f.max_per_day,
-  markets: [...(f.markets || [])].sort(), model: f.model || "", to_paper: !!f.to_paper, bar: f.bar || {}}); }
+function aiSnap(f){
+  const m = f.mine || {};
+  return JSON.stringify({every_hours: f.every_hours, max_per_day: f.max_per_day,
+    markets: [...(f.markets || [])].sort(), model: f.model || "", to_paper: !!f.to_paper, bar: f.bar || {},
+    who: f.who || "agent", account: f.account || null, mix: f.mix || "new", blocks_max: f.blocks_max,
+    side: f.side || "both", test_markets: f.test_markets,
+    mine: {families: [...(m.families || [])].sort(), reasons: [...(m.reasons || [])].sort(), tools: [...(m.tools || [])].sort(),
+           data: [...(m.data || [])].sort(), markets: [...(m.markets || [])].sort(), hold: m.hold || "", text: m.text || ""},
+    learn_from: f.learn_from || {}}); }
 function aiDirty(){ return !!(AI.form && AI.orig && aiSnap(AI.form) !== AI.orig); }
 /* what it costs in AI use, with the choices as they stand in the form */
 export function aiUses(f){
@@ -285,28 +432,147 @@ export function aiUses(f){
   return `This uses your own AI plan. An idea is one question to your agent, or two when its answer needs a repair. `
     + `On this schedule that is up to ${n} idea${n === 1 ? "" : "s"} a day, and never more than ${f.max_per_day} with the ones you start yourself.`;
 }
+// a top-level segmented control bound to AI.form[name] (data-ai-set).
+function aiSeg(name, opts, val, ro){
+  return `<div class="ai-seg" role="group">${opts.map(([v, l, sh]) =>
+    `<button type="button" class="ai-segb${String(val) === String(v) ? " on" : ""}" data-ai-set="${name}" data-ai-val="${esc(String(v))}" aria-pressed="${String(val) === String(v)}" ${ro ? "disabled" : ""}>${sh ? `<span class="ai-seglong">${esc(l)}</span><span class="ai-segshort">${esc(sh)}</span>` : esc(l)}</button>`).join("")}</div>`;
+}
+// a segmented control bound to AI.form.mine[name] (data-ai-mine).
+function aiMineSeg(name, opts, val, ro){
+  return `<div class="ai-seg" role="group">${opts.map(([v, l]) =>
+    `<button type="button" class="ai-segb${String(val) === String(v) ? " on" : ""}" data-ai-mine="${name}" data-ai-val="${esc(String(v))}" aria-pressed="${String(val) === String(v)}" ${ro ? "disabled" : ""}>${esc(l)}</button>`).join("")}</div>`;
+}
+
+/* The goal line: reads AI.data.goal (goals.for_account). The loss shown always comes
+ * from the account's limits, never typed here. "Change" opens the goal on Your profile. */
+function aiGoalLine(f, ro){
+  const g = AI.data && AI.data.goal;
+  const accts = (AI.data && AI.data.accounts) || (g && g.accounts) || [];
+  const acctSeg = accts.length > 1
+    ? `<span class="ai2-goalacct">Account <span class="ai2-miniseg">${accts.map(a =>
+        `<button type="button" class="ai2-mini${(f.account || (g && g.connection)) === a.connection ? " on" : ""}" data-ai-acct="${esc(a.connection)}" ${ro ? "disabled" : ""}>${esc(a.label || a.connection)}</button>`).join("")}</span></span>`
+    : (g && g.label ? `<span class="ai2-goalacct">Account <span class="ai2-mini on" aria-disabled="true">${esc(g.label)}</span></span>` : "");
+  const hasAmount = g && isNum(g.make_usd);
+  // without an amount: one short line (the loss limit, in plain words); the long sentence only on hover
+  const lose = g && isNum(g.lose_usd) ? `$${g.lose_usd.toLocaleString()}` : "";
+  const text = hasAmount
+    ? `Make <b>$${g.make_usd.toLocaleString()}</b> before losing <b>$${isNum(g.lose_usd) ? g.lose_usd.toLocaleString() : esc(String(g.lose_usd))}</b>`
+    : `No amount set. Goal: grow${lose ? `, can lose <b>${lose}</b>` : ""}`;
+  const hover = !hasAmount && g && g.says ? ` title="${esc(g.says)}"` : "";
+  const btn = hasAmount ? "Change" : "Set an amount";
+  return `<div class="ai2-goal"><span class="ai2-goall">Goal from your settings</span>
+    <span class="ai2-goalt"${hover}>${text}</span>${acctSeg}
+    <button type="button" class="ai2-goalc" data-ai="goal">${btn}</button></div>`;
+}
+
+/* Who picks the idea: three cards (agent default, surprise me, I choose). */
+function aiWhoPicks(f, ro){
+  const cards = AI_WHO.map(([slug, nm, line, badge]) => {
+    const on = (f.who || "agent") === slug;
+    return `<button type="button" class="ai2-who${on ? " sel" : ""}" data-ai-who="${slug}" aria-pressed="${on}" ${ro ? "disabled" : ""}>
+      <span class="ai2-whotick">${AI_TICK}</span>
+      <span class="ai2-whoic">${AI_IC[AI_WHO_IC[slug]]}</span>
+      <span class="ai2-whonm">${esc(nm)}${badge ? `<span class="ai2-whobadge">${esc(badge)}</span>` : ""}</span>
+      <span class="ai2-wholine">${esc(line)}</span></button>`;
+  }).join("");
+  return `<div class="ai2-whol">Who picks the idea?</div><div class="ai2-whos">${cards}</div>`;
+}
+
+function aiBlockName(id){
+  const known = AI.names[id] || ((AI.data && AI.data.picked) || {})[id]; if (known) return known;
+  const w = String(id).replace(/[-_]+/g, " "); return w.charAt(0).toUpperCase() + w.slice(1);
+}
+// the chosen chips plus a live search for one picker kind (reason, data, tool)
+function aiPickerRow(formKey, kind, label, placeholder, ro){
+  const chosen = (AI.form.mine[formKey] || []);     // ids; the names come from the search, else from the id itself
+  const chips = chosen.length ? `<div class="ai2-chips">${chosen.map(c =>
+    `<span class="ai2-chip">${esc(aiBlockName(c))}${ro ? "" : `<button type="button" class="ai2-cx" data-ai-mineremove="${formKey}" data-ai-id="${esc(c)}" aria-label="Remove">${AI_IC.close}</button>`}</span>`).join("")}</div>` : "";
+  const st = AI.picks[kind] || {};
+  const drop = (!ro && st.q) ? (st.busy
+      ? `<div class="ai2-drop"><div class="ai2-dmsg">Searching</div></div>`
+      : st.err ? `<div class="ai2-drop"><div class="ai2-dmsg">The search did not work. Try again.</div></div>`
+      : (st.rows && st.rows.length)
+        ? `<div class="ai2-drop">${st.rows.map(r => `<div class="ai2-dropr"><span class="ai2-dnm">${esc(r.name)}</span><span class="ai2-dds">${esc(r.line || r.kind || "")}</span><button type="button" class="ai2-dadd" data-ai-pickadd="${formKey}" data-ai-id="${esc(r.id)}" data-ai-nm="${esc(r.name)}">Add</button></div>`).join("")}</div>`
+        : `<div class="ai2-drop"><div class="ai2-dmsg">Nothing found for "${esc(st.q)}".</div></div>`) : "";
+  const count = chosen.length ? `<span class="ai2-pickn">${chosen.length} chosen</span>` : "";
+  return `<div class="ai2-pick">
+    <span class="ai2-pickl">${esc(label)} ${count}</span>
+    ${chips}
+    <label class="ai2-search">${AI_IC.search}<input type="text" data-ai-pick="${kind}" data-ai-pickkey="${formKey}" value="${esc(st.q || "")}" placeholder="${esc(placeholder)}" ${ro ? "disabled" : ""} aria-label="${esc(label)}"></label>
+    ${drop}</div>`;
+}
+
+/* I choose: the pickers, selected first, then a search. Kinds of idea are the ten families. */
+function aiPickers(f, ro){
+  const fams = `<div class="ai2-pick full"><span class="ai2-pickl">Kinds of idea <span class="ai2-pickn">${f.mine.families.length} of ${AI_FAMILIES.length} chosen</span></span>
+    <div class="ai-seg wrap" role="group">${AI_FAMILIES.map(([v, l]) => {
+      const on = f.mine.families.includes(v);
+      return `<button type="button" class="ai-segb${on ? " on" : ""}" data-ai-fam="${v}" aria-pressed="${on}" ${ro ? "disabled" : ""}>${esc(l)}</button>`;
+    }).join("")}</div></div>`;
+  const mkts = `<div class="ai2-pick"><span class="ai2-pickl">Markets <span class="ai2-pickn">${f.mine.markets.length} chosen</span></span>
+    <div class="ai-seg wrap" role="group">${AI_MARKETS.map(([v, l]) => {
+      const on = f.mine.markets.includes(v);
+      return `<button type="button" class="ai-segb${on ? " on" : ""}" data-ai-minemkt="${v}" aria-pressed="${on}" ${ro ? "disabled" : ""}>${esc(l)}</button>`;
+    }).join("")}</div></div>`;
+  const hold = `<div class="ai2-pick"><span class="ai2-pickl">Holding time</span>${aiMineSeg("hold", AI_HOLD, f.mine.hold, ro)}</div>`;
+  const text = `<div class="ai2-pick full"><span class="ai2-pickl">Describe it in your own words <span class="ai2-pickn">optional</span></span>
+    <textarea class="ai2-ta" data-ai-minetext rows="2" placeholder="For example: fade a sharp push into the round price in the hours before funding resets, only when the range is calm." ${ro ? "disabled" : ""} aria-label="Describe the idea in your own words">${esc(f.mine.text || "")}</textarea></div>`;
+  return `<div class="ai2-picks">${fams}
+    ${aiPickerRow("reasons", "reason", "Reasons the price should move", "Search reasons", ro)}
+    ${aiPickerRow("data", "data", "Data beside price", "Search the data that is there", ro)}
+    <div class="full">${aiPickerRow("tools", "tool", "Tools", "Search indicators and concepts", ro)}</div>
+    ${mkts}${hold}${text}</div>`;
+}
+
+/* More control (folded): the six power settings, markets to consider, the model and the pass bar. */
+function aiMoreControl(f, ro, modelErr, barFields){
+  const open = AI.overlay && AI.overlay.moreOpen;
+  const consider = `<div class="ai-seg wrap" role="group">${AI_MARKETS.map(([v, l]) => {
+    const on = f.markets.includes(v);
+    return `<button type="button" class="ai-segb${on ? " on" : ""}" data-ai-mkt="${v}" aria-pressed="${on}" ${ro ? "disabled" : ""}>${esc(l)}</button>`;
+  }).join("")}</div>`;
+  const learn = `<div class="ai2-learn">${AI_LEARN.map(([k, lab, lock]) => {
+    const on = lock ? true : !!(f.learn_from && f.learn_from[k]);
+    return `<div class="ai2-userow"><span class="ai2-un">${esc(lab)}</span>${lock ? `<span class="ai2-ux">always on</span>` : ""}
+      <button type="button" class="ai2-tgl${on ? " on" : ""}${lock ? " lock" : ""}" data-ai-learn="${k}" aria-pressed="${on}" ${lock || ro ? "disabled" : ""} aria-label="${esc(lab)}"></button></div>`;
+  }).join("")}</div>`;
+  return `<div class="ai2-more${open ? " open" : ""}">
+    <button type="button" class="ai2-morehd" data-look data-ai="morefold" aria-expanded="${!!open}">More control
+      <span class="ai2-ch">${SV('<path d="M9 6l6 6-6 6"/>')}</span></button>
+    <div class="ai2-morebody">
+      <div class="ai2-moregrid">
+        <div class="ai-fld"><span class="ai-fldl">New ideas, or improve what runs</span>${aiSeg("mix", AI_MIX, f.mix, ro)}</div>
+        <div class="ai-fld"><span class="ai-fldl">Building blocks an idea may combine</span>${aiSeg("blocks_max", AI_BLOCKS, f.blocks_max, ro)}
+          <span class="ai-fldnote">Fewer blocks keep an idea simple and easier to trust.</span></div>
+        <div class="ai-fld"><span class="ai-fldl">Trade direction</span>${aiSeg("side", AI_SIDE, f.side, ro)}</div>
+        <div class="ai-fld"><span class="ai-fldl">Markets to test each idea on</span>${aiSeg("test_markets", AI_TESTM, f.test_markets, ro)}
+          <span class="ai-fldnote">More markets make a pass harder to reach by luck.</span></div>
+      </div>
+      <div class="ai-fld"><span class="ai-fldl">Markets to consider</span>${consider}</div>
+      <div class="ai-fld"><span class="ai-fldl">What each idea may learn from</span>${learn}</div>
+      ${aiModelField(f, ro, modelErr)}
+      <div class="ai-fld ai-wide ai-barbox" style="margin-top:0"><span class="ai-fldl">The pass bar ${info("A strategy must clear every one of these to pass. You can make it stricter anywhere; you can loosen it only here, on the page, and never below your own pass rules.", "The pass bar")}</span>
+        <div class="ai-bargrid">${barFields}</div>
+        <span class="ai-fldnote">Stricter from anywhere, looser only here on the page. It can never go below your own pass rules.</span></div>
+    </div></div>`;
+}
+
 function aiSettingsModal(){
   const f = AI.form || aiFormFrom((AI.data && AI.data.settings) || {every_hours: 4, markets: ["crypto"], max_per_day: 8, model: "", to_paper: false});
   const bar = (AI.data && AI.data.settings && AI.data.settings.bar) || {};
   const ro = !remoteCan("here");   // over the link these can be read, never changed (remote.POST_RIGHTS)
-  const seg = (name, opts, val) => `<div class="ai-seg" role="group">${opts.map(([v, l, sh]) =>
-    `<button type="button" class="ai-segb${String(val) === String(v) ? " on" : ""}" data-ai-set="${name}" data-ai-val="${esc(String(v))}" aria-pressed="${String(val) === String(v)}">${sh ? `<span class="ai-seglong">${esc(l)}</span><span class="ai-segshort">${esc(sh)}</span>` : esc(l)}</button>`).join("")}</div>`;
-  const mkts = `<div class="ai-seg wrap" role="group">${AI_MARKETS.map(([v, l]) => {
-    const on = f.markets.includes(v);
-    return `<button type="button" class="ai-segb${on ? " on" : ""}" data-ai-mkt="${v}" aria-pressed="${on}">${esc(l)}</button>`;
-  }).join("")}</div>`;
   const modelErr = AI.msg && AI.msg.bad && /\bmodel\b/i.test(AI.msg.text) ? AI.msg.text : "";
   const otherMsg = AI.msg && !modelErr ? AI.msg : null;
   const fb = {...bar, ...(f.bar || {})};   // the bar in force, with the person's edits on top
   const barFields = AI_BAR.map(([k, lab, step]) => `<label class="ai-barfld"><span>${esc(lab)}</span>
-    <input type="number" inputmode="decimal" step="${step}" data-ai-bar="${k}" value="${esc(isNum(fb[k]) ? String(fb[k]) : "")}"></label>`).join("");
+    <input type="number" inputmode="decimal" step="${step}" data-ai-bar="${k}" value="${esc(isNum(fb[k]) ? String(fb[k]) : "")}" ${ro ? "disabled" : ""}></label>`).join("");
   const start = AI.started;
   const confirming = AI.overlay && AI.overlay.confirmClose;
   const foot = confirming
     ? `<span class="ai-foottx">Discard changes?</span>
        <button type="button" class="dbtn danger" data-ai="discard">Discard</button>
        <button type="button" class="dbtn" data-ai="keepedit">Keep editing</button>`
-    : ro ? `<button type="button" class="dbtn" data-ai="cancel">Close</button>`
+    : ro ? `<span class="ai-ronote">A read-only link: change this on the computer that runs the dashboard</span>`
     : `<button type="button" class="dbtn primary" data-ai="${start ? "start" : "save"}" ${AI.busy ? "disabled" : ""}>${AI.busy ? "Saving" : start ? "Start" : "Save"}</button>
        <button type="button" class="dbtn" data-ai="cancel">Cancel</button>
        ${start ? "" : `<button type="button" class="dbtn danger" data-ai="turnoff">Turn off</button>`}`;
@@ -316,17 +582,18 @@ function aiSettingsModal(){
         <button type="button" class="d3-modalx" data-ai="close" aria-label="Close">${esc("✕")}</button></div>
       <div class="d3-modalbody">
         <p class="ai-uses">${esc(aiUses(f))}</p>
-        ${hereOnly(`<div class="ai-cfg">
-          <div class="ai-fld ai-wide"><span class="ai-fldl">How often</span>${seg("every_hours", AI_EVERY, f.every_hours)}</div>
-          <div class="ai-fld ai-wide"><span class="ai-fldl">Daily limit</span>${seg("max_per_day", AI_CAP, f.max_per_day)}</div>
-          <div class="ai-fld ai-wide"><span class="ai-fldl">Markets</span>${mkts}</div>
-          ${aiModelField(f, ro, modelErr)}
-          <div class="ai-fld"><span class="ai-fldl">On a pass</span>
-            <label class="ai-switch"><input type="checkbox" data-ai-paper ${f.to_paper ? "checked" : ""}><span>Start it on paper by itself</span></label></div>
+        ${hereOnly(`${aiGoalLine(f, ro)}
+        ${aiWhoPicks(f, ro)}
+        ${f.who === "mine" ? aiPickers(f, ro) : ""}
+        <div class="ai-cfg">
+          <div class="ai-cfgrow">
+            <div class="ai-fld"><span class="ai-fldl">How often</span>${aiSeg("every_hours", AI_EVERY, f.every_hours, ro)}</div>
+            <div class="ai-fld"><span class="ai-fldl">Daily limit</span>${aiSeg("max_per_day", AI_CAP, f.max_per_day, ro)}</div>
+          </div>
+          <div class="ai-fld ai-wide"><span class="ai-fldl">On a pass</span>
+            <label class="ai-switch"><input type="checkbox" data-ai-paper ${f.to_paper ? "checked" : ""} ${ro ? "disabled" : ""}><span>Start it on paper by itself</span></label></div>
         </div>
-        <div class="ai-fld ai-wide ai-barbox"><span class="ai-fldl">The pass bar ${info("A strategy must clear every one of these to pass. You can make it stricter anywhere; you can loosen it only here, on the page, and never below your own pass rules.", "The pass bar")}</span>
-          <div class="ai-bargrid">${barFields}</div>
-          <span class="ai-fldnote">Stricter from anywhere, looser only here on the page. It can never go below your own pass rules.</span></div>`)}
+        ${aiMoreControl(f, ro, modelErr, barFields)}`)}
         ${otherMsg ? `<p class="ai-msg ${otherMsg.bad ? "bad" : "ok"}" role="status">${esc(otherMsg.text)}</p>` : ""}
       </div>
       <div class="ai-modalfoot">${foot}</div>
@@ -381,8 +648,26 @@ export function aiOverlayNode(){
     : o.kind === "code" ? aiCodeModal(o)
     : o.kind === "settings" ? aiSettingsModal()
     : o.kind === "run" ? aiRunModal()
+    : o.kind === "learned" ? aiLearnedModal()
     : aiListModal());
   return host;
+}
+/* small helpers shared by these controls */
+function aiToggle(arr, v){ const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); return arr; }
+let aiPickTimer = null;
+function aiPickSearch(kind, q){
+  q = (q || "").trim();
+  AI.picks[kind] = {q, rows: (AI.picks[kind] || {}).rows || [], busy: !!q, err: false};
+  aiPaintOverlay();
+  if (aiPickTimer) clearTimeout(aiPickTimer);
+  if (!q){ AI.picks[kind] = {q: "", rows: [], busy: false, err: false}; aiPaintOverlay(); return; }
+  aiPickTimer = setTimeout(async () => {
+    try {
+      const r = await getJSON(`/api/auto-ideas/blocks?kind=${encodeURIComponent(kind)}&q=${encodeURIComponent(q)}&limit=6`);
+      if ((AI.picks[kind] || {}).q === q) AI.picks[kind] = {q, rows: r.blocks || r.rows || [], busy: false, err: false};
+    } catch (e){ if ((AI.picks[kind] || {}).q === q) AI.picks[kind] = {q, rows: [], busy: false, err: true}; }
+    aiPaintOverlay();
+  }, 220);
 }
 function aiEnsureHost(){
   if (typeof document === "undefined") return null;
@@ -414,41 +699,184 @@ function aiPutBack(at){
   const e = at.sel && h.querySelector(at.sel);
   if (e && e !== document.activeElement && e.focus) e.focus({preventScroll: true});
 }
+// one teach card. The count line shows only when the part has served a count, so the window still
+// reads well before anything was counted.
+function aiTeachCard(ic, nm, line, count){
+  const cl = (count === undefined || count === null || count === "")
+    ? "" : `<span class="ai2-teachc">${count}</span>`;
+  return `<div class="ai2-teach"><div class="ai2-teachtop"><span class="ai2-teachic">${AI_IC[ic]}</span><span class="ai2-teachnm">${esc(nm)}</span></div>
+    <span class="ai2-teachl">${esc(line)}</span>${cl}</div>`;
+}
+// "N label" with the number bold, or nothing when the number is missing
+function aiCount(n, label){ return isNum(n) ? `<b>${n.toLocaleString()}</b> ${esc(label)}` : null; }
 export function aiHowModal(how){
   how = how || AI_HOW_FALLBACK;
+  const d = AI.data || {}, parts = d.parts || {}, g = d.goal;
   const steps = (how.steps || []).map((s, i) => `<div class="ai-hstep t-${AI_STEP_TONE[i] || "accent"}">
     <span class="ai-hnum">${AI_IC[AI_STEP_IC[i] || "shield"]}</span>
     <div class="ai-hb"><b><span class="ai-hn">${i + 1}</span>${esc(s.title)}</b><span>${esc(s.says)}</span></div></div>`).join("");
   const notes = (how.notes || []).map(n => esc(n)).join(" ");
+  const goalCount = g && isNum(g.make_usd) ? `<b>$${esc(String(g.make_usd))}</b> target, <b>$${esc(String(g.lose_usd))}</b> room` : null;
+  const newsCount = parts.events === undefined ? null : `event dates <b>${parts.events ? "known" : "none yet"}</b>`;
+  const teach = `<div class="ai2-hteach">
+    <div class="ai2-sech" style="margin-top:0">What each part teaches your next idea</div>
+    <p class="ai2-teachintro">The longer the dashboard runs, the more it has to reason on. Every part feeds the next idea.</p>
+    <div class="ai2-teachrow">
+      <div class="ai2-teachg t-goal"><div class="ai2-teachgh">Your goal</div><div class="ai2-teachgrid">
+        ${aiTeachCard("target", "Goal and limits", "What to aim for, how much can be lost.", goalCount)}</div></div>
+      <div class="ai2-teachg t-test"><div class="ai2-teachgh">Tests</div><div class="ai2-teachgrid">
+        ${aiTeachCard("flask", "Backtests and sceptic check", "Why ideas fail: costs, luck, one lucky stretch.", aiCount(parts.tests, "tests run"))}</div></div>
+    </div>
+    <div class="ai2-teachg t-know"><div class="ai2-teachgh">Knowledge</div><div class="ai2-teachgrid two">
+      ${aiTeachCard("book", "Library and Data", "Which tools and information fit.",
+        (parts.buildable && isNum(parts.buildable.tools))
+          ? `<b>${parts.buildable.tools.toLocaleString()}</b> tools ready${isNum(parts.buildable.reasons) ? `, <b>${parts.buildable.reasons.toLocaleString()}</b> reasons` : ""}`
+          : aiCount(parts.library, "tools ready"))}
+      ${aiTeachCard("layers", "Open strategies", "What already runs, so a new idea adds something.", aiCount(parts.strategies, "running now"))}
+      ${aiTeachCard("filter", "Screener", "Which markets are worth testing.", aiCount(parts.screener, "markets scanned"))}
+      ${aiTeachCard("cal", "Events", "When a kind of idea tends to fail.", newsCount)}</div></div>
+    <div class="ai2-teachg t-real"><div class="ai2-teachgh">Real results</div><div class="ai2-teachgrid three">
+      ${aiTeachCard("paper", "Paper, 7 and 30 day", "What works now.", aiCount(parts.paper, "on paper"))}
+      ${aiTeachCard("pulse", "Live trades", "Real costs, where live differs from the test.", aiCount(parts.live, "live trades"))}
+      ${aiTeachCard("branch", "What if", "Whether limits block good trades, how parked ideas would do.", aiCount(parts.whatif, "refused signals"))}</div></div>
+  </div>`;
+  const lessonCount = isNum(parts.lessons) ? `<span class="ai2-loopcount">${aiPlural(parts.lessons, "lesson")}</span>` : "";
+  const loop = `<div class="ai2-loop">
+    <span class="ai2-loopic">${AI_IC.loop}</span>
+    <div class="ai2-loopmain"><div class="ai2-loopnm">Lessons ${lessonCount}</div>
+      <div class="ai2-loopl">Everything above becomes a short lesson with its proof. Your next idea reads the ones that apply.</div></div>
+    <div class="ai2-looparrow">${AI_IC.redo}<button type="button" class="ai2-loopnext" data-ai="learned">What I have learned</button></div></div>`;
   return `<div class="d3-modal ai-modal" role="dialog" aria-modal="true" aria-label="How Auto ideas works">
-    <div class="d3-modalbox ai-modalbox" tabindex="-1">
+    <div class="d3-modalbox ai-modalbox ai2-xl" tabindex="-1">
       <div class="d3-modalhd"><span class="ai-ico sm">${AI_IC.bolt}</span><h2>How Auto ideas works</h2>
         <button type="button" class="d3-modalx" data-ai="close" aria-label="Close">${esc("✕")}</button></div>
-      <div class="d3-modalbody"><div class="ai-hsteps">${steps}</div>
+      <div class="d3-modalbody">
+        <div class="ai2-hiw">
+          <div class="ai2-hsteps"><div class="ai2-sech" style="margin-top:0">The steps</div><div class="ai-hsteps">${steps}</div></div>
+          ${teach}
+        </div>
+        ${loop}
         ${notes ? `<p class="ai-hnotes"><b>Good to know.</b> ${notes}</p>` : ""}</div>
     </div></div>`;
 }
+const AI_BLK_TAG = {reason: "Reason", state: "State", tool: "Tool", exit: "Exit", data: "Data", concept: "Concept"};
+function aiPct(v){
+  if (!isNum(v)) return null;
+  const p = v > 1 ? v : v * 100;
+  return `${Math.round(p)}%`;
+}
+/* One idea from start to finish: the reason, the building blocks, the checks, the costed test, whether
+ * it brings the goal closer, its state, and what it added to memory. The cards, checks,
+ * judged, state and learned are shown only when the idea carries them, so an older idea still
+ * opens with just its measures. */
 function aiDetailModal(idea){
-  const tag = idea.result === "pass" ? '<span class="dtag good">Passed</span>'
+  // a passed idea waiting its turn for paper leads with that, with its note in the hover
+  const waitw = aiWaitWord(idea);
+  const stWord = waitw || (idea.state && AI_STATE_WORD[idea.state]);
+  const tag = stWord ? `<span class="dtag ${waitw ? "warn" : (AI_STATE_TONE[idea.state] || "")}"${waitw && idea.paper_note ? ` title="${esc(idea.paper_note)}"` : ""}>${esc(stWord)}</span>`
+    : idea.result === "pass" ? '<span class="dtag good">Passed</span>'
     : idea.result === "fail" ? '<span class="dtag bad">Did not pass</span>' : '<span class="dtag">Unfinished</span>';
-  const rows = (idea.measures || []).map(m => `<tr><td>${esc(m.label)}</td>
-    <td class="num">${m.got === null || !isNum(m.got) ? "n/a" : esc(String(m.got))}</td>
-    <td>${esc(m.needed)}</td><td>${m.ok ? `<span class="dtag good">Met</span>` : `<span class="dtag bad">No</span>`}</td></tr>`).join("");
-  const lock = idea.plan_locked ? `<span class="ai-dlock">${AI_IC.lock}Plan locked before the result</span>` : "";
+  // the agent's own sentence for why it tried this idea
   const why = idea.why ? `<p class="ai-dwhy"><b>Why your agent tried it.</b> ${esc(idea.why)}</p>` : "";
+  // how this kind was picked (the direction rationale), folded so the full text is always readable
+  const picked = idea.why_direction ? aiFold("How this kind was picked", `<p>${esc(idea.why_direction)}</p>`) : "";
+  // building blocks it used
+  const cards = (idea.cards && idea.cards.length)
+    ? `<div class="ai2-sech">Building blocks it used, and why</div>${idea.cards.map(c =>
+        `<div class="ai2-blk"><span class="ai2-blktag">${esc(AI_BLK_TAG[c.kind] || c.kind || "")}</span>
+          <div class="ai2-blkmain"><div class="ai2-blknm">${esc(c.name || "")}</div>${c.why ? `<div class="ai2-blkwhy">${esc(c.why)}</div>` : ""}</div></div>`).join("")}` : "";
+  // checks before the test
+  const checks = (idea.checks && idea.checks.length)
+    ? `<div class="ai2-sech">Checks before the test</div><div class="ai2-checks">${idea.checks.map(c => {
+        // a check carries a short label and a says; show both as "label: says" when both are there
+        const text = typeof c === "string" ? c
+          : c.text ? c.text
+          : (c.label && c.says) ? `${c.label}: ${c.says}`
+          : (c.label || c.says || "");
+        const ok = typeof c === "string" ? true : c.ok !== false;
+        return `<div class="ai2-checkr"><span class="ai2-ck${ok ? "" : " no"}">${ok ? AI_TICK : AI_CROSS}</span>${esc(text)}</div>`;
+      }).join("")}</div>` : "";
+  const j = idea.judged || {};
+  // the test, with costs: the new measures first, each "got" as money for each $1 risked
+  const jm = (j.measures && j.measures.length) ? j.measures : [];
+  const jrows = jm.filter(m => m.key !== "sealed").map(m => `<tr><td>${esc(m.label)}</td>
+    <td class="num">${esc(aiGot(m))}</td><td>${esc(m.needed || "")}</td>
+    <td>${m.ok ? `<span class="dtag good">Met</span>` : `<span class="dtag bad">No</span>`}</td></tr>`).join("");
+  const table = jrows ? `<div class="ai2-sech">The test, with your costs</div>
+    <table class="ai-dtbl"><thead><tr><th>Measure</th><th class="num">Got</th><th>Needed</th><th></th></tr></thead><tbody>${jrows}</tbody></table>` : "";
+  // the newest months the test never saw, as its own clear row
+  // (the engine gives its word in judged.sealed and its numbers in sealed)
+  const sn = idea.sealed && typeof idea.sealed === "object" ? idea.sealed : {};
+  const sx = typeof idea.sealed === "string" ? idea.sealed : typeof j.sealed === "string" ? j.sealed : null;
+  const sr = isNum(idea.sealed_r) ? idea.sealed_r : sn.avg_r;
+  const sm = isNum(sr) ? `${aiMoney(sr)} for each $1 risked` : "";
+  const sealedRow = (jrows || sx) ? `<div class="ai2-sealed"><span class="ai2-sealedl">Newest six months, never seen before</span>
+    <span class="ai2-sealedv">${sx === "held" ? (sm || "Held up")
+      : sx === "failed" ? `Did not hold up${sm ? `, ${sm}` : ""}` : sx === "too_few" ? "Too few trades to tell" : "Not opened"}</span></div>` : "";
+  // the old costed figures, folded (percent signs kept), at most two decimals
+  const oldm = (idea.measures && idea.measures.length) ? idea.measures : [];
+  const orows = oldm.map(m => `<tr><td>${esc(m.label)}</td>
+    <td class="num">${m.got === null || m.got === undefined ? "-" : esc(aiOldNum(m))}</td>
+    <td>${esc(m.needed)}</td><td>${m.ok ? `<span class="dtag good">Met</span>` : `<span class="dtag bad">No</span>`}</td></tr>`).join("");
+  const oldTable = orows ? aiFold("More numbers",
+    `<table class="ai-dtbl"><thead><tr><th>Measure</th><th class="num">Got</th><th>Needed</th><th></th></tr></thead><tbody>${orows}</tbody></table>`) : "";
+  const notes = (j.info && j.info.length) ? `<div class="ai2-tnotes">${j.info.map(n => `<div class="ai2-tnote">${esc(n)}</div>`).join("")}</div>` : "";
+  // does it bring the goal closer? three odds with a goal amount; a prompt without one. "n/a" never shows.
+  const goal = j.goal || idea.goal;
+  const hasOdds = goal && (isNum(goal.no_edge) || isNum(goal.with_idea));
+  const odds = hasOdds ? `<div class="ai2-sech">Does it bring the goal closer?</div>
+    ${goal.says ? `<p class="ai2-oddslab">${esc(goal.says)}</p>` : ""}
+    <div class="ai2-odds">
+      <div class="ai2-oddsc"><div class="ai2-oddsv">${goal.no_edge > 0 && goal.no_edge < 0.005 ? "under 1%" : esc(aiPct(goal.no_edge) || "-")}</div><div class="ai2-oddsl">With no edge</div></div>
+      <div class="ai2-oddsc"><div class="ai2-oddsv">${isNum(goal.now) ? esc(aiPct(goal.now)) : '<span class="ai2-oddsnone">nothing runs yet</span>'}</div><div class="ai2-oddsl">All that runs</div></div>
+      <div class="ai2-oddsc hi"><div class="ai2-oddsv">${esc(aiPct(goal.with_idea) || "-")}</div><div class="ai2-oddsl">With this idea</div></div>
+    </div>
+    ${goal.months_says ? `<p class="ai2-oddsmo">${esc(goal.months_says)}</p>` : ""}`
+    // with an amount set, an idea without odds is one that made nothing: there was nothing to play forward
+    : AI.data && AI.data.goal && isNum(AI.data.goal.make_usd) ? `<div class="ai2-sech">Does it bring the goal closer?</div>
+    <p class="ai2-oddslab">${j.cause ? "No. It made nothing after costs, so there is no chance to work out." : "This was not worked out for this idea."}</p>`
+    : `<div class="ai2-sech">Does it bring the goal closer?</div>
+    <p class="ai2-oddslab">Set an amount to make, and this shows your chance of reaching it.</p>
+    <button type="button" class="ai-link" data-ai="goal">Set a goal amount</button>
+    <p class="ai2-oddsgrow">Without a target your agent just grows the account, one proven idea at a time.</p>`;
+  // state on paper: the place in line while it waits, or its trial bar when one is running
+  const tr = idea.trial;
+  const state = waitw ? `<div class="ai2-sech">State</div>
+    <div class="ai2-trial"><span class="ai2-trl">${esc(waitw)}</span>${idea.paper_note ? `<span class="ai2-tc">${esc(idea.paper_note)}</span>` : ""}</div>`
+    : tr && isNum(tr.need) ? `<div class="ai2-sech">State</div>
+    <div class="ai2-trial"><span class="ai2-trl">${esc(tr.says || "On trial on paper")}</span>
+      <span class="ai2-pbar"><i style="width:${Math.max(0, Math.min(100, Math.round((tr.trades || 0) / tr.need * 100)))}%"></i></span>
+      <span class="ai2-tc">${isNum(tr.trades) ? tr.trades : 0} of ${tr.need} trades</span></div>` : "";
+  // what it added to memory
+  const learned = idea.learned ? `<div class="ai2-sech">What it added to memory</div><p class="ai2-learnednote">${esc(idea.learned)}</p>` : "";
   const confirm = idea.confirm && idea.confirm.says ? `<p class="ai-dconfirm">${esc(idea.confirm.says)}</p>` : "";
   const paperNote = idea.paper_note ? `<p class="ai-dpaper">${esc(idea.paper_note)}</p>` : "";
-  const code = idea.code && idea.code.says ? aiCodeNotice(idea.name, idea.code, {desc: idea.text, why: idea.why}) : "";
+  const lock = idea.plan_locked && !cards ? `<span class="ai-dlock">${AI_IC.lock}Plan locked before the result</span>` : "";
+  const code = idea.code && idea.code.says ? aiCodeNotice(idea.name, idea.code, {desc: idea.text, why: idea.why || idea.why_direction}) : "";
+  // a dropped idea leads with its one main cause as a short label, then the full reason sentence
+  const cause = idea.state === "dropped"
+    ? `<p class="ai-dcause"><b>${esc(aiCauseLabel(idea) || "Tested and dropped")}.</b> ${esc(idea.reason || "")}</p>`
+    : (idea.reason && !hasOdds) ? `<p class="ai-dreason">${esc(idea.reason)}</p>` : "";
+  const mktCount = isNum(idea.markets_tested) ? `<span class="mut">tested on ${idea.markets_tested} markets</span>` : "";
   return `<div class="d3-modal ai-modal" role="dialog" aria-modal="true" aria-label="Idea detail">
     <div class="d3-modalbox ai-modalbox" tabindex="-1">
       <div class="d3-modalhd"><h2>${esc(idea.name || "New idea")}</h2>${tag}
         <button type="button" class="d3-modalx" data-ai="close" aria-label="Close">${esc("✕")}</button></div>
       <div class="d3-modalbody">
-        <div class="ai-dmeta">${idea.market ? `<span class="ai-rlmkt">${esc(idea.market)}</span>` : ""}<span class="mut">${esc(aiMkt(idea.asset))}</span><span class="mut">${esc(ago(idea.at * 1000))}</span>${idea.on_paper ? '<span class="ai-ipaper">On paper</span>' : ""}</div>
+        <div class="ai-dmeta">${idea.market ? `<span class="ai-rlmkt">${esc(idea.market)}</span>` : ""}<span class="mut">${esc(aiMkt(idea.asset))}</span>${mktCount}<span class="mut">${esc(ago(idea.at * 1000))}</span>${aiOnPaper(idea) ? '<span class="ai-ipaper">On paper</span>' : ""}</div>
         ${idea.text ? `<p class="ai-dtext">${esc(idea.text)}</p>` : ""}
         ${why}
-        <p class="ai-dreason">${esc(idea.reason || "")}</p>
-        ${rows ? `<table class="ai-dtbl"><thead><tr><th>Measure</th><th class="num">Got</th><th>Needed</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : ""}
+        ${picked}
+        ${cause}
+        ${cards}
+        ${checks}
+        ${table}
+        ${sealedRow}
+        ${oldTable}
+        ${notes}
+        ${odds}
+        ${state}
+        ${learned}
         ${paperNote}
         ${lock}
         ${confirm}
@@ -471,6 +899,84 @@ function aiListModal(){
         <button type="button" class="d3-modalx" data-ai="close" aria-label="Close">${esc("✕")}</button></div>
       <div class="d3-modalbody ai-listbody">${body}${more}${beforeLine}</div>
     </div></div>`;
+}
+
+/* ── What I have learned: lessons, parked ideas, and three plain measures ────── */
+const AI_LES_TONE = {holds: "good", hint: "info", early: "", over: "bad"};
+const AI_LES_WORD = {holds: "Holds up", hint: "Hint", early: "Too early", over: "No longer true"};
+function aiLessonCard(l){
+  const tone = AI_LES_TONE[l.state] || "", word = AI_LES_WORD[l.state] || "Too early";
+  const acts = remoteCan("here") && !l.readonly
+    ? `<div class="ai2-lesacts">
+        <button type="button" class="ai2-ibtn" data-ai="lesson" data-ai-lesson="${esc(l.id)}" data-ai-lact="edit">Edit</button>
+        <button type="button" class="ai2-ibtn" data-ai="lesson" data-ai-lesson="${esc(l.id)}" data-ai-lact="${l.muted ? "unmute" : "mute"}">${l.muted ? "Unmute" : "Mute"}</button>
+        <button type="button" class="ai2-ibtn" data-ai="lesson" data-ai-lesson="${esc(l.id)}" data-ai-lact="delete">Delete</button></div>` : "";
+  return `<div class="ai2-les${l.muted ? " muted" : ""}">
+    <div class="ai2-lestop"><span class="dtag ${tone}">${esc(word)}</span>${l.by === "user" ? `<span class="ai2-lesby">yours</span>` : ""}${acts}</div>
+    <div class="ai2-lestx">${esc(l.text || "")}</div>
+    ${l.proof ? `<div class="ai2-lesproof">${esc(l.proof)}</div>` : ""}</div>`;
+}
+function aiParkCard(p){
+  // the server fills name from title when it has code; title always carries the words, so prefer it
+  const nm = p.title || p.name || "An idea";
+  return `<div class="ai2-park">
+    <div class="ai2-parktop"><span class="ai2-parknm">${esc(nm)}</span><span class="dtag">Parked</span>
+      ${p.whatif_href ? `<a class="ai2-parklink" href="${esc(p.whatif_href)}">See in What if</a>` : ""}</div>
+    ${p.change ? `<div class="ai2-parkchg"><b>What would change it.</b> ${esc(p.change)}</div>` : ""}</div>`;
+}
+function aiMeasureCard(m){
+  const early = !m || m.early || m.value == null;
+  return `<div class="ai2-meas${early ? " early" : ""}"><div class="ai2-measl">${esc((m && m.label) || "")}</div>
+    <div class="ai2-measv">${esc((m && (m.value != null ? String(m.value) : "Too early")) || "Too early")}</div>
+    ${m && m.note ? `<div class="ai2-measnote">${esc(m.note)}</div>` : ""}</div>`;
+}
+function aiLearnedModal(){
+  const L = AI.learned || {};
+  const body = L.busy && !L.lessons ? `<div class="ai-empty">Loading</div>`
+    : L.err ? `<div class="ai-empty">${esc(L.err)}</div>`
+    : !L.lessons ? `<div class="ai-empty">Not there yet. Lessons appear once ideas have been tried.</div>`
+    : (() => {
+        const lessons = (L.lessons || []);
+        const lesSec = lessons.length
+          ? `<div class="ai2-sech" style="margin-top:4px">Lessons</div>${lessons.map(aiLessonCard).join("")}`
+          : `<div class="ai2-sech" style="margin-top:4px">Lessons</div><div class="ai-empty">No lessons yet.</div>`;
+        const parked = (L.parked || []);
+        const parkSec = parked.length ? `<div class="ai2-sech">Parked ideas</div>${parked.map(aiParkCard).join("")}` : "";
+        const prog = L.progress || {};
+        const measures = Array.isArray(prog) ? prog : (prog.measures || []);
+        const progSec = measures.length ? `<div class="ai2-sech">Is it getting better?</div>
+          <div class="ai2-measgrid">${measures.map(aiMeasureCard).join("")}</div>` : "";
+        return `${lesSec}${parkSec}${progSec}`;
+      })();
+  return `<div class="d3-modal ai-modal" role="dialog" aria-modal="true" aria-label="What I have learned">
+    <div class="d3-modalbox ai-modalbox lg" tabindex="-1">
+      <div class="d3-modalhd"><span class="ai-ico sm">${AI_IC.loop}</span><h2>What I have learned</h2>
+        <button type="button" class="d3-modalx" data-ai="close" aria-label="Close">${esc("✕")}</button></div>
+      <div class="d3-modalbody">${body}</div>
+    </div></div>`;
+}
+async function aiOpenLearned(){
+  AI.overlay = {kind: "learned"}; AI.learned = {...(AI.learned || {}), busy: true, err: null};
+  aiOpenReady();
+  try { const r = await getJSON("/api/auto-ideas/learned");
+    AI.learned = {lessons: r.lessons || [], parked: r.parked || [], progress: r.progress || [], busy: false, err: null};
+  } catch (e){ AI.learned = {...(AI.learned || {}), busy: false, err: `Could not be read: ${e.message}`}; }
+  aiPaintOverlay();
+}
+async function aiLessonAct(id, act){
+  if (!id || !act) return;
+  let text = null;
+  if (act === "edit"){
+    if (typeof prompt === "undefined") return;
+    const cur = (AI.learned && (AI.learned.lessons || []).find(l => String(l.id) === String(id))) || {};
+    text = prompt("Edit this lesson", cur.text || "");
+    if (text == null) return;
+  }
+  try { await post("/api/auto-ideas/lesson", {id, act, text});
+    const r = await getJSON("/api/auto-ideas/learned");
+    AI.learned = {lessons: r.lessons || [], parked: r.parked || [], progress: r.progress || [], busy: false, err: null};
+  } catch (e){ AI.learned = {...(AI.learned || {}), err: e.message}; }
+  aiPaintOverlay();
 }
 
 /* ── countdown that ticks without a Desk repaint ───────────────────────────── */
@@ -624,7 +1130,7 @@ function aiClose(){
   if (AI.overlay && AI.overlay.kind === "settings" && aiDirty() && !AI.overlay.confirmClose){
     AI.overlay.confirmClose = true; aiPaintOverlay(); return;
   }
-  AI.overlay = null; AI.list = null; AI.form = null; AI.orig = null; AI.started = false;
+  AI.overlay = null; AI.list = null; AI.form = null; AI.orig = null; AI.started = false; AI.picks = {};
   aiPaintOverlay();
   const r = AI.focusReturn; AI.focusReturn = null;
   if (r && r.focus) try { r.focus(); } catch (e){ /* gone in a repaint */ }
@@ -660,16 +1166,54 @@ if (typeof document !== "undefined" && document.addEventListener){
     if (act === "turnoff"){ aiDo("/api/auto-ideas/on", {on: false}, "save"); return; }
     if (act === "start"){ post("/api/auto-ideas/settings", AI.form).then(() => aiDo("/api/auto-ideas/on", {on: true}, "start")).catch(e => { AI.busy = ""; AI.msg = {text: e.message, bad: true}; render(); aiPaintOverlay(); }); return; }
     if (act === "save"){ aiDo("/api/auto-ideas/settings", AI.form, "save"); return; }
+    if (act === "learned"){ aiOpenLearned(); return; }
+    if (act === "goal"){   // the amount is part of the goal on Your profile, so there is one place for it
+      if (AI.overlay && AI.overlay.kind === "settings" && aiDirty()){ AI.msg = {text: "Save these settings first, then set the amount.", bad: true}; aiPaintOverlay(); return; }
+      AI.overlay = null; AI.form = null; AI.started = false; AI.msg = null; aiPaintOverlay();
+      document.dispatchEvent(new CustomEvent("ai-open-goal")); return; }
+    if (act === "morefold"){ if (AI.overlay) AI.overlay.moreOpen = !AI.overlay.moreOpen; aiPaintOverlay(); return; }
+    if (act === "lesson"){ aiLessonAct(b.dataset.aiLesson, b.dataset.aiLact); return; }
   });
   // segmented choices and toggles in the form (never a full desk render: keep the caret)
   document.addEventListener("click", ev => {
     if (!(ev.target.closest && ev.target.closest(".ai-card, #ai-overlay-host")) || !AI.form) return;
     const seg = ev.target.closest("[data-ai-set]");
-    if (seg){ const k = seg.dataset.aiSet; AI.form[k] = k === "model" ? seg.dataset.aiVal : Number(seg.dataset.aiVal); render(); aiPaintOverlay(); return; }
+    if (seg){ const k = seg.dataset.aiSet, raw = seg.dataset.aiVal;
+      // numbers stay numbers (every_hours, max_per_day, blocks_max, test_markets); the model and the
+      // string choices (who, mix, side) stay strings
+      AI.form[k] = (k !== "model" && /^-?\d+(\.\d+)?$/.test(raw)) ? Number(raw) : raw; render(); aiPaintOverlay(); return; }
     const mk = ev.target.closest("[data-ai-mkt]");
     if (mk){ const v = mk.dataset.aiMkt, i = AI.form.markets.indexOf(v);
       if (i >= 0){ if (AI.form.markets.length > 1) AI.form.markets.splice(i, 1); } else AI.form.markets.push(v);
       render(); aiPaintOverlay(); return; }
+    // who, the mine.* segments and chips, families, the learn-from switches
+    const who = ev.target.closest("[data-ai-who]");
+    if (who){ AI.form.who = who.dataset.aiWho; render(); aiPaintOverlay(); return; }
+    const acct = ev.target.closest("[data-ai-acct]");
+    if (acct){ AI.form.account = acct.dataset.aiAcct; render(); aiPaintOverlay(); return; }
+    const ms = ev.target.closest("[data-ai-mine]");
+    if (ms){ AI.form.mine = AI.form.mine || {}; AI.form.mine[ms.dataset.aiMine] = ms.dataset.aiVal; render(); aiPaintOverlay(); return; }
+    const fam = ev.target.closest("[data-ai-fam]");
+    if (fam){ aiToggle(AI.form.mine.families, fam.dataset.aiFam); render(); aiPaintOverlay(); return; }
+    const mm = ev.target.closest("[data-ai-minemkt]");
+    if (mm){ aiToggle(AI.form.mine.markets, mm.dataset.aiMinemkt); render(); aiPaintOverlay(); return; }
+    const rm = ev.target.closest("[data-ai-mineremove]");
+    if (rm){ const key = rm.dataset.aiMineremove, id = rm.dataset.aiId;
+      AI.form.mine[key] = (AI.form.mine[key] || []).filter(c => c !== id); render(); aiPaintOverlay(); return; }
+    const add = ev.target.closest("[data-ai-pickadd]");
+    if (add){ const key = add.dataset.aiPickadd, id = add.dataset.aiId, nm = add.dataset.aiNm;
+      const arr = AI.form.mine[key] = AI.form.mine[key] || [];
+      AI.names[id] = nm; if (!arr.includes(id)) arr.push(id); render(); aiPaintOverlay(); return; }
+    const ln = ev.target.closest("[data-ai-learn]");
+    if (ln){ const k = ln.dataset.aiLearn; if (k !== "goal"){ AI.form.learn_from = AI.form.learn_from || {}; AI.form.learn_from[k] = !AI.form.learn_from[k]; render(); aiPaintOverlay(); } return; }
+  });
+  // the "I choose" pickers: typing in a search box queries the blocks route (debounced)
+  document.addEventListener("input", ev => {
+    if (!AI.form || !ev.target.closest) return;
+    const pk = ev.target.closest("[data-ai-pick]");
+    if (pk){ aiPickSearch(pk.dataset.aiPick, pk.value); return; }
+    const tx = ev.target.closest("[data-ai-minetext]");
+    if (tx){ AI.form.mine.text = tx.value; return; }
   });
   // text and number fields: keep the typed value on every keystroke, so a background repaint never
   // loses it (the field is painted from AI.form). No full render here, so the caret stays put.

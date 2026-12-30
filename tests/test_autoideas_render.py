@@ -114,7 +114,7 @@ def test_off_over_the_link_shows_the_turn_on_but_not_as_working():
 
 def test_over_the_link_the_card_can_be_read_and_nothing_started():
     """Pause, resume and "Run now" are "never" in remote.POST_RIGHTS, at every level; the settings can be read."""
-    h = _render("aiCard()", _data(), full="false")
+    h = _render("aiCard()", _data(recent=[_idea(), _idea(id="id-40", number=40, name="an older idea")]), full="false")
     head = h[:h.index('class="ai-body"')]
     assert 'data-ai="pause"' in head and 'data-ai="run"' in head
     _off(head, "how", "settings")
@@ -133,7 +133,8 @@ def test_running_shows_the_four_steps_and_the_idea_line():
 
 
 def test_the_between_view_shows_countdown_tally_today_and_recent():
-    h = _render("aiCard()", _data())
+    # the last idea already has its own box above, so the recent list starts at the one before
+    h = _render("aiCard()", _data(recent=[_idea(), _idea(id="id-40", number=40, name="an older idea")]))
     assert 'id="ai-countdown"' in h and "data-ai-next=" in h
     assert "5 of 42" in h                                         # tally passed of tried
     assert "ai-sq pass" in h and "ai-sq fail" in h               # today squares
@@ -144,6 +145,14 @@ def test_the_between_view_shows_countdown_tally_today_and_recent():
     # is the one on the "How it works" button (the hover uses the shared info() button)
     assert h.count("M12 11v5M12 8h.01") == 1
     assert 'data-ai="list"' in h and "See all 40" in h           # tally.listed, not tried
+    assert "an older idea" in h                                   # the list starts at the one before the box
+
+
+def test_the_recent_list_drops_the_idea_already_shown_in_the_box():
+    # when the last idea (the box) is also the first recent row, the list does not repeat it
+    h = _render("aiCard()", _data(recent=[_idea()], last=_idea()))
+    assert "No earlier ideas yet" in h                            # only the duplicate was there, so nothing is left
+    assert "ai-lrow" not in h                                     # no repeated row for the idea already in the box
 
 
 def test_the_state_word_is_on_while_waiting_not_the_last_result():
@@ -224,7 +233,7 @@ def test_the_settings_form_is_read_only_on_a_view_link():
                 form=json.dumps({"every_hours": 2, "markets": ["crypto"], "max_per_day": 8, "model": "", "to_paper": True}),
                 full="false")
     assert 'data-ai="start"' not in h and 'data-ai="save"' not in h and 'data-ai="turnoff"' not in h
-    _off(h, "close", "cancel")
+    _off(h, "close", "cancel", "morefold")
     assert 'data-ai-paper checked' in h and 'data-ai-bar="trades_min"' in h      # what is set can be read
 
 
@@ -440,6 +449,19 @@ def test_a_save_that_is_refused_says_why_in_the_window():
     assert "looser than your own pass rule" in h and ">Save</button>" in h and "Saving" not in h
 
 
+def test_what_is_picked_is_sent_as_names_and_shown_in_words():
+    """The server takes a list of ids. A picked block was once sent as an object, and every save was refused."""
+    pick = [{"ai": "settings"}, {"aiWho": "mine"}, {"aiPickadd": "reasons", "aiId": "calm-pays", "aiNm": "Calm rises are held, wild ones are sold"},
+            {"aiFam": "trend"}, {"aiMine": "hold", "aiVal": "days"}]
+    h = _window(pick)
+    assert "Calm rises are held, wild ones are sold" in h and "1 chosen" in h and 'data-ai-mineremove="reasons" data-ai-id="calm-pays"' in h
+    sent = _window([*pick, {"ai": "save"}], post='async (path, body) => { throw new Error(JSON.stringify(body.mine)); }')
+    mine = json.loads(re.search(r'role="status">(\{.*?\})</p>', sent).group(1).replace("&quot;", '"'))
+    from dashboard import auto_ideas
+    assert auto_ideas._clean_mine(mine) == {**auto_ideas.MINE, "families": ["trend"], "reasons": ["calm-pays"], "hold": "days"}
+    assert "Calm pays" in _window([{"ai": "settings"}, {"aiWho": "mine"}, {"aiPickadd": "reasons", "aiId": "calm-pays", "aiNm": ""}])
+
+
 def test_what_it_costs_is_said_before_it_is_on():
     h = _window([{"ai": "turnon"}])
     assert "your own AI plan" in h and "up to 8 ideas a day" in h and ">Start</button>" in h
@@ -450,3 +472,333 @@ def test_the_page_says_that_most_fail_and_some_pass_by_luck():
     src = (STATIC / "autoideas.js").read_text()
     assert src.count("Most ideas fail. The more you try, the more can pass by") == 2
     assert "Most ideas fail. The more you try, the more can pass by luck." in auto_ideas.HOW["notes"]
+
+
+# ── goal, picking, one idea and what was learned: fixtures in the shapes the server serves ──
+GOAL = {"connection": "demo-exchange", "account": "acct1", "label": "demo-exchange", "make_usd": 500,
+        "lose_usd": 100, "made_usd": 0, "left_to_make": 500, "left_to_lose": 100, "risk_usd": 5, "max_open": 2,
+        "says": "Make $500 before losing $100"}
+ACCOUNTS = [{"connection": "demo-exchange", "label": "demo-exchange"}, {"connection": "acct2", "label": "Account 2"}]
+COUNTS = {"tested": 48, "candidates": 3, "trial": 1, "proven": 1, "parked": 2}
+PARTS = {"library": 1658, "strategies": 7, "screener": 40, "events": True, "tests": 212,
+         "paper": 14, "live": 12, "whatif": 5, "lessons": 38}
+
+
+def _form2(**over):
+    f = {"every_hours": 2, "markets": ["crypto"], "max_per_day": 8, "model": "", "to_paper": True, "bar": {},
+         "who": "agent", "account": None, "mix": "mix", "blocks_max": 2, "side": "both", "test_markets": 6,
+         "mine": {"families": [], "reasons": [], "tools": [], "data": [], "markets": [], "hold": "hours", "text": ""},
+         "learn_from": {"goal": True, "library": True, "strategies": True, "screener": True, "events": False,
+                        "backtests": True, "paper": True, "live": True, "whatif": True, "lessons": True}}
+    f.update(over)
+    return f
+
+
+def test_settings_shows_the_goal_line_from_the_account_and_a_change_button():
+    h = _render("aiSettingsModal()", _data(goal=GOAL, accounts=ACCOUNTS),
+                mode='"settings"', form=json.dumps(_form2()))
+    assert "Goal from your settings" in h
+    assert "Make <b>$500</b> before losing <b>$100</b>" in h
+    assert 'data-ai="goal"' in h and "Change" in h
+    assert "demo-exchange" in h and "Account 2" in h          # the account mini-seg
+    # the loss is never typed in this window; it comes from the account limits (goal window shows it)
+    assert 'data-ai-acct="acct2"' in h
+
+
+def test_settings_offers_the_three_ways_to_pick():
+    h = _render("aiSettingsModal()", _data(goal=GOAL), mode='"settings"', form=json.dumps(_form2()))
+    assert "Who picks the idea?" in h
+    assert 'data-ai-who="agent"' in h and "My agent chooses" in h and "Default" in h
+    assert 'data-ai-who="random"' in h and "Surprise me" in h
+    assert 'data-ai-who="mine"' in h and "I choose" in h
+    # agent is the default selection
+    assert 'ai2-who sel" data-ai-who="agent"' in h
+
+
+def test_i_choose_opens_the_pickers_with_the_ten_families():
+    h = _render("aiSettingsModal()", _data(goal=GOAL), mode='"settings"',
+                form=json.dumps(_form2(who="mine", mine={"families": ["trend", "breakout"], "reasons": [],
+                                       "tools": [], "data": [], "markets": ["crypto"], "hold": "hours", "text": ""})))
+    assert "Kinds of idea" in h and "2 of 10 chosen" in h
+    # the kinds are the real families in plain words, not the mockup's doubles
+    for label in ["Trend", "Momentum", "Breakout", "Pullback", "Mean reversion", "Volume", "Volatility",
+                  "Seasonal", "Funding and positioning", "Other"]:
+        assert f">{label}</button>" in h
+    assert 'data-ai-fam="trend"' in h and 'ai-segb on" data-ai-fam="trend"' in h
+    # selected-first chips plus a search for the rest
+    assert 'data-ai-pick="reason"' in h and "Search reasons" in h
+    assert 'data-ai-pick="tool"' in h and 'data-ai-pick="data"' in h
+    assert "Describe it in your own words" in h
+
+
+def test_i_choose_is_hidden_until_the_person_chooses_it():
+    h = _render("aiSettingsModal()", _data(goal=GOAL), mode='"settings"', form=json.dumps(_form2(who="agent")))
+    assert "Kinds of idea" not in h and 'data-ai-pick="reason"' not in h
+
+
+def test_more_control_has_the_six_settings_the_learn_table_and_the_pass_bar():
+    h = _render("aiSettingsModal()", _data(goal=GOAL), mode='"settings"', form=json.dumps(_form2()))
+    assert "More control" in h and 'data-ai="morefold"' in h
+    assert 'data-ai-set="mix"' in h and 'data-ai-set="blocks_max"' in h
+    assert 'data-ai-set="side"' in h and 'data-ai-set="test_markets"' in h
+    assert "Markets to consider" in h and 'data-ai-mkt="crypto"' in h
+    # one switch per learn-from source; goal is always on and locked
+    assert "What each idea may learn from" in h
+    assert 'data-ai-learn="lessons"' in h and 'data-ai-learn="whatif"' in h and 'data-ai-learn="events"' in h
+    assert 'data-ai-learn="goal"' in h and "always on" in h and "ai2-tgl on lock" in h
+    # events default off, lessons on
+    assert 'ai2-tgl" data-ai-learn="events"' in h
+    assert 'ai2-tgl on" data-ai-learn="lessons"' in h
+    # the pass bar is still here, nothing from today vanished
+    assert 'data-ai-bar="trades_min"' in h and 'data-ai-modelfld' in h
+
+
+def test_choosing_i_choose_shows_the_pickers_at_once():
+    h = _window([{"ai": "settings"}, {"aiWho": "mine"}])
+    assert "Kinds of idea" in h and 'data-ai-who="mine"' in h
+
+
+def test_how_it_works_has_the_teach_cards_and_the_lessons_loop():
+    h = _render("aiHowModal(null)", _data(goal=GOAL, parts=PARTS))
+    assert "What each part teaches your next idea" in h
+    assert "Library and Data" in h and "1,658" in h
+    assert "Open strategies" in h and "Backtests and sceptic check" in h and "212" in h
+    assert ">Events<" in h and "event dates <b>known</b>" in h
+    assert "What if" in h and "Live trades" in h
+    # the loop into Lessons, with the count and a way through to What I have learned
+    assert "Lessons" in h and "38 lessons" in h
+    assert 'data-ai="learned"' in h and "What I have learned" in h
+    # the steps are still on the left
+    assert "The steps" in h and "You turn it on" in h
+
+
+def test_library_card_counts_tools_ready_and_reasons_when_the_server_sends_them():
+    # when the server sends parts.buildable, the card shows the tools ready and the reasons
+    parts = {**PARTS, "buildable": {"tools": 743, "reasons": 26, "exits": 9, "states": 12, "data": 5}}
+    h = _render("aiHowModal(null)", _data(goal=GOAL, parts=parts))
+    assert "743</b> tools ready" in h and "26</b> reasons" in h
+
+
+def test_how_it_works_stays_calm_when_the_counts_are_missing():
+    # before anything was counted: the cards show, the count lines do not
+    h = _render("aiHowModal(null)", _data())
+    assert "Library and Data" in h and "What each part teaches" in h
+    assert "tools on offer" not in h and "tests run" not in h
+
+
+def _idea2(**over):
+    idea = _idea()
+    idea.update({
+        "why_direction": "ZEPH tends to pin near a round price in the hours before each funding reset.",
+        "markets_tested": 6, "state": "trial",
+        "cards": [{"kind": "reason", "name": "Funding reset pressure", "why": "Holders closing before they pay funding."},
+                  {"kind": "state", "name": "Calm range", "why": "Only taken when the range is tight."},
+                  {"kind": "tool", "name": "ATR band", "why": "Marks the edge of the recent range."}],
+        "checks": [{"text": "Moves differently from what runs: 22% alike.", "ok": True},
+                   {"text": "Simple: 3 conditions, 4 numbers.", "ok": True}],
+        "judged": {"info": ["Could be luck: 1 in 12.", "The 6 markets count as 2 truly separate ones."],
+                   "measures": [
+                       {"key": "avg_r", "label": "Made for each $1 risked, after costs", "got": 0.46,
+                        "shown": "+$0.46", "needed": "above $0", "ok": True, "unit": "R"},
+                       {"key": "trades", "label": "Separate trades", "got": 2, "shown": "2", "needed": "4 or more", "ok": False, "unit": ""},
+                   ],
+                   "goal": {"no_edge": 0.37, "now": 0.38, "with_idea": 0.44,
+                            "says": "Chance of making $500 before losing $100, in time order."}},
+        "sealed": "held", "sealed_r": 0.43,
+        "trial": {"state": "trial", "trades": 6, "need": 30, "says": "On trial on paper"},
+        "learned": "Cost fact. Range fades on crypto 4h usually fail on costs. This one is not the weak point.",
+    })
+    idea.update(over)
+    return idea
+
+
+def test_the_one_idea_window_shows_blocks_checks_odds_trial_and_memory():
+    h = _render("(AI.overlay = {kind: 'detail', idea: AI.data.last}, aiOverlayNode(), el.innerHTML)",
+                _data(goal=GOAL, last=_idea2()))
+    assert "On trial" in h                                            # the state pill
+    # "Why your agent tried it" is the agent's own sentence (idea.why), not the direction rationale
+    assert "Why your agent tried it.</b> momentum tends to hold in strong crypto trends" in h
+    # the direction rationale is folded under "How this kind was picked", always readable in full
+    assert "How this kind was picked" in h and "ZEPH tends to pin" in h
+    assert "Building blocks it used, and why" in h
+    assert "Funding reset pressure" in h and "ATR band" in h and "Calm range" in h
+    assert "Reason" in h and "Tool" in h and "State" in h             # the block tags
+    assert "Checks before the test" in h and "22% alike" in h
+    # the new measures come first, each "got" as money for each $1 risked
+    assert "The test, with your costs" in h and "+$0.46" in h and "Met" in h
+    # the sealed part is its own clear row
+    assert "Newest six months, never seen before" in h and "+$0.43 for each $1 risked" in h
+    # the older percent figures are kept, folded under "More numbers"
+    assert "More numbers" in h and "Return" in h
+    assert "Could be luck: 1 in 12." in h                             # judged.info notes
+    assert "Does it bring the goal closer?" in h
+    assert "37%" in h and "38%" in h and "44%" in h                   # the three odds
+    assert "ai2-oddsc hi" in h                                        # the last one highlighted
+    assert "On trial on paper" in h and "6 of 30 trades" in h         # the trial bar
+    assert "What it added to memory" in h and "Range fades on crypto 4h usually fail on costs" in h
+
+
+def test_the_unseen_months_are_shown_as_the_engine_stores_them():
+    """The engine keeps its word in judged.sealed and the numbers in sealed; the row says so once, never "Not opened"."""
+    row = {"key": "sealed", "label": "Newest six months, unseen until now", "got": 0.41, "shown": "+$0.41", "needed": "above $0", "ok": True, "unit": "R"}
+    show = "(AI.overlay = {kind: 'detail', idea: AI.data.last}, aiOverlayNode(), el.innerHTML)"
+    for word, r, says in (("held", 0.41, "+$0.41 for each $1 risked"), ("failed", -0.08, "Did not hold up, -$0.08 for each $1 risked"),
+                          ("too_few", 0.1, "Too few trades to tell")):
+        i = _idea2(sealed={"avg_r": r, "state": "candidate"}, sealed_r=None)
+        i["judged"] = {**i["judged"], "sealed": word, "measures": [*i["judged"]["measures"], row]}
+        h = _render(show, _data(goal=GOAL, last=i))
+        assert says in h.replace("\u2212", "-") and "Not opened" not in h and "unseen until now" not in h
+    assert "Not opened" in _render(show, _data(goal=GOAL, last=_idea2(sealed=None, sealed_r=None)))
+
+
+def test_the_one_idea_window_still_opens_for_an_older_idea_without_the_new_fields():
+    # an idea with only the old measures (no judged) still opens: those figures are folded under "More numbers"
+    h = _render("(AI.overlay = {kind: 'detail', idea: AI.data.last}, aiOverlayNode(), el.innerHTML)", _data())
+    assert "More numbers" in h and "Return" in h and "Met" in h
+    assert "Building blocks it used" not in h
+    # with no goal amount, the section invites one instead of ever showing n/a
+    assert "Does it bring the goal closer?" in h and "Set an amount to make" in h
+    assert "n/a" not in h
+
+
+LEARNED = {
+    "lessons": [
+        {"id": "l1", "text": "Range fades on crypto 4h do best when the range is calm.", "state": "holds",
+         "proof": "31 trades on paper and live, $0.10 for each $1 risked.", "by": "app"},
+        {"id": "l2", "text": "Breakouts on stocks 1d fail more the day before earnings.", "state": "hint",
+         "proof": "8 trades so far. Not sure yet.", "by": "app"},
+        {"id": "l3", "text": "Momentum on commodities may need a wider stop.", "state": "early",
+         "proof": "3 trades. Too early to tell.", "by": "app"},
+        {"id": "l4", "text": "Funding fades worked well once. They stopped once costs doubled.", "state": "over",
+         "proof": "Was a hint. Newer trades disagree.", "by": "app"},
+    ],
+    "parked": [{"name": "squeeze-break on NODE", "change": "Needs 2 years of history. NODE has 11 months.",
+                "whatif_href": "#whatif"}],
+    "progress": [
+        {"label": "Avoidable failures", "value": "6 in 30 now", "note": "14 in 30 last month."},
+        {"label": "Paper against its own test", "value": None, "early": True, "note": "14 paper tracks."},
+        {"label": "Chance of the goal, month by month", "value": "38% to 44%", "note": "Over the last 2 months."},
+    ],
+}
+
+
+def test_what_i_have_learned_shows_lessons_parked_and_the_three_measures():
+    h = _render("(AI.learned = " + json.dumps(LEARNED) + ", aiLearnedModal())", _data())
+    assert "What I have learned" in h
+    assert "Holds up" in h and "Hint" in h and "Too early" in h and "No longer true" in h
+    assert "Range fades on crypto 4h do best when the range is calm." in h
+    assert "31 trades on paper and live" in h
+    # each lesson can be edited, muted or deleted
+    assert 'data-ai="lesson"' in h and 'data-ai-lact="edit"' in h and 'data-ai-lact="mute"' in h and 'data-ai-lact="delete"' in h
+    assert "Parked ideas" in h and "squeeze-break on NODE" in h and "See in What if" in h
+    assert "Is it getting better?" in h
+    assert "6 in 30 now" in h and "38% to 44%" in h and "Too early" in h
+
+
+def test_what_i_have_learned_is_calm_before_the_route_exists():
+    h = _render("(AI.learned = {busy: false, err: 'Not there yet. This runs on the server once it is built.'}, "
+                "aiLearnedModal())", _data())
+    assert "Not there yet" in h
+
+
+def test_the_desk_card_says_when_nothing_fits_with_the_counts():
+    nf = {"says": "Every idea that fits your goal, your size and demo-exchange has been tried or parked. "
+                  "The cheapest change is to allow stocks, which adds 24 markets.", "parked": 2}
+    h = _render("aiCard()", _data(goal=GOAL, counts=COUNTS, nothing_fits=nf))
+    assert "Nothing fits this account now." in h
+    assert "The cheapest change is to allow stocks" in h
+    assert "Tested so far" in h and "48 ideas" in h
+    assert "Kept" in h and "3 candidates, 1 proven on paper" in h
+    assert "Waiting for a change" in h
+    assert "2 are waiting in What I have learned" in h
+    assert 'data-ai="learned"' in h
+
+
+def test_a_dropped_idea_leads_with_its_one_main_cause():
+    # the cause is a short label from the fixed set, then the full reason sentence;
+    # the header reads the contract state word, and "On paper" never shows on a dropped idea
+    idea = _idea2(state="dropped", result="fail", cause="duplicate",
+                  reason="It makes the same bet as atr-breakout, 71% alike.")
+    h = _render("(AI.overlay = {kind: 'detail', idea: AI.data.last}, aiOverlayNode(), el.innerHTML)",
+                _data(last=idea))
+    assert "Tested and dropped" in h                        # contract state word in the header pill
+    assert "ai-dcause" in h                                 # the called-out cause block
+    assert "Same as another." in h                          # the cause as a short label, never the raw code
+    assert "duplicate" not in h                             # the raw code is never shown
+    assert "It makes the same bet as atr-breakout, 71% alike." in h   # the full reason sentence
+    assert 'ai-ipaper">On paper' not in h                   # not on a dropped idea
+
+
+def test_the_settings_goal_line_without_an_amount_is_one_short_line():
+    # no amount set -> one short line (the loss limit, in plain words) and "Set an amount";
+    # the long sentence only in the hover, never spelled out on the line
+    goal = {"connection": "demo-exchange", "label": "demo-exchange", "lose_usd": 1000,
+            "says": "Grow the account as much as you can; it can lose $1,000 before it stops."}
+    h = _render("(AI.overlay = {kind: 'settings'}, aiOverlayNode(), el.innerHTML)", _data(goal=goal))
+    assert "No amount set. Goal: grow" in h and "$1,000" in h
+    assert ">Set an amount<" in h
+    assert "Grow the account as much as you can" in h             # the long sentence is only in the title hover
+    assert "Grow the account as much as you can; it can lose $1,000 before it stops.</span>" not in h
+
+
+def test_an_idea_that_made_nothing_is_not_told_to_set_an_amount_that_is_set():
+    dropped = json.dumps(_idea(judged={"cause": "no_edge", "goal": None, "measures": [], "info": []}))
+    h = _render(f"aiDetailModal({dropped})", _data(goal=GOAL))
+    assert "It made nothing after costs" in h and "Set an amount to make" not in h
+    assert "Set an amount to make" in _render(f"aiDetailModal({dropped})", _data())
+
+
+def test_the_settings_goal_line_with_an_amount_reads_make_before_losing():
+    # with an amount, the line reads the target and the room, and the button says "Change"
+    goal = {"connection": "demo-exchange", "label": "demo-exchange", "make_usd": 500, "lose_usd": 100}
+    h = _render("(AI.overlay = {kind: 'settings'}, aiOverlayNode(), el.innerHTML)", _data(goal=goal))
+    assert "Make <b>$500</b> before losing <b>$100</b>" in h
+    assert ">Change<" in h
+
+
+def test_a_check_shows_its_label_and_says_together():
+    idea = _idea2(checks=[{"key": "indep", "label": "Moves differently from what runs",
+                           "ok": True, "says": "22% alike."}])
+    h = _render("(AI.overlay = {kind: 'detail', idea: AI.data.last}, aiOverlayNode(), el.innerHTML)",
+                _data(last=idea))
+    assert "Moves differently from what runs: 22% alike." in h
+
+
+def test_the_recent_list_shows_the_state_word_and_cause():
+    # the list reads the contract state word and the cause as a short label
+    idea = _idea2(id="id-99", number=99, state="dropped", result="fail", cause="duplicate")
+    h = _render("aiCard()", _data(recent=[idea]))
+    assert "Tested and dropped" in h and "Same as another" in h
+
+
+def test_the_desk_box_of_a_dropped_idea_shows_the_label_then_the_reason():
+    # the box on the Desk carries the cause label and then the full reason sentence
+    idea = _idea(result="fail", id="id-81", state="dropped", cause="costs",
+                 reason="Costs ate it: it makes nothing after fees.")
+    h = _render("aiCard()", _data(last=idea, recent=[_idea(id="id-82")]))
+    assert "Costs too high. Costs ate it: it makes nothing after fees." in h
+
+
+def test_a_passed_idea_waiting_for_paper_shows_its_place_in_line():
+    # engine: at most three trials at once, so a passed idea can wait; show its place, note in the hover
+    note = "It passed and waits for its paper trial, number 2 in line. At most 3 ideas are on paper at once."
+    waiting = _idea(result="pass", id="id-77", number=77, name="zeph-wait", waits=2, paper_note=note)
+    h = _render("aiCard()", _data(recent=[waiting], last=_idea(id="id-78")))
+    assert "Waiting for paper, number 2" in h
+    assert note in h                                          # the note is in the row hover (title)
+
+
+def test_nothing_fits_surfaces_the_cheapest_change():
+    nf = {"says": "Every idea that fits your goal, your size and demo-exchange has been tried or parked.",
+          "change": "Allow stocks, which adds 24 markets.", "parked": 2}
+    h = _render("aiCard()", _data(goal=GOAL, counts=COUNTS, nothing_fits=nf))
+    assert "The cheapest change" in h
+    assert "Allow stocks, which adds 24 markets." in h
+
+
+def test_a_parked_idea_uses_its_title_when_the_name_is_empty():
+    learned = {"lessons": [], "parked": [{"title": "gap-fill on GLID", "name": "",
+                                          "change": "Smallest order above your size.", "whatif_href": "#whatif"}],
+               "progress": []}
+    h = _render("(AI.learned = " + json.dumps(learned) + ", aiLearnedModal())", _data())
+    assert "gap-fill on GLID" in h

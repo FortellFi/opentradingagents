@@ -21,7 +21,7 @@ import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHT
 import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
-import {aiCard, aiTileLine, aiCodeNotice} from "./autoideas.js";
+import {AI, aiCard, aiTileLine, aiCodeNotice} from "./autoideas.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -1909,8 +1909,49 @@ function paperView(){
   const costs = sharedCosts(tracks);
   const byStrat = {}; (D.stages || []).forEach(s => { byStrat[s.strategy] = s; });
   const pos = openPositions();
+  // one idea on trial from Auto ideas on many markets collapses to one card; its markets stay reachable,
+  // each opening its own paper page. A strategy that is not from Auto ideas keeps one card per market.
+  const autoStrats = new Set();
+  (D.stages || []).forEach(s => { if (s && s.auto_code) autoStrats.add(s.strategy); });
+  (D.deps || []).forEach(d => { if (d && d.auto_code) autoStrats.add(d.strategy); });
+  const byName = {}; models.forEach(m => { (byName[m.strategy] = byName[m.strategy] || []).push(m); });
+  const seen = new Set(), cards = [];
+  models.forEach(m => {
+    const g = byName[m.strategy];
+    if (autoStrats.has(m.strategy) && g.length > 1){
+      if (seen.has(m.strategy)) return;
+      seen.add(m.strategy); cards.push(paperTrialCard(m.strategy, g, byStrat));
+    } else cards.push(paperCard(m, byStrat, pos));
+  });
   return stageHint(`Forward test, is each market behaving like its backtest?${costs ? ` Returns are after ${esc(costs)}${tracks.some(t => (t.costs || {}).assumed) ? ", assumed for lack of a known venue cost" : ""}.` : ""}`)
-    + toolbar("paper") + `<div class="d3-ggrid">${models.map(r => paperCard(r, byStrat, pos)).join("")}</div>`;
+    + toolbar("paper") + `<div class="d3-ggrid">${cards.join("")}</div>`;
+}
+/* An Auto-ideas idea on trial across several markets, as one card: the name, how many markets, the
+   trial progress over all of them (the slower gate, trades), the result over all, and the markets
+   small below. Each market opens its own paper page, where its venue choice and costs stay. */
+function paperTrialCard(strategy, group, byStrat){
+  const n = group.length;
+  const trades = group.reduce((a, g) => a + (g.trades || 0), 0);
+  // the trial's own count and goal, the same as in the idea's window; before they are known only what is counted
+  const ad = AI.data || {}, tr = ([ad.last, ...(ad.recent || [])].find(i => i && i.name === strategy && i.trial) || {}).trial || {};
+  const done = isNum(tr.trades) ? tr.trades : trades, tNeed = isNum(tr.need) ? tr.need : 0;
+  const fill = clamp(tNeed ? done / tNeed * 100 : 0);
+  const rets = group.map(g => g.ret).filter(isNum);
+  const ret = rets.length ? rets.reduce((a, b) => a + b, 0) / rets.length : null;
+  const anyDrift = group.some(g => g.group === "drift"), allReady = group.every(g => g.ready);
+  const [pw, pcls, grp] = anyDrift ? ["Needs a look", "warn", "drift"] : allReady ? ["Ready", "yes", "ready"] : ["Proving", "calm", "proving"];
+  const prog = tNeed ? `${done} of ${tNeed} trades` : `${done} trade${done === 1 ? "" : "s"} so far`;
+  const result = ret != null ? `<span class="pr-pnl2 ${toneOf(ret)}" title="Average return on paper so far, after costs">${fmtPct(ret, 1)}</span>`
+    : `<span class="pr-pnl2 flat">no trade yet</span>`;
+  const mkts = group.map(g => `<button type="button" class="pc-mkt rowopen" data-detopen="paper|${esc(strategy)}|${esc(g.symbol)}" title="Open the ${esc(shortSym(g.symbol))} paper page, with its venue and costs">${esc(shortSym(g.symbol))}</button>`).join("");
+  const s = byStrat[strategy] || {strategy};
+  return `<div class="d3-gcard pc ${grp} pc-trial" data-search="${searchData(strategy, group.map(g => g.symbol).join(" "))}">
+    <div class="gh"><a class="snm" href="${stratHref(strategy)}">${esc(strategy)}</a> <span class="sy">${n} markets</span><span class="rpill ${pcls} pc-pill">${pw}</span></div>
+    <div class="pr-prog"><div class="pbar"><i style="width:${fill.toFixed(0)}%"></i></div><div class="pr-progl">${esc(prog)}</div></div>
+    <div class="pc-nums">${result}</div>
+    ${aiCodeNotice(strategy, s.auto_code)}
+    <div class="pc-mkts"><span class="pc-mkts-l">Markets</span><span class="pc-mkts-row">${mkts}</span></div>
+  </div>`;
 }
 /* One paper track's real state: progress toward a verdict (the slower of days and trades), the
    trades so far as W/L markers, the holding if any, and how far it drifts from the backtest. */

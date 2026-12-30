@@ -3,7 +3,7 @@
 // the headline, the by-rule table, the signal list, a running-R curve against the real
 // account, and the honest "if you had taken every one" block. Every string put in HTML is
 // escaped. Top-level names are unique (wi*/WI) so the render test can inline this in one scope.
-import {esc, numHTML} from "./util.js";
+import {esc, isNum, numHTML} from "./util.js";
 import {S, fmtUsd, fmtUsdS, info, render} from "./state.js";
 import {acctBar, acctScope} from "./accounts.js";
 import {getJSON, writeHash} from "./app.js";
@@ -96,14 +96,35 @@ export function whatifSection(data, state){
   if (state.err) return wiShell(wiNote("Could not load the what-if view: " + esc(state.err)));
   if (!data) return wiShell(wiNote("Working out what if ..."));
   const h = data.headline || {};
-  if (!h.signals) return wiShell(wiEmpty(h, data));
+  // parked ideas show even when nothing was left on the table, so the list is never lost
+  if (!h.signals) return wiShell(wiEmpty(h, data) + wiParked(data.parked_ideas));
   return wiShell(
     wiHeadline(h, data) +
     wiRuleTable(data.by_rule || [], state.rule) +
     wiCurveCard(data) +
     wiHonesty(data) +
     wiList(data.signals || [], state) +
+    wiParked(data.parked_ideas) +
     wiFootnote(data));
+}
+/* Parked Auto ideas and how they would have done since they were parked. Added below everything
+ * that is already here; nothing is removed, and shown only when there are some. The numbers follow new prices with no limits and
+ * decide nothing, which the note says. */
+function wiParked(pk){
+  if (!pk || !Array.isArray(pk.rows) || !pk.rows.length) return "";
+  const row = r => {
+    const mkts = Array.isArray(r.markets) ? r.markets.join(", ") : "";
+    const result = isNum(r.trades) && r.trades
+      ? `<span class="wi-pkr ${wiTone(r.r)}">${wiR(r.r, true)}</span><span class="wi-pktr">${r.trades} trade${r.trades === 1 ? "" : "s"}</span>`
+      : r.open ? `<span class="wi-pkwait">running</span>` : `<span class="wi-pkwait">no trade yet</span>`;
+    return `<div class="wi-pkrow"><div class="wi-pkmain"><span class="wi-pknm">${esc(r.name || "An idea")}</span>
+        ${mkts ? `<span class="wi-pkmkt">${esc(mkts)}</span>` : ""}
+        ${r.change ? `<span class="wi-pkchg">Comes back when: ${esc(r.change)}</span>` : ""}</div>
+      <div class="wi-pkres">${result}</div></div>`;
+  };
+  return `<div class="wi-parked"><div class="wi-pkhd"><span>Parked ideas</span>${pk.says ? `<span class="wi-pksays">${esc(pk.says)}</span>` : ""}</div>
+    <div class="wi-pklist">${pk.rows.map(row).join("")}</div>
+    ${pk.note ? `<div class="wi-pknote">${esc(pk.note)}</div>` : ""}</div>`;
 }
 
 function wiShell(inner){
@@ -491,11 +512,12 @@ export function whatifPage(data, state){
   else if (!data) inner = wiNote("Working out what if ...");
   else {
     const h = data.headline || {};
-    if (!h.signals) inner = wiEmpty(h, data);
+    if (!h.signals) inner = wiEmpty(h, data) + wiParked(data.parked_ideas);
     else inner = wiHeadline(h, data)
       + `<div class="wi-cols">${wiRuleTable(data.by_rule || [], state.rule)}${wiCurveCard(data)}</div>`
       + wiHonesty(data)
       + wiList(data.signals || [], state)
+      + wiParked(data.parked_ideas)
       + wiFootnote(data);
   }
   return `<div class="pagepad wi-page">${top}<div id="wi-root" class="wi" aria-label="What if">${inner}</div></div>`;
