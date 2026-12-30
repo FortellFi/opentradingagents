@@ -581,6 +581,13 @@ checked while the dashboard runs: `stale: true` means nothing has checked them f
 so what `positions` shows may already be out of date - say so. `foreign` lists positions open
 on the account that opentradingagents did not open (another agent's, or opened by hand).
 
+## When the position check is late
+
+`$CLI trading` starts with `says` and shows `position_check.late: true` when the open positions were not
+checked at the venue for three times their pace. Tell the user, in those words. Stops placed at the exchange
+still work. Look whether the dashboard runs, and whether the computer is overloaded (many programs or tests at
+once). The page says the same, and "This computer is busy" while its numbers are old.
+
 ## Waiting for something to happen
 
 Do not call `$CLI trading` again and again to see if something happened. Run

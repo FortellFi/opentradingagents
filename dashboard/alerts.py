@@ -73,6 +73,7 @@ PING_EVERY = 300         # seconds between still-alive calls
 BEAT_FRESH = 180         # each engine loop must have finished a round this recently for a ping
 ENGINE_LOOPS = ("reconcile", "poll")
 SLEPT_AFTER = 60         # this long between two rounds of the worker: the computer was asleep
+POSITIONS_LATE_AFTER = 120  # open positions not checked for this long: an urgent message of its own
 STALL_ALERT_AFTER = 600  # the engine loops stuck this long: an urgent message (computer awake)
 VENUE_DOWN_AFTER = 600   # a venue whose positions cannot be read for this long: urgent
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
@@ -556,6 +557,7 @@ class Worker:
         self.window: Dict[str, List[float]] = {}   # channel -> when its last messages went
         self.started = time.time()
         self.ended: Optional[float] = None         # when the last round ended
+        self._positions_told = 0.0                 # the late position check already said: its last round
         self._told_not_saved: Optional[int] = None   # the full disk already said (kept.py)
         self.stop = threading.Event()
         self._dirty = True
@@ -672,6 +674,7 @@ class Worker:
                     self.enqueue(m, conf)
         self._venues(conf, now)
         self._engine(conf, now)
+        self._positions(conf, now)
         self._daily(conf, now, rows)
 
     def _venues(self, conf: Dict, now: float) -> None:
@@ -721,6 +724,29 @@ class Worker:
                               [f"A trading loop has not finished a round for {int((now - since) // 60)} min. "
                                "Check this computer."]), conf)
         self._dirty = True
+
+    def _positions(self, conf: Dict, now: float) -> None:
+        """The loop that checks the open positions is late: said well before the engine counts as stuck."""
+        last = max(_beats.get("reconcile", 0.0), self.started)
+        e = self.st["engine"]
+        if now - last < POSITIONS_LATE_AFTER:
+            if self._positions_told:
+                self._positions_told = 0.0
+                if not e.get("told"):     # else "Engine working again" says it
+                    self.enqueue(_msg(f"positions-ok:{int(now)}", now, "urgent", "positions_checked",
+                                      "Positions checked again", ["The position check is on time again."]), conf)
+            return
+        if self._positions_told or e.get("told"):
+            return
+        try:
+            held = bool(state.read_json("positions.json", {}))
+        except (OSError, ValueError):
+            held = True     # not known: said, rather than kept quiet
+        if held:
+            self._positions_told = last
+            self.enqueue(_msg(f"positions:{int(last)}", now, "urgent", "positions_late", "Position check is late",
+                              [f"Your open positions were last checked {int((now - last) // 60)} min ago. Stops placed "
+                               "at the exchange still work. This computer may be overloaded."]), conf)
 
     def _daily(self, conf: Dict, now: float, rows) -> None:
         m = _TIME.match(str(conf.get("daily_at") or ""))

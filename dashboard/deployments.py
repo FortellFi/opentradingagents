@@ -372,7 +372,7 @@ def stages() -> List[Dict]:
     the strip can never disagree with what is actually running."""
     from . import spec
     runs: Dict[str, List[dict]] = {}
-    for r in state.read_runs():
+    for r in state.runs_light():     # never the whole file: this is part of every state the page gets
         runs.setdefault(r["strategy"], []).append(r)
     # One definition of what step a strategy is on, taken from summary(), so a venue
     # switched off cannot read as live here and as paper there.

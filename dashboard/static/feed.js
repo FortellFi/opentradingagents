@@ -96,6 +96,8 @@ export function paintClock(){
   const killed = !!(S.data && S.data.trading && S.data.trading.kill_switch);
   let s = "live", txt = "Live";
   if (!S.sse){ s = "wait"; txt = S.data ? "Reconnecting…" : "Connecting…"; }
+  else if (S.behind){ s = "wait"; txt = "This computer is busy"; }
+  else if (((S.data && S.data.trading) || {}).position_check && S.data.trading.position_check.late){ s = "wait"; txt = "Position check late"; }
   else if (polled.length && ws.polled_ok === false){ s = "wait"; txt = "Market feed retrying…"; }
   else if (!active().length){ s = "idle"; txt = "Connected"; }
   // a polled source has no socket to connect, so a down socket (ws.connected false) is not a

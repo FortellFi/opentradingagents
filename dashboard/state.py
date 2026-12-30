@@ -1259,6 +1259,27 @@ def read_runs(strategy: Optional[str] = None) -> List[dict]:
     return [r for r in _entries(p) if strategy is None or r.get("strategy") == strategy]
 
 
+_light: Dict[str, Any] = {"key": None, "rows": []}
+_light_lock = threading.Lock()
+
+
+def runs_light() -> List[dict]:
+    """The saved runs as ``read_runs`` gives them, without their trades and equity curve. The file can be
+    tens of megabytes, and the page's state needs the runs at every update: it is read again only when it
+    changed. Each row is the caller's own; what is inside it is not."""
+    p = home() / RUNS
+    try:
+        st = os.stat(p)
+    except FileNotFoundError:
+        return []
+    key = (str(p), st.st_size, st.st_mtime_ns, st.st_ino)
+    with _light_lock:
+        if _light["key"] != key:
+            _light["rows"] = [{k: v for k, v in r.items() if k not in ("trades", "equity_curve")} for r in read_runs()]
+            _light["key"] = key
+        return [dict(r) for r in _light["rows"]]
+
+
 # ---------------------------------------------------------------- share offer memory
 
 SHARE = "share.json"

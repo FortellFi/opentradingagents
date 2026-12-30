@@ -513,7 +513,7 @@ def _runs() -> List[Dict]:
     hit = _runs_cache.get(str(path))
     if hit and hit[0] == sig:
         return hit[1]
-    runs = [{k: v for k, v in r.items() if k not in ("trades", "equity_curve")} for r in state.read_runs()]
+    runs = state.runs_light()
     _runs_cache[str(path)] = (sig, runs)
     return runs
 

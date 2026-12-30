@@ -71,7 +71,7 @@ try:
 except ImportError:  # Windows: one writer at a time is not enforced, the key change below still is
     fcntl = None  # type: ignore
 
-from . import secrets as keystore, state
+from . import busy, secrets as keystore, state
 
 DEFAULT_PORT = 8766
 WINDOW_SECONDS = 600            # the code changes every 10 minutes
@@ -1381,8 +1381,8 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
         timeout = TIMEOUT_SECONDS
         remote = True
         source = "remote"    # every action over the link is journalled as the link's, not the local page's
-        _snap = [0.0, None]
-        _snap_lock = threading.Lock()
+        _snap = (0.0, "", 0.0)     # served until, the state as text without its last brace, when it was begun
+        _posted = 0.0          # when the last action over the link ended: nothing older is shown
         _keys = KeyValues()
 
         # ---- slots and deadlines: a slow visitor never blocks a signed-in Stop all trading
@@ -1569,10 +1569,11 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
         def _json(self, code: int, obj) -> None:
             # Every answer over the link, whatever wrote it: a venue can repeat the key it refused,
             # and that text can reach the page through a journal line as well as an error.
+            self._text(code, self._hide_text(obj).encode())
+
+        def _hide_text(self, obj) -> str:
             hide = self._hidden()
-            if hide:
-                obj = hide_in(obj, hide)
-            self._send(code, json.dumps(obj, default=str).encode(), "application/json")
+            return json.dumps(hide_in(obj, hide) if hide else obj, default=str)
 
         def _login_page(self, code: int, message: str = "", tone: str = "", extra=None) -> None:
             self._csp_sent = True
@@ -1622,17 +1623,31 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             if not ok:
                 return self._json(403, {"error": why, "remote_refused": True})
             if path == "/api/state":
-                cls = type(self)
-                with cls._snap_lock:
-                    if cls._snap[1] is None or time.time() - cls._snap[0] > POLL_SNAPSHOT_SECONDS:
-                        snap = self.live.snapshot()
-                        snap.pop("remote_link", None)   # the local page's banner: not for the link
-                        cls._snap[:] = [time.time(), snap]
-                    snap = cls._snap[1]
-                return self._json(200, {**snap, "remote": self._remote_info()})
+                try:
+                    with busy.gate(self.live).inside():
+                        text = self._state_part()
+                except busy.Busy:
+                    return self._json(503, busy.told())
+                return self._text(200, f'{text}, "remote": {self._hide_text(self._remote_info())}}}'.encode())
             if path == "/api/connections/setup":
                 return self._setup(urllib.parse.parse_qs(u.query).get("name", [""])[0])
             return super().do_GET()
+
+        def _state_part(self) -> str:
+            """The state for the link, open at its end for the session's own part: one for all for
+            POLL_SNAPSHOT_SECONDS, but never one from before the last action over the link."""
+            cls = type(self)
+            until, text, begun = cls._snap
+            if time.time() <= until and begun > cls._posted:
+                return text
+            begun = time.time()
+            snap, old = self.live.state_for_page()
+            text = snap.text(("link", hash(tuple(self._hidden()))), lambda: {   # not the local page's banner
+                k: v for k, v in snap.items() if k != "remote_link"}, self._hide_text)[:-1]
+            if old:
+                return f'{text}, "behind_s": {old}'
+            cls._snap = (time.time() + POLL_SNAPSHOT_SECONDS, text, begun)
+            return text
 
         def _setup(self, name: str):
             """The Finish setup card, at most once per 30 seconds per connection: each read asks
@@ -1692,7 +1707,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
             ok, why = post_allowed(path, body, r, r["ceiling"]["level"])
             if not ok:
                 return self._json(403, {"error": why, "remote_refused": True})
-            type(self)._snap[:] = [0.0, None]
+            type(self)._posted = time.time()
             # Before as well as after: the browser has the answer, and may ask again, before the lines
             # below are done (the journal line about the action is written first)
             fresh = POST_RIGHTS.get(path) in FRESH_SETUP_RIGHTS
@@ -1704,7 +1719,7 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 super().do_POST()
             finally:
                 # also when the browser hung up or the route failed: the action may have been done
-                type(self)._snap[:] = [0.0, None]
+                type(self)._posted = time.time()
                 if POST_RIGHTS.get(path) in ACTION_RIGHTS:
                     # Every action over the link, whatever the route writes itself. Never its body.
                     _note("action", route=path, status=self._status, session=_label(nonce))

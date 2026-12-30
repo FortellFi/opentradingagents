@@ -62,7 +62,7 @@ export function exList(){
 export async function loadExchanges(force){
   if (T.exBusy || (!force && Date.now() - T.exAt < 5000)) return;
   T.exBusy = true; T.exAt = Date.now();
-  try { const r = await fetch("/api/exchanges", {cache: "no-store"}); if (r.ok) T.ex = await r.json(); } catch (e){ /* shown as "not loaded" in the form */ }
+  try { const r = await fetch("/api/exchanges", {cache: "no-store"}); if (r.ok) T.ex = await r.json(); else if (r.status === 503) setTimeout(() => loadExchanges(true), 4000); } catch (e){ /* shown as "not loaded" in the form */ }
   T.exBusy = false; render();
 }
 export function notice(text, kind){
@@ -152,7 +152,7 @@ export function paintBar(){
   // is not an emergency, so it is not forced onto every page the way the red kill banner is).
   const onDeskOrPos = S.view === "desk" || S.view === "overview" || S.view === "positions";
   const unsaved = tr.not_saved ? `<div class="banner bad" role="alert"><div class="grow"><b>Nothing can be saved.</b> ${esc(tr.not_saved.says)}</div></div>` : "";
-  setHTML($("#bar"), unsaved + stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
+  setHTML($("#bar"), unsaved + engineLateHTML(tr) + stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
   // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
   // because they ask for something and must not slide away
   const tz = $("#toasts");
@@ -361,6 +361,12 @@ function seEndsText(until){
   if (diff === 0) return ` Ends ${clk}.`;
   if (diff === 1) return ` Ends tomorrow ${clk}.`;
   return ` Ends ${MON[d.getMonth()]} ${d.getDate()} ${clk}.`;
+}
+/* The app says itself when it is behind: the check of the open positions, or the numbers on this page. */
+export function engineLateHTML(tr){
+  const pc = tr.position_check, on = positions().length;
+  return (pc && pc.late && pc.says ? `<div class="banner ${on ? "bad" : "hold"}" role="status"><div class="grow"><b>Position check late.</b> ${esc(pc.says.replace(/^The position check is late: p/, "P"))}</div></div>` : "")
+    + (S.behind ? `<div class="banner hold" role="status"><div class="grow"><b>This computer is busy.</b> These numbers are from ${esc(String(S.behind))} s ago. The page updates by itself.</div></div>` : "");
 }
 export function stopEntriesStripHTML(){
   const n = positions().length, se = stopEntries();
