@@ -150,6 +150,13 @@ for its two money answers (risk per trade and the floor): it can only tighten th
 refuses a first floor with the same sentence as `limits --set`, and each change is
 journalled. `init --force` keeps the limits already in the config.
 
+**Going live is refused until the user has chosen the per-trade loss on the dashboard**
+(Settings, or the connect window), the same as the floor. A smaller number from `limits
+--set` or `profile --set` holds while it trades, but a tighten alone is not the user choosing
+their risk, so it does not let a strategy start trading. Choose the loss per trade on the
+dashboard while connecting; an already-live strategy is never re-asked, and closing it never
+asks either.
+
 Answers 4, 5 and 6 are not notes about the person - they are what the software will do with
 their money. Writing them down is the point of asking.
 

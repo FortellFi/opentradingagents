@@ -181,6 +181,14 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     if cfg["limits"].get("max_total_loss_usd") is None:
         raise ValueError("decide how much you are willing to lose on this account in total before "
                          "trading. Everything stops and positions close once it is reached.")
+    # The per-trade loss is never invented: the shipped number is a safe guess for sizing a backtest,
+    # not a decision to risk real money with. Live cannot start until the user has chosen it on the
+    # dashboard (Settings, or the connect window). This is the one door every switch-on shares (CLI,
+    # HTTP, the connect flow), so it covers them all; closing and the engine re-arming an
+    # already-live strategy never come through here, so neither is affected.
+    if not state.per_trade_chosen():
+        raise ValueError("Choose how much you are willing to lose on a single trade before going "
+                         "live: on the dashboard, under Connections, Limits.")
     want = {"strategy": strategy, "symbol": symbol, "mode": "live", "venue": venue,
             "account": account}
     now = int(time.time())

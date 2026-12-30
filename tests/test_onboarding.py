@@ -23,6 +23,7 @@ def test_only_the_goal_is_asked_until_a_kind_is_chosen(strat_home):
     assert o["missing"] == ["goal"]
 
 
+@pytest.mark.no_per_trade_choice
 def test_the_goal_kind_shapes_which_questions_apply(strat_home):
     # learn and test need no venue or money yet; trade needs everything.
     state.answer("goal", {"kind": "learn", "text": "show me how it works"})
@@ -101,6 +102,7 @@ def test_the_floor_is_part_of_the_interview(strat_home):
     assert "max_total_loss_usd" not in state.onboarding()["missing"]
 
 
+@pytest.mark.no_per_trade_choice
 def test_choosing_the_shipped_number_still_counts_as_choosing(strat_home):
     """Whether a question has been answered is recorded, not guessed from the value. Someone
     who wants exactly the default must not be asked again forever."""
@@ -150,6 +152,7 @@ def test_every_question_is_asked_in_plain_words(strat_home):
 
 # ----------------------------------------------------------------- the two places
 
+@pytest.mark.no_per_trade_choice
 def test_the_chat_and_the_page_answer_the_same_interview(api):
     """Answered in one, visible in the other. That is the whole requirement: a user who
     starts in the chat and opens the dashboard sees their own answers, not a blank form."""
@@ -201,6 +204,7 @@ def test_the_first_run_screen_is_served_and_owns_no_class_the_page_already_uses(
 
 
 # ---- who the first-run screen is for ------------------------------------------------------
+@pytest.mark.no_per_trade_choice
 def test_a_truly_new_user_is_not_returning(strat_home):
     assert state.onboarding()["returning"] is False
     # and stays new while they answer, goal first, so a reload half way still shows the screen

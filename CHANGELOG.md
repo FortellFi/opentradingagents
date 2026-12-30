@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Going live needs the per-trade loss chosen, not just the total loss.** Until now only the
+  total-loss floor had to be chosen before a strategy could trade real money; the per-trade loss
+  (`max_risk_per_trade_usd`) could still be the shipped default nobody picked. Now `deployments.go_live`,
+  the one door every switch-on shares (CLI, HTTP, the connect flow), also refuses to start live
+  until the user has chosen their per-trade loss on the dashboard (Settings, or the connect window). A
+  tighter number from the command line still works but does not count as the choice; an already-live
+  strategy goes on, closes and restarts without being re-asked; and a per-trade answer recorded before
+  this gate existed keeps counting. The answer and its live-gate flag are written to `profile.json`
+  together under one lock, so a stop between two writes can never leave it looking chosen when it was not.
 - **Recent form: the last 7 and 30 days beside the long tested result.** A backtest or forward test
   tells you a strategy worked over its whole history, not whether it is still working now. Every paper
   card, the paper detail page, the strategy page and `opentradingagents paper <strategy> --symbol X`

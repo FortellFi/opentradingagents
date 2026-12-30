@@ -474,13 +474,22 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
         switchoff.validate_limits({**now, **chosen})
         return state.limits_loosening_reason(chosen, now) if tighten_only else None
     cfg = state.set_limits(chosen, judge) if chosen else state.load_config()
+    # Whether this write is the user on the page (or a browser unlocked over the remote link),
+    # rather than a tighten-only program such as the CLI. A latch is released, and the per-trade
+    # loss counts as chosen, only from the page.
+    page = (source == switchoff.USER_SOURCE) if by_user is None else by_user
     if chosen:
         trader._journal("limits_set", source=source, changed=dict(chosen))
+        # Choosing the per-trade loss on the page (Finish setup / Connections / Settings) is the
+        # user's own choice, so live may start on it. A tighten-only program call does not unlock
+        # live, the same rule the CLI follows.
+        if page and "max_risk_per_trade_usd" in chosen:
+            state.mark_per_trade_chosen()
         if any(k in switchoff.CONFIG_KEYS for k in chosen):
             switchoff.sync_defaults(source)
 
 
-    if source == switchoff.USER_SOURCE if by_user is None else by_user:
+    if page:
         release_raised_floor(chosen.get("max_total_loss_usd"), engine, cfg)
     if engine is not None:
         # The running engine sizes and checks every order from the config it loaded at
