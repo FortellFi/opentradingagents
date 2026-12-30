@@ -27,7 +27,7 @@ opentradingagents = "dashboard.cli:main"
 # dashboard that serves nothing and a Library that 404s. library/ is listed as a package
 # only so setuptools carries its data: it holds no code and is never imported.
 packages = ["dashboard", "dashboard.adapters", "dashboard.providers", "library",
-            "library.indicators", "library.concepts", "library.code"]
+            "library.indicators", "library.concepts", "library.code", "library.blocks"]
 
 [tool.setuptools.package-data]
 dashboard = ["dashboard.html", "static/*", "universes/*.json", "eventdata/*.json"]
@@ -35,6 +35,7 @@ library = ["*.json", "LICENSE", "NOTICE"]
 "library.indicators" = ["*.md"]
 "library.concepts" = ["*.md"]
 "library.code" = ["*.pine"]
+"library.blocks" = ["*.json", "README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
