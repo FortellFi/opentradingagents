@@ -616,6 +616,18 @@ _GOAL_NEEDS = {
               "risk_per_trade_usd", "max_total_loss_usd"),
 }
 
+#: Which onboarding questions still BLOCK onboarding (land in ``missing``) and so open the
+#: short first screens. Only the goal does: experience, trader type and the pass rules are
+#: answered under Your profile; the venue is offered but a person may say
+#: "Decide later" or Skip; the per-trade loss is asked while connecting and the total-loss floor
+#: is optional on screen one. None of those blocks setup any more, but each is still answerable in
+#: its own place and still takes full effect there. The two that guard real money are not left to a
+#: default: the floor is required at the connect door, the go-live door and at order time
+#: (``deployments.go_live``/``risk.check``), and the per-trade loss must be chosen before going
+#: live (``per_trade_chosen`` + ``deployments.go_live``). So moving them out of ``missing`` shortens
+#: setup without letting anything trade on a number the user never chose.
+_GOAL_REQUIRES = {"learn": (), "test": (), "trade": ()}
+
 #: A goal in the user's own words is plain text, treated as DATA everywhere (escaped on the
 #: page, never fed to an agent as an instruction). Capped so a pasted essay cannot bloat the
 #: profile or a journal line.
@@ -714,9 +726,10 @@ ONBOARDING = (
 )
 
 #: What the profile remembers about the person. Everything else an answer touches is config,
-#: because it decides what happens to money rather than how Claude talks. ``goal_kind`` rides
+#: because it decides what happens to money rather than how Claude talks. ``onboarding_seen``: the short
+#: first screens were gone through or skipped, so they never open by themselves again. ``goal_kind`` rides
 #: alongside the free-text ``goal`` (both written by the one ``goal`` question).
-PROFILE_FIELDS = tuple(q["key"] for q in ONBOARDING if q["writes"].startswith("profile:")) + ("goal_kind", "notes")
+PROFILE_FIELDS = tuple(q["key"] for q in ONBOARDING if q["writes"].startswith("profile:")) + ("goal_kind", "notes", "onboarding_seen")
 
 _BY_KEY = {q["key"]: q for q in ONBOARDING}
 
@@ -736,9 +749,12 @@ def set_profile(**fields) -> Dict[str, Any]:
     if "goal" in fields and fields["goal"] is not None:
         fields = {**fields, "goal": clean_goal_text(fields["goal"])}
 
+    if fields.get("onboarding_seen") is not None:
+        fields = {**fields, "onboarding_seen": bool(fields["onboarding_seen"])}
+
     def change(p: Dict[str, Any]) -> None:
         # A profile that was there before it ever had a goal belongs to someone already set up.
-        if p and {"goal", "goal_kind"} & set(fields) and not {"goal", "goal_kind"} & set(p):
+        if set(p) - {AMOUNT} and {"goal", "goal_kind"} & set(fields) and not {"goal", "goal_kind"} & set(p):
             p["before_goal"] = True
         # goal and goal_kind may be set back to empty on purpose (a cleared goal), so they are the
         # two fields a None is allowed to leave alone but an empty value is allowed to write.
@@ -746,6 +762,30 @@ def set_profile(**fields) -> Dict[str, Any]:
         p.setdefault("onboarded_at", int(time.time()))
     _edit_profile(change)
     return profile()
+
+
+#: How much to make, asked before any account is connected. Not one of the questions: it waits in the profile for the first account,
+#: which takes it over as its own target (``goals.take_over``). From then on only the account's target counts.
+AMOUNT = "goal_make_usd"
+
+
+def set_goal_amount(value: Any) -> None:
+    """Keep the amount to make until an account is connected; None or empty takes it away."""
+    from . import goals     # here, not at the top: it imports this module
+    if value in (None, "", "none", "null"):
+        value = None
+    else:
+        if isinstance(value, str):
+            try:
+                value = float(value)
+            except ValueError:
+                pass            # refused below, in plain words
+        value = goals.amount(value)
+        if goals.connected():
+            raise ValueError("an account is connected already, so the amount to make is set on that account: "
+                             "opentradingagents goal --make, or Your profile on the dashboard")
+    if profile().get(AMOUNT) != value:
+        _edit_profile(lambda p: p.pop(AMOUNT, None) if value is None else p.update({AMOUNT: value}))
 
 
 def answer(key: str, value: Any, from_dashboard: bool = False, tighten_only: bool = False) -> Dict[str, Any]:
@@ -763,6 +803,9 @@ def answer(key: str, value: Any, from_dashboard: bool = False, tighten_only: boo
     which confirms the change, passes ``from_dashboard=True`` and may set or loosen it. A
     refused answer writes nothing and is not marked answered. ``tighten_only``: pass rules may
     only get stricter too (a program that posts to the dashboard; the CLI's own rule is unchanged)."""
+    if key == AMOUNT:
+        set_goal_amount(value)
+        return onboarding()
     q = _BY_KEY.get(key)
     if q is None:
         raise ValueError(f"unknown onboarding question {key!r}. "
@@ -830,6 +873,24 @@ def _mark_answered(key: str) -> None:
     _edit_profile(change)
 
 
+def _known_venue_ids() -> set:
+    """The venue ids the app really knows: the native adapters, every ccxt futures exchange when ccxt
+    is installed, the always-shown display tiles, and "later". Used only to refuse a typo, never to
+    connect. Any import trouble falls back to the display tiles so a real pick is never lost."""
+    ids = {"binance", "bybit", "okx", "fortell", "later"}
+    try:
+        from .adapters import NATIVE_EXCHANGES, ccxt_connector
+        ids |= {str(e.get("id")) for e in NATIVE_EXCHANGES if e.get("id")}
+        try:
+            if ccxt_connector.ccxt_available():
+                ids |= {str(e.get("id")) for e in ccxt_connector.futures_exchanges() if e.get("id")}
+        except Exception:       # noqa: BLE001 - ccxt is optional; the display tiles still stand
+            pass
+    except Exception:           # noqa: BLE001 - never block a real pick on an import problem
+        pass
+    return ids
+
+
 def _check(q: Dict, value: Any) -> Any:
     kind = q["kind"]
     if kind == "goal":
@@ -850,11 +911,23 @@ def _check(q: Dict, value: Any) -> Any:
             raise ValueError(f"{q['key']} must be one of: {', '.join(allowed)}")
         return value
     if kind == "many":
-        allowed = [o[0] for o in q["options"]]
         if isinstance(value, str):
             value = [v.strip() for v in value.split(",") if v.strip()]
         if not isinstance(value, list) or not value:
             raise ValueError(f"{q['key']} must be a list, e.g. binance,fortell")
+        if q.get("key") == "venues":
+            # "Where would you like to trade" is a soft preference, not a money control, but it must
+            # still be a venue the app really knows, so a typing mistake of an agent is not stored.
+            # Accept the listed display tiles, every id behind /api/exchanges, and "later". Nothing is
+            # connected by this; keys are entered later on Connections.
+            clean = [str(v).strip().lower() for v in value]
+            allowed = _known_venue_ids() | {o[0] for o in q["options"]}
+            bad = [v for v in clean if v not in allowed]
+            if bad:
+                raise ValueError(f"venues: {', '.join(bad)} is not a venue the app knows. "
+                                 f"Pick one the app lists, or 'later'.")
+            return clean
+        allowed = [o[0] for o in q["options"]]
         bad = [v for v in value if v not in allowed]
         if bad:
             raise ValueError(f"{q['key']}: unknown {', '.join(bad)}. Choose from: {', '.join(allowed)}")
@@ -884,19 +957,34 @@ def _check(q: Dict, value: Any) -> Any:
 def applicable_keys(goal_kind: Optional[str]) -> List[str]:
     """Which onboarding questions matter given the chosen goal kind. The goal is always first;
     until a kind is chosen it is the only thing asked, because the kind is what decides the rest.
-    A ``trade`` goal needs every question; ``learn`` and ``test`` need no venue or money yet."""
+    A ``trade`` goal needs every question; ``learn`` and ``test`` need no venue or money yet.
+
+    This is the DISPLAY set: a question that applies but is not required shows on the profile
+    page with its value or control, instead of reading "asked when you trade". What BLOCKS
+    setup is the smaller ``required_keys`` below."""
     gk = valid_goal_kind(goal_kind)
     if gk is None:
         return ["goal"]
     return ["goal"] + list(_GOAL_NEEDS[gk])
 
 
+def required_keys(goal_kind: Optional[str]) -> List[str]:
+    """Which onboarding questions still block setup (land in ``missing``). Only the goal does:
+    the rest moved to Your profile or to the connect step, and the two money questions are enforced
+    where they take effect, not by onboarding (see ``_GOAL_REQUIRES``)."""
+    gk = valid_goal_kind(goal_kind)
+    if gk is None:
+        return ["goal"]
+    return ["goal"] + list(_GOAL_REQUIRES[gk])
+
+
 def _returning(prof: Dict) -> bool:
     """Set up before now, so the first-run screen stays away: anything is deployed, or the
     profile dates from before the goal question (a new user answers the goal first)."""
-    from . import deployments   # here, not at the top: it imports this module
-    before_goal = bool(prof) and not {"goal", "goal_kind"} & set(prof)
-    return bool(deployments.load() or prof.get("before_goal") or before_goal)
+    from . import deployments, example   # here, not at the top: they import this module
+    before_goal = bool(set(prof) - {AMOUNT}) and not {"goal", "goal_kind"} & set(prof)
+    rows = deployments.load()
+    return bool({r.get("strategy") for r in rows} - (example.names(rows) if rows else set()) or prof.get("before_goal") or before_goal)
 
 
 def onboarding() -> Dict[str, Any]:
@@ -913,7 +1001,8 @@ def onboarding() -> Dict[str, Any]:
     answered = set(prof.get("answered", []))
     goal_kind = valid_goal_kind(prof.get("goal_kind"))
     applies_now = set(applicable_keys(goal_kind))
-    questions, answers, missing = [], {}, []
+    requires_now = set(required_keys(goal_kind))
+    questions, answers, missing, unanswered = [], {}, [], []
     for q in ONBOARDING:
         target, _, path = q["writes"].partition(":")
         if q["key"] == "goal":
@@ -926,12 +1015,17 @@ def onboarding() -> Dict[str, Any]:
             got = _config_path(cfg, path)
         answers[q["key"]] = got
         applies = q["key"] in applies_now
-        if applies and q["key"] not in answered:
+        # ``missing`` holds only the questions that still block setup (the goal). ``applies`` keeps
+        # its wider meaning for the profile page, which still shows the moved questions in place.
+        if q["key"] in requires_now and q["key"] not in answered:
             missing.append(q["key"])
+        if applies and q["key"] not in answered:
+            unanswered.append(q["key"])       # said beside the question on Your profile, and nothing waits for it
         questions.append({**{k: v for k, v in q.items()}, "applies": applies})
+    answers[AMOUNT] = prof.get(AMOUNT)
     return {"onboarded": not missing, "returning": _returning(prof), "questions": questions, "answers": answers,
-            "missing": missing, "steps": max(q["step"] for q in ONBOARDING),
-            "goal": prof.get("goal") or "", "goal_kind": goal_kind}
+            "missing": missing, "unanswered": unanswered, "steps": max(q["step"] for q in ONBOARDING),
+            "goal": prof.get("goal") or "", "goal_kind": goal_kind, "onboarding_seen": bool(prof.get("onboarding_seen"))}
 
 
 def _config_path(cfg: Dict, path: str) -> Any:

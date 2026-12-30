@@ -144,6 +144,7 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/auto-ideas/on": "never",       # starts or stops the idea loop: the user's own, on this computer's page
     "/api/auto-ideas/pause": "never",    # pauses or resumes it: the user's own
     "/api/auto-ideas/run": "never",      # starts one run now: the user's own
+    "/api/auto-ideas/first-run": "never",  # starts or stops the first five ideas: the user's own
     "/api/auto-ideas/settings": "never", # sets the schedule, bars and paper switch: the user's own
     "/api/auto-ideas/lesson": "never",  # edits, mutes or deletes a lesson of the app: the user's own
     "/api/goal": "never",               # how much to make on an account: the user's own

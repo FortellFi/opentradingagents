@@ -386,7 +386,9 @@ def stages() -> List[Dict]:
     # One definition of what step a strategy is on, taken from summary(), so a venue
     # switched off cannot read as live here and as paper there.
     running = {r["strategy"]: r["stage"] for r in summary()}
+    from . import example
     deps, checks, now = load(), newsgate.read(), versions.in_play()
+    examples = example.names(deps)
     out = []
     for name, path in sorted(spec.discover().items()):
         s = spec.load_strategy(path)
@@ -407,7 +409,7 @@ def stages() -> List[Dict]:
                            "metrics": latest.get("metrics"), "symbols": latest.get("symbols"),
                            "timeframe": latest.get("timeframe"),
                            "costs": latest.get("costs")} if latest else None,
-            **auto_code(name, now=now),
+            **auto_code(name, now=now), **({"example": True} if name in examples else {}),
         })
     return out
 
@@ -432,13 +434,16 @@ def summary() -> List[Dict]:
             row["paper"] = d
         else:
             row["live"].append(d)
-    now = versions.in_play() if out else None
+    from . import example
+    now, examples = versions.in_play() if out else None, example.names() if out else set()
     for row in out.values():
         trading = [d for d in row["live"] if d.get("approval") != "off"]
         row["trading_on"] = [d["venue"] for d in trading]
         # A venue switched off is still on record -- the strategy is not live there.
         row["stage"] = "live" if trading else ("paper" if row["paper"] else "describe")
         row.update(auto_code(row["strategy"], row["symbol"], now))
+        if row["strategy"] in examples:
+            row["example"] = True
     return [out[k] for k in sorted(out)]
 
 

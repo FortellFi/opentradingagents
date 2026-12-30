@@ -402,7 +402,8 @@ def _beside_price(source: Optional[str]) -> List[str]:
 
 def _running() -> List[Dict]:
     try:
-        rows = deployments.watched()
+        from . import example     # the one that came with the app is no strategy of the person's
+        rows = [w for w in deployments.watched() if w["strategy"] not in example.names()]
     except Exception:  # noqa: BLE001
         return []
     return [{"name": w["strategy"], "symbol": w["symbol"], "kind": _KIND.get(markets.asset_class(w["symbol"])),

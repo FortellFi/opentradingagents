@@ -816,7 +816,8 @@ def daily(trades: List[Dict]) -> Dict[int, float]:
 def alike(tested: Dict, name: str, leave_out: List[str]) -> Optional[Dict]:
     """The strategy whose daily results move most like these, ``{"name", "share"}``, or None. Days when neither
     had a trade say nothing and do not count. It says how alike, never how good."""
-    from . import effective_bets
+    from . import effective_bets, example
+    leave_out = [*leave_out, *example.names()]
     mine, best = daily(_trades(tested.get("trades"))), None
     if not mine:
         return None
@@ -916,8 +917,11 @@ def remove(name: str, files: Optional[str]) -> bool:
 
 def known(limit: int = 400) -> List[Dict]:
     """The person's strategies, newest first: a name and one line each. Data for the question."""
-    rows = []
+    from . import example       # here, not at the top: it uses this module
+    rows, leave_out = [], example.names()
     for name, folder in spec.discover().items():
+        if name in leave_out:
+            continue
         try:
             at = (folder / "strategy.md").stat().st_mtime
             rows.append({"name": name, "at": at, "folder": folder})

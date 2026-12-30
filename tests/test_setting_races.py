@@ -289,3 +289,20 @@ def test_a_check_that_writes_the_config_itself_fails_at_once_and_blocks_nobody()
     assert state.load_config()["limits"] == before
     state.set_limits({"max_risk_per_trade_usd": 1.0})            # the lock is free again
     assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 1.0
+
+
+def test_answers_saved_at_the_same_moment_are_all_kept():
+    keys = ["goal", "experience", "trader_type", "venues", "rules", "max_total_loss_usd"]
+    for _ in range(15):
+        state.write_json("profile.json", {})
+        failed, go = [], threading.Barrier(len(keys))
+
+        def one(k):
+            try:
+                go.wait(5)
+                state._mark_answered(k)
+            except Exception as e:  # noqa: BLE001 - told below
+                failed.append(e)
+        who = [threading.Thread(target=one, args=(k,), daemon=True) for k in keys]
+        [t.start() for t in who], [t.join(10) for t in who]
+        assert not failed and sorted(state.profile()["answered"]) == sorted(keys)

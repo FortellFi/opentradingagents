@@ -36,7 +36,7 @@ from . import (accounts, adapters, agent_models, alerts, backtest, book_check, b
                losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, sessions, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import auto_ideas, kept, late_signal, locked_code, plain_words, secrets, weights
+from . import auto_ideas, first_run, kept, late_signal, locked_code, plain_words, secrets, weights
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -980,7 +980,7 @@ class Live:
                 attention = {"approvals": len(self.trader.approvals(pending_only=True)),
                              "floored": floored, "killed": bool(self.trader.kill_on())}
             nxt = next_step.compute(state.onboarding(), stgs, summ,
-                                    conns, positions, journeys, paper_rows, attention)
+                                    conns, positions, journeys, paper_rows, attention, first_run.for_next())
             # Any goal chips the connected venues' catalog entries carry (dormant until a venue
             # populates them). Shown in the goal box when that exchange is connected.
             from . import adapters as _adapters
@@ -1462,7 +1462,7 @@ class Live:
         installed = ccxt_connector.ccxt_available()
         if installed and self._exchanges is None:
             self._exchanges = ccxt_connector.futures_exchanges()
-        return {"ccxt_installed": installed, **self.ccxt_status,
+        return {"ccxt_installed": installed, **self.ccxt_status, "costs_known": costs.venues(),
                 "exchanges": NATIVE_EXCHANGES + (self._exchanges or []),
                 "local_adapters": local_adapters()}
 
@@ -2305,6 +2305,7 @@ class _Handler(BaseHTTPRequestHandler):
                           if body.get(k)}
                 hide = list(secret.values())   # a venue's error text must never show them back
                 res = T.add_connection(body.get("name", ""), body, secret, source=self.source)
+                auto_ideas.ask_view()       # the goal said before there was an account goes to the first one
                 floor = body.get("max_total_loss_usd")
                 if floor is not None:   # chosen while connecting: the only moment the size is known
                     state.set_limit("max_total_loss_usd", float(floor))
@@ -2520,15 +2521,24 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/profile":
                 # The same six questions the chat asks. One definition, two places to
                 # answer it, so neither can tell the user something the other contradicts.
-                if self._not_the_page(state.answers_loosening_reason(body.get("answers") or {})):
+                answers = body.get("answers") or {}
+                if self.remote and state.AMOUNT in answers:      # as /api/goal: this computer's own page and the CLI
+                    return self._json(403, {"error": "how much to make is set on the computer that runs the dashboard"})
+                if self._not_the_page(state.answers_loosening_reason(answers)):
                     return
-                for k, v in (body.get("answers") or {}).items():
+                for k, v in answers.items():
                     if k == "notes":
                         state.set_profile(notes=v)
+                    elif k == "onboarding_seen":
+                        # the short flow was gone through or skipped; it never opens by itself again
+                        state.set_profile(onboarding_seen=v)
                     else:
                         state.answer(k, v, from_dashboard=self._from_page(), tighten_only=not self._from_page())
                         if k == "max_total_loss_usd" and self._from_page():
                             release_raised_floor(state.load_config()["limits"].get(k), self.live)
+                if {state.AMOUNT, "goal", "max_total_loss_usd"} & set(answers):
+                    auto_ideas.ask_view()
+                    self.live.publish("state", self.live.snapshot())     # the goal line on every open page is made from it
                 return self._json(200, {**state.onboarding(), "goal_targets": auto_ideas.view().get("accounts") or []})
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which
@@ -2771,6 +2781,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._auto_ideas(lambda: auto_ideas.set_settings({"paused": body.get("paused")}, who["source"], page=self._from_page()))
             elif u.path == "/api/auto-ideas/run":
                 return self._auto_ideas(lambda: auto_ideas.ask_now(who["source"], seed=body.get("seed")))
+            elif u.path == "/api/auto-ideas/first-run":
+                # start, stop, more or not_now (first_run.py). It goes no further than paper, like all of Auto ideas.
+                if body.get("action") == "start" and not self._from_page() and body.get("yes") is not True:
+                    return self._json(409, {"error": "Ask the user first: it uses their own AI plan. After their yes in the chat, send yes: true."})
+                return self._auto_ideas(lambda: first_run.act(body.get("action"), who["source"], body.get("over_limit_ok")))
             elif u.path == "/api/auto-ideas/lesson":
                 # done by a child, so no work of it is in this process and no lock is held while it waits
                 return self._json(200, auto_ideas.in_child("lesson", {**{k: body.get(k) for k in ("id", "act", "text")}, "source": who["source"]}))

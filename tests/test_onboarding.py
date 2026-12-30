@@ -25,12 +25,47 @@ def test_only_the_goal_is_asked_until_a_kind_is_chosen(strat_home):
 
 @pytest.mark.no_per_trade_choice
 def test_the_goal_kind_shapes_which_questions_apply(strat_home):
-    # learn and test need no venue or money yet; trade needs everything.
+    """The goal kind still shapes which questions APPLY (what the profile page shows), even though
+    only the goal blocks setup now. learn and test apply no venue or money; trade applies them all."""
     state.answer("goal", {"kind": "learn", "text": "show me how it works"})
-    assert state.onboarding()["missing"] == ["experience", "trader_type", "rules"]
+    applies = {q["key"]: q["applies"] for q in state.onboarding()["questions"]}
+    assert applies["experience"] and applies["trader_type"] and applies["rules"]
+    assert not applies["venues"] and not applies["risk_per_trade_usd"] and not applies["max_total_loss_usd"]
     state.answer("goal", {"kind": "trade", "text": "grow my account"})
-    assert state.onboarding()["missing"] == ["experience", "trader_type", "venues", "rules",
-                                             "risk_per_trade_usd", "max_total_loss_usd"]
+    applies = {q["key"]: q["applies"] for q in state.onboarding()["questions"]}
+    assert all(applies[k] for k in ("experience", "trader_type", "venues", "rules",
+                                    "risk_per_trade_usd", "max_total_loss_usd"))
+    # the moved questions no longer block setup: the goal alone finishes onboarding
+    assert state.onboarding()["missing"] == []
+
+
+def test_only_the_goal_blocks_setup_but_the_rest_still_apply(strat_home):
+    """The short start: experience, trader type, pass rules, the venue and the two money
+    questions moved out of what blocks setup, so a trade goal finishes on the goal alone -- but each
+    still comes back applying for its goal, so Settings and the profile page still show it."""
+    state.answer("goal", {"kind": "trade", "text": "grow it"})
+    o = state.onboarding()
+    assert o["missing"] == [] and o["onboarded"] is True
+    applies = {q["key"]: q["applies"] for q in o["questions"]}
+    for k in ("experience", "trader_type", "venues", "rules", "risk_per_trade_usd", "max_total_loss_usd"):
+        assert applies[k] is True, k
+
+
+def test_the_moved_questions_are_still_answerable_with_the_same_effect(strat_home):
+    """Moving a question out of setup must not change where its answer lands or what it does."""
+    state.answer("goal", {"kind": "trade", "text": "grow it"})
+    state.answer("experience", "pro")
+    state.answer("trader_type", "swing")
+    state.answer("venues", ["fortell"])
+    state.answer("rules", {"sharpe_min": 1.4})
+    state.answer("risk_per_trade_usd", 25)
+    state.answer("max_total_loss_usd", 300, from_dashboard=True)
+    p = state.profile()
+    assert p["experience"] == "pro" and p["trader_type"] == "swing" and p["venues"] == ["fortell"]
+    cfg = state.load_config()
+    assert cfg["rules"]["sharpe_min"] == 1.4
+    assert cfg["limits"]["max_risk_per_trade_usd"] == 25.0
+    assert cfg["limits"]["max_total_loss_usd"] == 300.0
 
 
 def test_a_goal_is_free_text_plus_a_kind_and_the_text_is_kept_as_data(strat_home):
@@ -92,14 +127,15 @@ def test_a_learn_goal_finishes_without_the_money_questions(strat_home):
     assert applies["rules"] is True
 
 
-def test_the_floor_is_part_of_the_interview(strat_home):
-    """It is the only value that blocks trading, and the mock never asked for it. A trade goal
-    has to end with the user able to actually trade."""
+def test_the_floor_is_optional_in_setup_but_still_settable(strat_home):
+    """The floor moved out of what blocks setup (it is confirmed when you connect), but it is still
+    offered on screen one and still writes the real limit. It is never defaulted: live is gated on it
+    at the connect door, the go-live door and at order time, not by onboarding."""
     state.answer("goal", {"kind": "trade", "text": "trade it"})
-    assert "max_total_loss_usd" in state.onboarding()["missing"]
+    assert "max_total_loss_usd" not in state.onboarding()["missing"]
+    assert state.onboarding()["onboarded"] is True       # the goal alone finishes setup now
     state.answer("max_total_loss_usd", 200, from_dashboard=True)
     assert state.load_config()["limits"]["max_total_loss_usd"] == 200.0
-    assert "max_total_loss_usd" not in state.onboarding()["missing"]
 
 
 @pytest.mark.no_per_trade_choice
@@ -108,17 +144,50 @@ def test_choosing_the_shipped_number_still_counts_as_choosing(strat_home):
     who wants exactly the default must not be asked again forever."""
     state.answer("goal", {"kind": "trade", "text": "trade it"})
     default = state.DEFAULT_CONFIG["limits"]["max_risk_per_trade_usd"]
-    assert "risk_per_trade_usd" in state.onboarding()["missing"]
+    assert state.per_trade_chosen() is False
+    # a CLI/chat tighten writes the number but is not the user's choice, so it does not unlock live
     state.answer("risk_per_trade_usd", default)
+    assert state.per_trade_chosen() is False
+    # the same answer from the dashboard page is the choice, and it unlocks live
+    state.answer("risk_per_trade_usd", default, from_dashboard=True)
     o = state.onboarding()
-    assert "risk_per_trade_usd" not in o["missing"]
     assert o["answers"]["risk_per_trade_usd"] == default
+    assert state.per_trade_chosen() is True
+
+
+@pytest.mark.no_per_trade_choice
+def test_a_tighten_records_the_answer_and_the_flag_in_one_write(strat_home):
+    """The answer and the live-gate flag go down together, so no step ever leaves 'answered' holding
+    the key without the flag (which per_trade_chosen would read as an old answer and unlock live on a
+    tighten). A first answer from the CLI stores the flag explicitly False, not absent."""
+    state.answer("goal", {"kind": "trade", "text": "grow"})
+    state.answer("risk_per_trade_usd", 20)                 # CLI/chat tighten (from_dashboard False)
+    p = state.read_json("profile.json", {})
+    assert "risk_per_trade_usd" in p["answered"]           # the answer is recorded
+    assert p["per_trade_chosen"] is False                  # and the flag is stored explicitly, not missing
+    assert state.per_trade_chosen() is False               # so the tighten does not unlock live
+
+
+@pytest.mark.no_per_trade_choice
+def test_other_profile_writes_do_not_drop_the_per_trade_flag(strat_home):
+    """Each profile writer takes one lock across processes, so interleaved writes keep both the
+    answer/flag and the other fields; neither is lost to a stale copy."""
+    state.mark_per_trade_chosen()                          # page choice: flag True, answer recorded
+    state.set_profile(notes="prefers slow strategies")     # another writer
+    state.answer("goal", {"kind": "trade", "text": "g"})   # another writer, marks 'goal' answered
+    p = state.read_json("profile.json", {})
+    assert p["per_trade_chosen"] is True and "risk_per_trade_usd" in p["answered"]
+    assert p.get("notes") == "prefers slow strategies" and "goal" in p["answered"]
+    assert state.per_trade_chosen() is True
 
 
 @pytest.mark.parametrize("key,value,err", [
     ("experience", "expert", "must be one of"),
     ("trader_type", "hodler", "must be one of"),
-    ("venues", ["binance", "robinhood"], "unknown robinhood"),
+    # venues is a soft "where would you like to trade" preference, not a money control, but it must
+    # still be a venue the app really knows (the display tiles, every id behind /api/exchanges, or
+    # "later"), so a slug the app does not know is refused.
+    ("venues", ["binance", "madeupvenue"], "is not a venue the app knows"),
     ("venues", [], "must be a list"),
     ("risk_per_trade_usd", "lots", "must be an amount"),
     ("risk_per_trade_usd", -5, "more than zero"),
@@ -130,6 +199,14 @@ def test_choosing_the_shipped_number_still_counts_as_choosing(strat_home):
 def test_bad_answers_are_refused(strat_home, key, value, err):
     with pytest.raises(ValueError, match=err):
         state.answer(key, value)
+
+
+@pytest.mark.parametrize("picked", [["bybit"], ["okx"], ["later"], ["binance", "fortell"]])
+def test_known_venues_are_accepted(strat_home, picked):
+    """The onboarding venue screen offers the display tiles plus every venue the app can connect.
+    Each of those is a valid soft preference; "later" is a real "decide later" answer."""
+    state.answer("venues", picked)
+    assert state.onboarding()["answers"]["venues"] == [v.lower() for v in picked]
 
 
 def test_several_venues_can_be_chosen(strat_home):
@@ -168,7 +245,7 @@ def test_the_chat_and_the_page_answer_the_same_interview(api):
     assert status == 200
     assert state.profile()["trader_type"] == "day"          # visible to the chat
     assert state.load_config()["limits"]["max_total_loss_usd"] == 150.0
-    assert out["missing"] == ["venues", "rules", "risk_per_trade_usd"]
+    assert out["missing"] == []          # only the goal blocks setup now, and it is answered
 
 
 def test_the_page_gets_the_questions_not_just_the_answers(api):
@@ -200,7 +277,9 @@ def test_the_first_run_screen_is_served_and_owns_no_class_the_page_already_uses(
     assert 'id="firstrun"' in page and 'id="frCard"' in page
     assert page.count('class="foot"') == 1
     js = (root / "static" / "onboard.js").read_text()
-    assert "openFirstRun" in js and "missing" in js
+    # the gate opens the three screens and keys on the goal being set (onboarded), not a list of
+    # missing questions -- the goal is now the only blocking question.
+    assert "openFirstRun" in js and "shouldOpenFirstRun" in js and "onboarded" in js
 
 
 # ---- who the first-run screen is for ------------------------------------------------------

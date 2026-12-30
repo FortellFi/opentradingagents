@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
-               fewtrades, fingerprint, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
+               fewtrades, fingerprint, first_run, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
                trader, universes, variants, versions, weights, whatif)
@@ -1280,6 +1280,9 @@ def cmd_auto_ideas(args) -> None:
                              "[--text \"...\"]. The ids are in auto-ideas --learned")
         _print(auto_ideas.lesson(args.target, args.act, args.text, src))
         return
+    if act == "first-run":
+        _first_run(args, src)
+        return
     if args.target is not None:
         raise SystemExit(f"auto-ideas {act} takes nothing after it")
     if act == "list":
@@ -1317,7 +1320,7 @@ def cmd_auto_ideas(args) -> None:
     auto_ideas.make_view()        # a page reads what is stored; a command works it out, and stores it for the page too
     st = auto_ideas.status()
     out = {k: st[k] for k in ("state", "says", "goal", "settings", "agent", "now", "next_at", "next_asset", "tally", "counts", "trial",
-                              "nothing_fits", "today_left", "problem")}
+                              "example", "nothing_fits", "today_left", "problem")}
     if st["last"]:
         out["last"] = {k: st["last"][k] for k in ("number", "name", "result", "state", "reason", "cause", "learned", "on_paper")}
     if act == "run":
@@ -1367,6 +1370,40 @@ def cmd_news_check(args) -> None:
         out["next"] = "The news check is done. Going live is still the user's own decision."
     elif st["state"] == "waiting_user":
         out["next"] = "Tell the user what you found. They answer in the dashboard."
+    _print(out)
+
+
+def _first_run(args, src: str) -> None:
+    """The first ideas of Auto ideas, 5 one after the other. A start needs the person's yes in the chat (``--yes``)."""
+    what = args.target
+    if what not in (None, "start", "stop", "more", "not-now"):
+        raise SystemExit("Say start, stop, more or not-now after first-run, or nothing to see how far it is")
+    if what == "start" and not args.yes:
+        said, n = first_run.look(), first_run.would_run()
+        _print({"started": False, "ready": not said, "problem": said, "count": n, "cost": first_run.cost(n),
+                "also": "Somebody with no strategy yet also gets one simple example on paper to watch: a moving average cross on BTCUSDT.",
+                "says": said or "Ask the user first. After their yes: opentradingagents auto-ideas first-run start --yes"})
+        return
+    if what in ("start", "more") and not auto_ideas.dashboard_runs():
+        raise SystemExit("The dashboard is not running, and it does the runs. Open it first: opentradingagents dashboard")
+    if what:
+        first_run.act(what.replace("-", "_"), src, args.over_limit)
+    elif args.over_limit or args.yes:
+        raise SystemExit("--yes goes with first-run start, --over-limit with first-run more")
+    else:
+        first_run.look()        # so the offer says whether it can run here
+    st = auto_ideas.status()
+    out = {k: st[k] for k in ("first_run", "first_offer", "example", "state", "today_left", "next_at")}
+    ids = (st["first_run"] or {}).get("ids") or []
+    rows = {r["id"]: r for r in auto_ideas.ideas() if r["id"] in ids}
+    out["ideas"] = [{k: r[k] for k in ("number", "name", "result", "state", "reason", "on_paper")}
+                    for r in auto_ideas._shown([rows[i] for i in ids if i in rows])]
+    out["says"] = (st["first_run"]["says"] if st["first_run"] else "The first ideas were not started." if st["first_offer"] else
+                   "Auto ideas was used here before, so there is no first run.")
+    if what == "not-now":
+        out["says"] = "Noted. Start it any time: opentradingagents auto-ideas first-run start"
+    if (st["first_run"] or {}).get("state") in first_run.ACTIVE and not auto_ideas.dashboard_runs():
+        out["dashboard"] = "The dashboard is not running. The first ideas go on when it is open."
     _print(out)
 
 
@@ -1778,7 +1815,7 @@ def _next_step() -> dict:
         except Exception:  # noqa: BLE001
             attention = None
     return next_step.compute(onb, deployments.stages(), summ, conns, positions,
-                             None, paper_rows, attention)
+                             None, paper_rows, attention, first_run.for_next())
 
 
 def cmd_rules(args) -> None:
@@ -1977,6 +2014,9 @@ def cmd_limits(args) -> None:
         # have tightened one on the page in between
         cfg = state.set_limits(proposed, judge)
         changed = dict(proposed)
+        # Note: tightening the per-trade loss from the CLI does NOT unlock live. An agent holding a
+        # number down is not the user choosing their risk; that choice is made on the dashboard
+        # (Settings or the connect window). See state.per_trade_chosen / deployments.go_live.
     if changed:
         # record which agent set these, so the Desk's recent-actions panel can say so (a person
         # typing the command themselves is attributed to "agent", not to any named agent)
@@ -1989,7 +2029,10 @@ def cmd_limits(args) -> None:
     conns = list(state.read_json(trader.CONNECTIONS, {}))
     _print({"limits": cfg["limits"], "strategy_weights": weights.status(), "chosen_by_you": not state.limits_are_default(),
             "config": str(state.config_path()),
-            "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time())})
+            "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time()),
+            # Tightening the per-trade loss from here holds the number lower but does not switch live trading on
+            **({"note": "Choose your loss per trade on the dashboard while connecting; this tighten "
+                        "does not switch live trading on."} if "max_risk_per_trade_usd" in changed else {})})
 
 
 def cmd_market(args) -> None:
@@ -2665,10 +2708,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("auto-ideas", cmd_auto_ideas, "your agent writes one new idea on a schedule while the dashboard is open, the "
                                           "app tests it with costs, and never goes further than paper. Off by default")
     sp.add_argument("action", nargs="?", default="status",
-                    choices=("status", "on", "off", "pause", "resume", "run", "settings", "list", "show", "lesson", "how"),
-                    help="after the user's yes in the chat: on, off, pause, resume, run (one now), settings. To read: status, list, "
-                         "show NUMBER (one idea in full), how. lesson ID --act changes a lesson")
-    sp.add_argument("target", nargs="?", help="with show: the number of an idea; with lesson: its id")
+                    choices=("status", "on", "off", "pause", "resume", "run", "first-run", "settings", "list", "show", "lesson", "how"),
+                    help="after the user's yes in the chat: on, off, pause, resume, run (one now), settings, first-run start (5 ideas, one "
+                         "after the other). To read: status, list, show NUMBER (one idea in full), how, first-run. lesson ID --act changes a lesson")
+    sp.add_argument("target", nargs="?", help="with show: the number of an idea; with lesson: its id; with first-run: start, stop, more "
+                                              "(5 further ideas) or not-now")
+    sp.add_argument("--yes", action="store_true", help="with first-run start: the user said yes in the chat. Without it, it only says what it uses")
+    sp.add_argument("--over-limit", action="store_true", help="with first-run more: the user said yes to going over today's limit, for this run only")
     sp.add_argument("--learned", action="store_true", help="what it learned: lessons with their proof, parked ideas, three measures")
     sp.add_argument("--blocks", nargs="?", const="", metavar="WORD", help="the building blocks an idea is made of, all or those with a word")
     sp.add_argument("--kind", choices=("reason", "exit", "state", "tool", "data"), help="with --blocks: one kind")
