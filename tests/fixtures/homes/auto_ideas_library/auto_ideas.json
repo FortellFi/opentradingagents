@@ -1,0 +1,45 @@
+{
+  "settings": {
+    "account": null,
+    "bar": {},
+    "blocks_max": 3,
+    "every_hours": 8,
+    "learn_from": {
+      "backtests": true,
+      "events": true,
+      "goal": true,
+      "lessons": true,
+      "library": true,
+      "live": true,
+      "paper": true,
+      "screener": true,
+      "strategies": true,
+      "whatif": true
+    },
+    "markets": [
+      "crypto",
+      "stocks"
+    ],
+    "max_per_day": 8,
+    "mine": {
+      "data": [],
+      "families": [],
+      "hold": null,
+      "markets": [],
+      "reasons": [],
+      "text": "",
+      "tools": []
+    },
+    "mix": "new",
+    "model": "",
+    "on": false,
+    "paused": false,
+    "side": "both",
+    "test_markets": 6,
+    "to_paper": false,
+    "who": "random"
+  },
+  "state": {
+    "next_at": null
+  }
+}

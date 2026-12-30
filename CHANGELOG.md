@@ -11,6 +11,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **A shorter start: three screens, then your agent finds ideas for you.** The first screens ask what you want to do (with
+  "Make" and "Stop if I lose" when you want to trade an account), where you will trade, and "Find ideas for you?". Only the
+  goal is needed. Experience, trader type and the pass rules are answered under Your profile, and the loss per trade before
+  going live. After a yes, Auto ideas switches on and your agent tries 5 ideas one after the other
+  (`first_run.py`, `POST /api/auto-ideas/first-run`, `opentradingagents auto-ideas first-run`; `next` names it after the
+  goal). It says first what it uses of your AI plan, keeps to the same pass bar and the daily limit, can be stopped at any
+  moment, goes on after a restart, and does not burn through the 5 when your plan, your agent or the price source has a
+  problem. "5 more" asks before it goes over the limit, for that run only. A pass starts on paper, never with real money.
+- One example strategy comes with the app (`example-ma-cross`, a moving average cross on BTCUSDT). The first run puts it on
+  paper once, for somebody without a strategy, so the Desk shows what paper looks like. It is marked as an example: no idea,
+  in no tally, not known to new ideas, nothing is learned from it, and nothing says it is ready for real money. Remove it
+  like any other strategy; it does not come back.
+- How much to make can be said before an account is connected (the first screen, Your profile, `profile --set
+  goal_make_usd=500` or `goal --make 500`; not over the remote link). Auto ideas uses it with your total loss limit as the
+  room, and the Desk's goal line shows both. The first account you connect takes it over, unless it has a target of its own.
 - **Auto ideas starts from your goal, picks from the library and learns** (`idea_brief.py`, `idea_pick.py`, `blocks.py`,
   `idea_judge.py`, `idea_trial.py`, `idea_memory.py`, `idea_park.py`, `goals.py`, `ideas.py`). Before a question it reads your
   goal, the room you can lose and what your venue offers, and picks a kind of idea that fits: by the agent's odds (the
