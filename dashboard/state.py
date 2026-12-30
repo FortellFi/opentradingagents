@@ -530,6 +530,64 @@ def limits_are_default() -> bool:
                if k not in PAUSE_LIMIT_KEYS)
 
 
+def per_trade_chosen() -> bool:
+    """Whether the user has CHOSEN how much to lose on a single trade. It is never invented: the
+    shipped number does not count, and neither does a CLI tighten (an agent holding a number
+    down is not the user choosing their risk). It counts only when the user set it on the dashboard
+    page -- Settings or the connect window -- or when it was already recorded in the profile before
+    this gate existed (those keep counting, however they were given). Read by
+    ``deployments.go_live`` so live cannot start on a per-trade loss the user never chose.
+
+    The signal is a dedicated ``per_trade_chosen`` flag in profile.json, so it stays separate from
+    the plain "answered" list (which also goes True on a CLI tighten and drives the softer
+    ``limits_are_default`` nag). The flag is set True only by a page write, and never pulled back to
+    False by a later tighten. A profile from before the flag existed is grandfathered: if it has the
+    question in "answered" at all, the past answer counts."""
+    p = read_json("profile.json", {})
+    flag = p.get("per_trade_chosen")
+    if flag is not None:
+        return bool(flag)
+    return "risk_per_trade_usd" in set(p.get("answered", []))      # grandfather a pre-flag answer
+
+
+def _edit_profile(change: Callable[[Dict[str, Any]], None]) -> None:
+    """Read, change and write profile.json with one writer at a time: the page, a command and the
+    engine all write it, and two at the same moment lost an answer or left a file that could not be
+    read. Every change of the profile goes through here so they share the one lock."""
+    with exclusive("profile.json"):
+        p = read_json("profile.json", {})
+        change(p)
+        write_json("profile.json", p)
+
+
+def _record_per_trade_answer(from_page: bool) -> None:
+    """Record the per-trade answer and its live-gate flag TOGETHER, in one locked read-change-write
+    of profile.json. Doing both in one write is what closes the gap: with two writes, a stop in
+    between (or a stale copy from another process) could leave ``answered`` holding the key with no
+    flag, which ``per_trade_chosen`` would then read as an old answer and unlock live on a tighten.
+
+    The flag is worked out from the SAME copy that is written, and is always stored explicitly from
+    now on (True or False). So a page choice sets it True; a tighten that is the FIRST time the
+    question is answered stores False; and a tighten over an answer that was already chosen (an
+    explicit flag, or a pre-flag profile that already held the key) keeps it True. A missing flag
+    therefore means only a profile written before this gate existed."""
+    def change(p: Dict[str, Any]) -> None:
+        prior = p.get("answered", [])
+        was_answered = "risk_per_trade_usd" in prior
+        flag = p.get("per_trade_chosen")
+        already = bool(flag) if flag is not None else was_answered    # grandfather a pre-flag answer
+        p["answered"] = [k for k in prior if k != "risk_per_trade_usd"] + ["risk_per_trade_usd"]
+        p["per_trade_chosen"] = bool(from_page) or already            # always stored explicitly now
+        p.setdefault("onboarded_at", int(time.time()))
+    _edit_profile(change)
+
+
+def mark_per_trade_chosen() -> None:
+    """The user chose their per-trade loss on the dashboard page (Settings or the connect window),
+    which is what lets live start. Records the answer and the live-gate flag in one write."""
+    _record_per_trade_answer(True)
+
+
 def rules_are_default() -> bool:
     """True while nobody has chosen what "good enough to forward-test" means. Same reasoning
     as the limits: a shipped number is not the user's judgement -- but a user who was asked
@@ -677,15 +735,16 @@ def set_profile(**fields) -> Dict[str, Any]:
         raise ValueError(f"goal_kind must be one of: {', '.join(GOAL_KINDS)}")
     if "goal" in fields and fields["goal"] is not None:
         fields = {**fields, "goal": clean_goal_text(fields["goal"])}
-    p = read_json("profile.json", {})
-    # A profile that was there before it ever had a goal belongs to someone already set up.
-    if p and {"goal", "goal_kind"} & set(fields) and not {"goal", "goal_kind"} & set(p):
-        p["before_goal"] = True
-    # goal and goal_kind may be set back to empty on purpose (a cleared goal), so they are the
-    # two fields a None is allowed to leave alone but an empty value is allowed to write.
-    p.update({k: v for k, v in fields.items() if v is not None})
-    p.setdefault("onboarded_at", int(time.time()))
-    write_json("profile.json", p)
+
+    def change(p: Dict[str, Any]) -> None:
+        # A profile that was there before it ever had a goal belongs to someone already set up.
+        if p and {"goal", "goal_kind"} & set(fields) and not {"goal", "goal_kind"} & set(p):
+            p["before_goal"] = True
+        # goal and goal_kind may be set back to empty on purpose (a cleared goal), so they are the
+        # two fields a None is allowed to leave alone but an empty value is allowed to write.
+        p.update({k: v for k, v in fields.items() if v is not None})
+        p.setdefault("onboarded_at", int(time.time()))
+    _edit_profile(change)
     return profile()
 
 
@@ -721,7 +780,15 @@ def answer(key: str, value: Any, from_dashboard: bool = False, tighten_only: boo
         _answer_limit(path.split(".", 1)[1], value)
     else:
         set_config_path(path, value)
-    _mark_answered(key)
+    # Every answer is recorded, wherever it is given, so the softer "has anyone decided the limits"
+    # signal (limits_are_default) sees it. The per-trade loss is recorded specially: its answer and
+    # its live-gate flag go down together in one write (never two), so a stop between them cannot
+    # leave an answer that looks like an old choice and unlock live on a tighten. The LIVE gate
+    # counts only a page choice (from_dashboard) or an answer that was already chosen before.
+    if key == "risk_per_trade_usd":
+        _record_per_trade_answer(from_dashboard)
+    else:
+        _mark_answered(key)
     return onboarding()
 
 
@@ -757,11 +824,10 @@ def _mark_answered(key: str) -> None:
     Inferring it from "differs from the shipped default" looks tidy and is wrong: someone
     who wants exactly the number this ships with would be asked again every session, and
     told their decision was never made."""
-    p = read_json("profile.json", {})
-    done = [k for k in p.get("answered", []) if k != key]
-    p["answered"] = done + [key]
-    p.setdefault("onboarded_at", int(time.time()))
-    write_json("profile.json", p)
+    def change(p: Dict[str, Any]) -> None:
+        p["answered"] = [k for k in p.get("answered", []) if k != key] + [key]
+        p.setdefault("onboarded_at", int(time.time()))
+    _edit_profile(change)
 
 
 def _check(q: Dict, value: Any) -> Any:

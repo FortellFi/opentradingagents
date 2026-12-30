@@ -85,6 +85,9 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_secrets: run the real secrets functions (with a fake "
                                        "`security` tool of the test's own); every other test gets an "
                                        "in-memory key store")
+    config.addinivalue_line("markers", "no_per_trade_choice: start with the per-trade loss NOT yet "
+                                       "chosen, to exercise the go-live gate; by default a test acts "
+                                       "as an account that already chose it (see per_trade_chosen).")
 
 
 @pytest.fixture(autouse=True)
@@ -110,6 +113,24 @@ def strat_home(tmp_path, monkeypatch):
     # trading is blocked until a total loss limit is chosen; tests choose one
     (home / "config.yaml").write_text("limits:\n  max_total_loss_usd: 1000.0\n")
     return home
+
+
+@pytest.fixture(autouse=True)
+def per_trade_already_chosen(request, strat_home):
+    """Live cannot start until the user has chosen their per-trade loss on the dashboard
+    (deployments.go_live / state.per_trade_chosen), the same way the floor must be chosen. Just as
+    strat_home writes a default floor so most tests are not blocked by it, record the per-trade
+    choice by default so most tests act as an account that is already set up to trade. A test that
+    exercises the gate itself is marked ``no_per_trade_choice`` and starts without it."""
+    if request.node.get_closest_marker("no_per_trade_choice"):
+        return
+    from dashboard import state
+    prof = state.read_json("profile.json", {})
+    answered = list(prof.get("answered", []))
+    if "risk_per_trade_usd" not in answered:
+        answered.append("risk_per_trade_usd")
+    prof["answered"] = answered
+    state.write_json("profile.json", prof)
 
 
 @pytest.fixture(autouse=True)
