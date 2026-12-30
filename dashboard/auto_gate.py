@@ -14,9 +14,31 @@ from typing import Dict, List, Optional
 MAX_CHARS, MAX_NODES, MAX_TEXT = 12_000, 3_000, 300
 MAX_COUNT = 100_000             # the largest number written into range() or beside a list that is repeated
 
-INDICATORS = ("closes", "highs", "lows", "sma", "ema", "rsi", "atr", "highest", "lowest", "crossed_above",
-              "crossed_below", "swings", "fair_value_gaps", "structure", "order_blocks", "liquidity_levels",
-              "volume_profile", "vwap")
+#: The functions of ``indicators.py`` it may use, by what they are for, as the agent reads them. A new one is added here and nowhere else.
+HELPERS = (
+    ("prices", "closes(c) highs(c) lows(c) volumes(c) typical(c) true_range(c); heikin_ashi(c) -> candles"),
+    ("averages", "sma(v,n) ema(v,n) wma(v,n) hma(v,n) dema(v,n) tema(v,n) kama(v,n) smooth(v,n,'ema'|'sma'|'wma'|'rma') "
+                 "super_smoother(v,n) vwma(c,n) vwap(c)"),
+    ("momentum", "rsi(v,14) roc(v,n) streak(v) williams_r(c,14) cci(c,20); macd(v) -> line, signal, histogram; stochastic(c,14) -> k, d"),
+    ("trend", "adx(c,14) -> adx, plus, minus; aroon(c,25) -> up, down; supertrend(c,10,3.0) -> line, direction; "
+              "parabolic_sar(c) -> dots, direction; ichimoku(c) -> conversion, base, cloud_a, cloud_b"),
+    ("volume", "obv(c) mfi(c,14) cmf(c,20) volume_zscore(c,20); volume_profile(c) -> poc, vah, val"),
+    ("bands", "highest(v,n) lowest(v,n); bollinger(v,20,2.0), keltner(c,20,2.0) and donchian(c,20) -> middle, upper, lower"),
+    ("volatility", "atr(c,14) atr_active(c,14) choppiness(c,14) "
+                   "realised_vol(c,20,'close'|'parkinson'|'garman_klass'|'rogers_satchell'|'yang_zhang')"),
+    ("statistics", "stdev(v,n) zscore(v,n) percentile_rank(v,n) slope(v,n) linreg(v,n) r_squared(v,n) correlation(v,w,n) "
+                   "efficiency_ratio(v,n)"),
+    ("time, UTC", "calendar(c) -> hour, weekday, day, days_left, month, year; period_levels(c,'day'|'week'|'month') -> open, high, low, "
+                  "prev_open, prev_high, prev_low, prev_close; pivot_levels(c,'day','floor'|'fibonacci'|'camarilla'|'woodie') -> p, r1..r3, "
+                  "s1..s3; session_range(c,start_hour,end_hour) -> open, high, low, close, ago; higher_candles(c,hours) -> finished larger "
+                  "candles with i"),
+    ("events", "swings(c) -> i, price, kind; zigzag(c,percent) -> i, price, kind, known_i; structure(c) -> i, kind, direction, level; "
+               "fair_value_gaps(c) -> i, kind, bottom, top, filled_i; order_blocks(c) -> i, kind, bottom, top, broke_at_i, mitigated_i; "
+               "liquidity_levels(c) -> price, kind, touches, last_i, swept_i; divergences(c,line) -> i, kind, hidden; "
+               "candle_patterns(c) -> i, name, direction; crossed_above(v,w) and crossed_below(v,w), on the last candle -> True or False"),
+)
+INDICATORS = tuple(re.findall(r"(\w+)\(", " ".join(text for _, text in HELPERS)))
+_LIST = "\n".join(f"  {what}: {text}" for what, text in HELPERS)
 #: ``import math`` and ``import statistics``, then only these names of them.
 MODULES: Dict[str, tuple] = {
     "math": ("acos", "asin", "atan", "atan2", "ceil", "copysign", "cos", "cosh", "e", "exp", "fabs", "floor", "fmod", "fsum",
@@ -51,14 +73,19 @@ _PLAIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _INSIDES = re.compile(r"__|\b(?:gi|cr|ag|tb|f|co|func)_[a-z]+\b")
 
 RULES = f"""- Imports, at the top only, and only these: import math; import statistics; from dashboard.indicators import NAME
-  ({', '.join(INDICATORS)}); from collections import deque, defaultdict; from typing import Any, Dict, List, Optional, Sequence, Tuple.
+  (the list below); from collections import deque, defaultdict; from typing import Any, Dict, List, Optional, Sequence, Tuple.
   Of math only the plain number functions, of statistics only {', '.join(MODULES['statistics'])}.
   Never change, replace or store anything on what you import. There is one file: no helper files.
 - Only functions, no classes, no decorators. No while, try, raise, with, global, nonlocal, yield, del, assert or print.
 - Built-in functions: only {', '.join(BUILTINS)}.
 - After a dot: only the usual methods of lists, dicts, sets and texts ({', '.join(METHODS)}). No .format: use an f-string.
 - Import a name as it is, without "as". Outside functions: only imports, functions and constants that are a number, a text or a tuple of them. Nothing is kept there.
-- No name starts with an underscore. No name or text holds two underscores. At most {MAX_CHARS} characters."""
+- No name starts with an underscore. No name or text holds two underscores. At most {MAX_CHARS} characters.
+- The names of dashboard.indicators. c: candles, v and w: lists of numbers, n: how many candles. Each gives one value per candle, None
+  while warming up and never a look ahead; after an arrow: what it gives instead, several lists, or dicts with those keys. A swing at i
+  is known only at i + 2. donchian, highest and lowest count this candle too: a breakout compares with the value before it.
+  Do not give a variable the name of a function you import.
+{_LIST}"""
 
 
 def problems(code: str) -> List[str]:
