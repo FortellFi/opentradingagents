@@ -802,3 +802,115 @@ def test_a_parked_idea_uses_its_title_when_the_name_is_empty():
                "progress": []}
     h = _render("(AI.learned = " + json.dumps(learned) + ", aiLearnedModal())", _data())
     assert "gap-fill on GLID" in h
+
+
+# ── Second build: the setting, its cost sentence, and the snapshot ──
+SECOND = {"on": True, "now": None, "asked": None, "waiting": 0, "hold": None,
+          "uses": "Each idea that passes is asked for once more, from its words only: one question, "
+                  "or two with a repair. About 1 idea in 20 passes."}
+
+
+def test_second_build_toggle_default_on_with_the_cost_sentence():
+    h = _render("aiSettingsModal()", _data(goal=GOAL, second_build=SECOND),
+                mode='"settings"', form=json.dumps(_form2(second_build=True)))
+    assert "Check a pass with a second build" in h
+    assert re.search(r"data-ai-second[^>]*checked", h)             # on by default
+    assert "asked for once more" in h                              # the cost text is appended while on
+
+
+def test_second_build_cost_text_is_gone_when_the_switch_is_off():
+    off = _render("aiSettingsModal()", _data(goal=GOAL, second_build=SECOND),
+                  mode='"settings"', form=json.dumps(_form2(second_build=False)))
+    assert "Check a pass with a second build" in off               # the switch is still there
+    assert not re.search(r"data-ai-second[^>]*checked", off)
+    assert "asked for once more" not in off                        # no cost text while off
+
+
+def test_aiSnap_includes_second_build_so_a_lone_change_can_be_saved():
+    out = _render("JSON.stringify(aiSnap({second_build:true}) === aiSnap({second_build:false}))")
+    assert out.strip() == "false"
+
+
+def test_the_what_is_going_on_area_shows_a_running_second_build():
+    sb = {"on": True, "now": {"says": "Both builds run over the same candles.", "strategy": "sample-trend"},
+          "asked": None, "waiting": 0, "hold": None, "uses": SECOND["uses"]}
+    h = _render("aiCard()", _data(second_build=sb))
+    assert "Second build: Both builds run over the same candles." in h
+
+
+# ── the idea detail shows the second-build record ──
+def _detail_with_real_modules(idea):
+    js = f"""
+const el = {{innerHTML: "", querySelector: () => null, focus: () => {{}}, dataset: {{}}}};
+const document = {{querySelector: () => el, getElementById: () => el, createElement: () => el,
+  addEventListener: () => {{}}, body: {{appendChild: () => {{}}}}, activeElement: null, hidden: false}};
+{_module("util")}
+const S = {{view: "agents"}}, paint = () => {{}}, render = () => {{}};
+const getJSON = async () => ({{}}), post = async () => ({{}});
+const loadState = async () => {{}}, stratLoad = async () => {{}};
+const remoteCan = () => true, hereOnly = h => h, info = (t, l) => (t ? '<button class="itip" data-tip="' + t + '"></button>' : ""),
+  now = () => 1700000000000, ago = () => "2h ago";
+{_module("modelpick")}
+{_module("secondbuild")}
+{_module("autoideas")}
+AI.data = {{}};
+process.stdout.write((AI.overlay = {{kind: "detail", idea: {json.dumps(idea)}}}, aiOverlayNode(), el.innerHTML));
+"""
+    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def test_idea_detail_shows_the_second_build_record():
+    idea = _idea()
+    idea["second_build"] = {"state": "mostly", "verdict": "Mostly the same", "says": "Mostly together.",
+                            "enough": True, "match_pct": 80, "chance_pct": 20, "decides": "entries",
+                            "id": "sb-1", "note": "A difference does not say which one is wrong.",
+                            "differences": [], "guessed": [], "left_out": ["code"]}
+    h = _detail_with_real_modules(idea)
+    assert "Second build" in h and "Mostly the same" in h and "80% matched" in h
+    assert 'data-sb-code="sb-1"' in h                               # the read-the-code button
+
+
+def test_idea_detail_without_one_shows_none():
+    h = _detail_with_real_modules(_idea())
+    assert "Second build" not in h and "80% matched" not in h
+
+
+def test_the_result_tag_and_second_build_tag_share_one_grid_cell():
+    """The list row is a five-column grid. The second-build tag must sit in the same cell as
+    the result tag (ai-ltags), not as a sixth child that breaks the row."""
+    row = _idea(id="id-39", number=39, name="an older idea", result="pass",
+                second_build={"state": "differ"})
+    h = _render("aiCard()", _data(recent=[row], last=_idea()))
+    assert 'class="ai-ltags">' in h                                  # the shared cell exists
+    cell = h.split('class="ai-ltags">', 1)[1].split('<span class="ai-lreason"', 1)[0]
+    assert "dtag" in cell and "ai-sbtag" in cell                     # both tags live in that one cell
+    assert "2nd build: differ" in cell
+
+
+def test_a_hand_asked_second_build_shows_even_when_the_setting_is_off():
+    """`now` and `asked` are shown whether or not the setting is on; only the waiting and
+    hold lines depend on the setting being on."""
+    # setting off, but one is running now (asked by hand): it still shows
+    on_now = _render("aiCard()", _data(state="waiting",
+                     second_build={"on": False, "now": {"says": "Building a second copy of ZEPH."}}))
+    assert "Building a second copy of ZEPH." in on_now
+    # setting off and only "waiting" passes: the waiting line is not shown
+    off_wait = _render("aiCard()", _data(state="waiting",
+                       second_build={"on": False, "now": None, "asked": False, "waiting": 3}))
+    assert "waiting for a second build" not in off_wait
+    # setting on: the waiting line shows
+    on_wait = _render("aiCard()", _data(state="waiting",
+                      second_build={"on": True, "now": None, "asked": False, "waiting": 3}))
+    assert "waiting for a second build" in on_wait
+
+
+def test_the_second_build_toggle_repaints_only_the_window_not_the_page():
+    """Flipping the in-window second-build switch repaints the window alone (aiPaintOverlay),
+    never the whole page, so scroll and focus are kept."""
+    src = (STATIC / "autoideas.js").read_text()
+    assert 'const sb = ev.target.closest("[data-ai-second]");' in src
+    m = re.search(r"if \(sb\)\{[^}]*\}", src)
+    assert m and "aiPaintOverlay()" in m.group(0), "the data-ai-second handler must call aiPaintOverlay"
+    assert "render()" not in m.group(0)                              # it does not repaint the whole page
