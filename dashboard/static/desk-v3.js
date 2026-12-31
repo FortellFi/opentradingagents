@@ -20,6 +20,7 @@ import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakes
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {lessonsCardHTML, lessonsEnsure, lessonsKeepForm} from "./lessons.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
+import {aeOverviewCard} from "./afterentry.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -3541,7 +3542,7 @@ export function renderDeskV3(){
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
       ${acctWith("current", () => limitBreachAlerts(scopedPositions()))}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
-      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}<div class="ov-limcol">${limitsCard(pos)}${overviewGoalCard()}</div></div></div>
+      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}<div class="ov-limcol">${limitsCard(pos)}${overviewGoalCard()}</div>${typeof aeOverviewCard === "function" ? aeOverviewCard() : ""}</div></div>
     </section>
     <section class="d3-sub d3-pl"${overview ? " hidden" : ""} aria-label="Desk">
       <div class="d3-body pl">

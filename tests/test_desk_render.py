@@ -1269,6 +1269,7 @@ __TRADING__
 __LIBRARY__
 __NEWS__
 __DESK__
+const aeCard = () => "", leCard = () => "";
 __SCEPTIC__
 __STRATEGY__
 Object.assign(SV, __SV_STATE__);
