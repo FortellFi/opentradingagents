@@ -76,6 +76,7 @@ const S = {{remote: {full} ? null : {{access: "full", allow_keys: true}}}};   //
 {_state("remoteCan", "hereOnly")}
 const info = (t, l) => (t ? '<button class="itip" data-tip="' + t + '"></button>' : ""),
   now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
 {_module("modelpick")}
 {_module("autoideas")}
 AI.data = {data_js}; AI.mode = {mode}; AI.form = {form}; AI.started = {started};
@@ -350,6 +351,7 @@ const document = {{ getElementById: id => store[id] || null, createElement: () =
 const getJSON = async () => ({{}}), post = async () => ({{}}), render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
 const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
 {_module("modelpick")}
 {_module("autoideas")}
 AI.data = {json.dumps(_data())};
@@ -382,6 +384,7 @@ const getJSON = url => new Promise(ok => {{ waiting[url.split("code=")[1]] = ok;
 const post = async (u, b) => {{ posted.push(b.code); }}, render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
 const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
 {_module("modelpick")}
 {_module("autoideas")}
 const o = AI.overlay = {{kind: "code", strat: "sample-trend", ver: 0, extra: {{}},
@@ -412,6 +415,7 @@ const document = {{ getElementById: id => id === "ai-overlay-host" ? host : null
 const getJSON = async () => ({{}}), post = {post}, render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
 const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
 {_module("modelpick")}
 {_module("autoideas")}
 AI.data = {json.dumps(_data())};
