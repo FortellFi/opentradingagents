@@ -861,7 +861,7 @@ const remoteCan = () => true, hereOnly = h => h, info = (t, l) => (t ? '<button 
 AI.data = {{}};
 process.stdout.write((AI.overlay = {{kind: "detail", idea: {json.dumps(idea)}}}, aiOverlayNode(), el.innerHTML));
 """
-    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "--input-type=module"], input=js, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     return r.stdout
 
