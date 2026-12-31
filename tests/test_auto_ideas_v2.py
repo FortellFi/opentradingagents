@@ -589,14 +589,15 @@ def test_overloaded_is_more_work_than_processors(monkeypatch):
 @pytest.mark.skipif(not hasattr(os, "nice"), reason="no priorities here")
 def test_every_piece_of_work_is_last_in_line_and_waits_its_turn(parts, strat_home):
     (strat_home / "data" / "prio.py").write_text("import os\ndef candles(*a):\n    raise ValueError(f'priority {os.nice(0)}')\n")
-    assert auto_draft.prices("prio", ["X"], "4h", 100, 0, 1, 1)["errors"] == {"X": "priority 19"}
+    last = f"priority {min(19, os.nice(0) + 19)}"          # 19 more than this process has: a build server can start below 0
+    assert auto_draft.prices("prio", ["X"], "4h", 100, 0, 1, 1)["errors"] == {"X": last}
     run = {"id": "x", "agent": "claude-code"}
     folder = spec.user_dir() / "sample-trend"
     folder.mkdir()
     (folder / "strategy.md").write_text(MD.replace("---\n", "---\nname: sample-trend\ntimeframe: 4h\nmarkets: [X]\n", 1))
     (folder / "signal.py").write_text(TURN)
     got = ai.Engine()._cli(run, threading.Event(), ["backtest", "sample-trend", "--symbol", "X", "--data", "prio", "--no-record"])
-    assert "priority 19" in got["error"]
+    assert last in got["error"]
     with ai._turn():                        # a run is at work, in another thread or program
         said = []
 
