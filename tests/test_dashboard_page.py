@@ -989,7 +989,7 @@ def test_claude_action_detail_page():
         assert link in dv, link
     assert "no longer exists" in dv and "no longer in the journal" in dv
     # the restructured page: a title and a single details grid, not a huge unsized logo
-    m = re.search(r"function claudeDetail\(key\)\{(.*?)\n\}", dv, re.S)
+    m = re.search(r"function claudeDetail\(key, back\)\{(.*?)\n\}", dv, re.S)
     assert m and 'class="cd-title"' in m.group(1) and 'class="cd-grid"' in m.group(1)
     assert "cpNode(e, t)" in m.group(1)                     # the small action node / agent badge, sized
     for field in ('"Return"', '"Worst drop"', '"Agent"', '"When"'):

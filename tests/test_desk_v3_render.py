@@ -85,6 +85,9 @@ const paperReady = () => D.paper !== null && D.paper !== undefined;   // paper l
 const post = async () => ({}), getJSON = async () => ({}), deskLoad = async () => {};
 const setPane = () => {}, writeHash = () => {}, stratOpen = () => {}, alertOnce = () => {};
 const STRAT = {name: ""};
+// the real agent-logo module desk-v3.js imports, so each agent's own badge renders as the shipped
+// one (the asset-mark import is stubbed to nothing by module(), as it is aria-hidden decoration)
+__AGENTMARKS__
 __NEWS__
 // the real version line (version.js), in its own scope so its helpers cannot clash
 const {versionLine} = (() => { __VERSION__
@@ -155,6 +158,13 @@ try { out.describe = describeStage(); } catch (e){ out.describe = "THREW: " + e.
 try { out.ideastage = renderDeskV3(); } catch (e){ out.ideastage = "THREW: " + e.message; }
 DV.stageFilter = "live";
 try { out.activity = activityPage(); } catch (e){ out.activity = "THREW: " + e.message; }
+// item 4: every timeline row has its own details page. Render each one (the rows the page shows,
+// found the same way the details page finds a row by its mKey) so a test can read the figures that
+// moved off the timeline. The agent-action rows reuse the Agent action page; they are fine to render.
+try {
+  const _rows = activityItems(openPositions(), true).filter(r => isNum(r.ts));
+  out.activitydetails_all = _rows.map(r => { try { return activityDetail(mKeyOf(r)); } catch (e){ return ""; } }).join("\\n");
+} catch (e){ out.activitydetails_all = "THREW: " + e.message + "\\n" + (e.stack||""); }
 try { out.livedetail = liveDetail("ma-envelope-reversion"); } catch (e){ out.livedetail = "THREW: " + e.message + "\\n" + (e.stack||""); }
 // Live vs backtest: one result with its fees taken off, and one whose row does not say which fees it has
 try {
@@ -263,6 +273,7 @@ def render(page, d, tmp_path) -> dict:
            .replace("__NEWS__", news_source()).replace("__OPENSTOP__", open_stop_source())
            .replace("__ACCOUNTS__", accounts_source())
            .replace("__VERSION__", module("version"))
+           .replace("__AGENTMARKS__", module("agentmarks"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
            .replace("__D__", json.dumps(d))
@@ -1317,9 +1328,13 @@ def test_the_activity_page_is_themed_grouped_and_detailed(page, d, tmp_path):
     assert "<select" not in html
     # a day-grouped timeline with type icons
     assert 'class="ap-dayh"' in html and 'class="ap-ic' in html and 'class="ap-timeline"' in html
-    # structured per-event detail, with a redacted-safe short order id
-    assert 'class="ap-det"' in html and 'class="ap-dkv"' in html
-    assert ">Exit<" in html and ">Reason<" in html                # the ma-envelope close carries these
+    # the per-event figures are not an inline grey block any more; every row is a button that opens
+    # its own details page (item 4), where the figures now live
+    assert 'class="ap-det"' not in html and 'class="ap-dkv"' not in html
+    assert "data-apopen=" in html and 'role="button"' in html
+    # the figures the ma-envelope close carries moved to the row's own details page
+    all_details = render(page, d, tmp_path)["activitydetails_all"]
+    assert ">Exit<" in all_details and ">Why it closed<" in all_details
 
 
 def test_the_activity_card_is_calm_and_links_out_not_expands(page, d, tmp_path):
@@ -2335,9 +2350,12 @@ def test_a_re_measured_floor_reads_plainly_in_activity(page, d, tmp_path):
     """floor_rebaselined is a Risk event with the new starting value as detail and the account named."""
     p = copy.deepcopy(page)
     p["trading"]["journal"].append({"at": NOW - 5, "event": "floor_rebaselined", "connection": "fortell-eval", "equity": 96.4})
-    act = render(p, d, tmp_path)["activity"]
+    out = render(p, d, tmp_path)
+    act = out["activity"]
     assert '<span class="ev-k k-risk">Loss floor re-measured</span> · the floor counts from this value' in act
-    assert ">New start<" in act and "$96.40" in act
+    # the new starting value is not an inline grey block; it is a figure on the row's details page
+    assert 'class="ap-det"' not in act
+    assert "New start" in out["activitydetails_all"] and "$96.40" in out["activitydetails_all"]
     assert '<div class="ap-meta">Fortell</div>' in act
 
 
@@ -2355,7 +2373,9 @@ def test_floor_events_read_plainly_in_activity(page, d, tmp_path):
     act = out["activity"]
     assert '<span class="ev-k k-risk">Loss floor reached</span>' in act
     assert "closing what your agent opened, nothing new until you act" in act
-    assert ">Down<" in act and "$5.75" in act and ">Floor<" in act
+    # the loss and floor are not an inline grey block; they are figures on the row's details page
+    assert 'class="ap-det"' not in act
+    assert "Down" in out["activitydetails_all"] and "$5.75" in out["activitydetails_all"] and "Floor" in out["activitydetails_all"]
     assert '<span class="ev-k k-up">Loss floor cleared</span>' in act
     assert "the account was re-measured in the dashboard" in act
     assert act.count('<div class="ap-meta">Fortell</div>') == 2   # which account, with no strategy
@@ -2751,7 +2771,7 @@ def test_each_action_shows_its_own_agents_mark_and_the_right_word(page, d, tmp_p
         assert f'<b class="cp-verb">{word}</b>' in item, name
         logos.add(badge.split("<svg")[1])
     assert len(logos) == len(rows)                       # no two of them look the same
-    assert "const LOGO_NONE" in src
+    assert "const LOGO_NONE" in (STATIC / "agentmarks.js").read_text()   # the "not recorded" mark lives in agentmarks.js now
 
 
 def test_builds_and_backtests_do_not_bury_the_trades_on_activity(page, d, tmp_path):
@@ -2803,7 +2823,9 @@ def test_unknown_fill_events_read_plainly_in_activity(page, d, tmp_path):
     out = render(p, d, tmp_path)
     act = out["activity"]
     assert 'SOL long <span class="ev-k k-risk">fill unknown</span> · tracked as open, not sent again' in act
-    assert ">Asked size<" in act and ">Sized at<" in act and "140" in act
+    # the sizing figures are not an inline grey block; they are on the row's details page
+    assert 'class="ap-det"' not in act
+    assert "Asked size" in out["activitydetails_all"] and "Sized at" in out["activitydetails_all"] and "140" in out["activitydetails_all"]
     assert 'SOL long <span class="ev-k k-fill">fill confirmed</span> · 0.49 @ 140.2' in act
     assert "no stop found at the venue" in act
     assert '<span class="ev-k k-skip">did not fill</span> · nothing booked' in act

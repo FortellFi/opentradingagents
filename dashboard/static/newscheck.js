@@ -11,6 +11,7 @@
  *  where state is one of off | needed | clear | go | wait | rejected | waiting_user, and check is
  *  null or {at, result, decision, by, reason, found, sources, recheck_at, source, id}. */
 import {esc, isNum} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {getJSON, post, setPane, writeHash} from "./app.js";
 import {D, agentOf, deskLoad} from "./desk.js";
 import {S, ago, idOf, paint} from "./state.js";
@@ -172,7 +173,7 @@ export function newsRowCard(r){
   const filings = filToggle(symbol, key);
   const err = NEWS.err && NEWS.err.key === key ? `<div class="nc-err" role="alert">${esc(NEWS.err.msg)}</div>` : "";
   return `<div class="nc-row" data-newsrow="${esc(key)}">
-    <div class="nc-rh"><span class="nc-mkt">${esc(symbol)}</span><span class="nc-step">${esc(stepWord(step))}</span>${statePill(state)}</div>
+    <div class="nc-rh"><span class="nc-mkt">${assetMark(symbol)}${esc(symbol)}</span><span class="nc-step">${esc(stepWord(step))}</span>${statePill(state)}</div>
     <p class="nc-says">${esc(saysPlain(r))}</p>
     ${reason}${srcs}${confirm}${who}${ask}${liveNote}
     ${acts ? `<div class="nc-acts${state === "needed" ? " nc-acts-own" : ""}">${acts}</div>` : ""}

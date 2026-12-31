@@ -13,6 +13,7 @@ import {ensureWhatif} from "./whatif.js";
 import {openPractice} from "./practice.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
 import {acctOnScope, acctPaintSide, acctParam} from "./accounts.js";
+import {agentBrand} from "./agentmarks.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
    Four steps: Describe, Backtest, Paper, Live. Inside the Desk the strip is the
@@ -246,8 +247,11 @@ export function agentOf(src){
   return {name: src, mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
 }
 export function agentIcon(src){
-  const a = agentOf(src);
-  return `<span class="ag-ic tone-${a.tone}" title="${esc(a.name)}">${esc(a.mark)}</span>`;
+  const a = agentOf(src), br = agentBrand(src);
+  // the agent's real brand mark in the tinted circle, named for screen readers; the lettermark is the
+  // fallback only when the brand carries no logo (it always does today).
+  const inner = br.logo || esc(a.mark);
+  return `<span class="ag-ic ag-mk tone-${a.tone}" title="${esc(a.name)}" role="img" aria-label="${esc(a.name)}"${br.color ? ` style="color:${br.color}"` : ""}>${inner}</span>`;
 }
 const caIcon = t => `<span class="ca-ic ${t}" aria-hidden="true"></span>`;
 const caKw = (w, t) => `<b class="ca-kw ${t}">${w}</b>`;
@@ -286,6 +290,11 @@ export function claudeLine(e){
     const tone = e.event === "lesson_removed" ? "mut" : "accent";
     const q = e.text ? `: “${esc(trim(String(e.text), 80))}”` : "";
     return caIcon(tone) + caKw(verb, tone) + q;
+  }
+  // a backtest run only to look (backtest --no-record): it counts as a try, and no result was kept
+  if (e.event === "test_not_saved"){
+    const w = e.verdict === "pass" ? ` ${caKw("pass", "up")}` : e.verdict === "fail" ? ` ${caKw("fail", "down")}` : "";
+    return caIcon("accent") + `Quick test${strat}${w}, not saved`;
   }
   if (e.event === "test_plan_locked")
     return caIcon("accent") + `Locked a ${caKw("test plan", "accent")}, ${e.planned === 1 ? "1 try" : `${esc(String(e.planned))} tries`} planned` + strat;

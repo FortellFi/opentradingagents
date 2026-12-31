@@ -11,6 +11,26 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Asset logos beside tickers.** A small round brand logo now sits beside a market's ticker wherever
+  the dashboard names an asset: the positions table and its phone cards, past positions, open orders
+  and order history, the top strip, the bell and alerts, the Desk and strategy pages, the screener, and
+  the activity timeline and Overview rows. The logo is aria-hidden decoration over a letter fallback, so
+  a reader still hears the ticker and a missing file just shows the letter. Logos are served from
+  `dashboard/static/assets/<class>/` and listed in `assets/manifest.js`; `assets/SOURCES.md` records
+  where each came from and that one manifest line removes any of them. The files are cached; the page's
+  code is not.
+- **An agent's own logo wherever an agent is shown.** The agent badge on the Agents page, the small
+  agent icon, and the agent rows in the activity timeline now show each agent's own brand logo, from one
+  shared module (`dashboard/static/agentmarks.js`), so an agent is recognised at a glance and an
+  unrecorded actor keeps a neutral mark.
+- **A details page for every activity row (item 4).** Each row on the Activity timeline and in the
+  Overview feed is now a button that opens its own details page: the full sentence, the figures it
+  recorded (result, return, why a trade closed, how long it was held, a fill's size, price, stop, target
+  and slippage, a signal's levels, a refusal's full reason), its strategy, market, venue, who ran it
+  where recorded, and the time in local and UTC. The timeline line is kept short and whole; the figures
+  that used to crowd it inline now live on the page. An agent action opens the agent action page with
+  its real title and a Back to Activity crumb. The page survives reload and the Back button
+  (`#activity/row/<key>`).
 - **Recent form: the last 7 and 30 days beside the long tested result.** A backtest or forward test
   tells you a strategy worked over its whole history, not whether it is still working now. Every paper
   card, the paper detail page, the strategy page and `opentradingagents paper <strategy> --symbol X`
@@ -492,6 +512,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- The Overview activity feed shows the short form of a signal, skip and refusal as well as a fill and a
+  close, so each reads as one whole sentence; the figures are on the row's details page. The Agents card
+  grows with its content instead of scrolling inside a fixed height. A backtest run made only to look
+  (`backtest --no-record`) now reads as a sentence, "Quick test &lt;strategy> &lt;pass or fail>, not saved".
 - Turning trading back on after the kill switch is the user's step, in the dashboard: `unkill` is
   removed, and **Resume trading** now shows on every banner that says trading is stopped, also while
   a position is still open. The dashboard's web address refuses what loosens when the call does not
