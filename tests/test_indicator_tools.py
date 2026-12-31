@@ -68,6 +68,14 @@ def calls(cs):
 
 # ------------------------------------------------------------------ what was there before
 
+def nine(x):
+    if isinstance(x, float):
+        return float(f"{x:.9g}") + 0.0
+    if isinstance(x, (list, tuple)):
+        return [nine(v) for v in x]
+    return {k: nine(v) for k, v in x.items()} if isinstance(x, dict) else x
+
+
 def test_the_nineteen_older_tools_give_exactly_what_they_gave():
     cs, thin = candles(300, 11), candles(120, 12)
     for i, c in enumerate(thin):
@@ -80,7 +88,8 @@ def test_the_nineteen_older_tools_give_exactly_what_they_gave():
                     [ind.crossed_below(c, ind.sma(c, 9), i) for i in range(len(c))], ind.swings(x), ind.swings(x, 3, 1),
                     ind.fair_value_gaps(x), ind.structure(x), ind.order_blocks(x), ind.liquidity_levels(x, 0.4), ind.volume_profile(x),
                     ind.vwap(x), ind.vwap(x, None)])
-    assert hashlib.sha256(json.dumps(out).encode()).hexdigest() == "bcf74bd23b8500c678783886fab620c61eb8d10af34dadb6ae4d78270fefd47e"
+    # to nine digits: Python 3.12 adds a list of floats up more exactly than the versions before it
+    assert hashlib.sha256(json.dumps(nine(out)).encode()).hexdigest() == "2b9a32c210efd7b07e718ed7b71e8157eb1b9c88e8a7566f3fd7422e3708bfda"
 
 
 # ------------------------------------------------------------------ for all of them
