@@ -1558,7 +1558,7 @@ export async function savePauseRow(row){
   } else go();
 }
 export function connectionsHTML(cs, tr){
-  const card = (title, body, aside) => `<div class="dcard"><div class="dhead"><h2>${title}</h2>${aside || ""}</div>${body}</div>`;
+  const card = (title, body, aside, id) => `<div class="dcard"${id ? ` id="${id}"` : ""}><div class="dhead"><h2>${title}</h2>${aside || ""}</div>${body}</div>`;
   const known = new Set(VENUES);
   const rest = cs.filter(c => !known.has(venueOf(c)));   // a local adapter, or a venue we no longer offer
   // experimental venues go in one section with a single Experimental heading, instead of repeating
@@ -1588,7 +1588,7 @@ export function connectionsHTML(cs, tr){
     <div class="guard" role="note"><div><b>Your keys stay on this computer.</b> Type them only on this page, never into the chat. They are stored in ${esc(tr.keys_stored_in || "a private store")}, and your agent only ever sees "connected" or "not connected".</div></div>
     ${T.formMsg && T.formMsg.ok ? `<div class="guard" role="status" style="border-color:var(--up)"><div><b>${esc(T.formMsg.text)}</b> Next: set a strategy's trading mode under Trading.</div></div>` : ""}
     ${n ? card("Connected accounts", connectedGroups, `<span class="dnote">${n} connected</span>`) : `<div class="guard" role="note"><div><b>Nothing connected yet, so nothing can trade.</b> Add a venue below to trade on real or demo money, or keep testing on paper.</div></div>`}
-    ${n ? card("Your limits", pageLimitsHTML(tr) + pausesHTML(tr) + `<div id="tr-own-size"></div>`, `<span class="dnote">apply to every account</span>`) : ""}
+    ${n ? card("Your limits", pageLimitsHTML(tr) + pausesHTML(tr) + `<div id="tr-own-size"></div>`, `<span class="dnote">apply to every account</span>`, "your-limits") : ""}
     <div id="tr-away"></div>
     ${addPicker}
     ${card("What your agent can and cannot do", `<div class="dbody">${canDoHTML()}</div>`)}

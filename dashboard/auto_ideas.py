@@ -160,15 +160,12 @@ HOW = {
                                                         "with building blocks from the library, the lessons that apply, and the name "
                                                         "and first line of your strategies. No keys, no balances, no trades. It has "
                                                         "no tools and sees no files."},
-        {"title": "The plan is locked", "says": "The markets, the history, the costs and the pass bar are fixed before any "
-                                                "result is seen."},
-        {"title": "The app tests it", "says": "Over years of prices on several markets together, with the fees and slippage "
-                                              "you would pay. The newest six months stay sealed. Only an idea that passes "
-                                              "opens them, once."},
-        {"title": "One honest result", "says": "Passed, parked because it does not fit your account now, or dropped with the one main "
-                                               "cause. A pass starts on paper, if you switched that on, for a trial with a fixed end."},
-        {"title": "Never live without you", "says": "Real money is always your own step. Auto ideas cannot trade and cannot "
-                                                    "change a limit."}],
+        {"title": "The plan is locked", "says": "The markets, the history, the costs and the pass bar are fixed before any result."},
+        {"title": "The app tests it", "says": "Years of prices on several markets, with the fees and slippage you would pay. "
+                                              "The newest six months stay sealed. Only an idea that passes opens them, once."},
+        {"title": "One honest result", "says": "Passed, parked, or dropped with one clear cause. A pass can start on paper, "
+                                               "for a trial with a fixed end."},
+        {"title": "Never live without you", "says": "Real money is always your step. Auto ideas cannot trade or change a limit."}],
     "parts": [{"key": k, "group": g, "title": t, "says": w} for k, g, t, w in SOURCES],
     "notes": ["It uses your own AI plan.", "It runs only while the dashboard is open.", "It stops at your daily limit.",
               "Most ideas fail. The more you try, the more can pass by luck."]}

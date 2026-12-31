@@ -72,6 +72,7 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `agent models --set design=<model>`, reset with an empty value or `--clear`, and list the models with
   `agent models --list`. Only Auto ideas
   passes one on itself ("building and testing"); the others are a note your agent reads.
+  The picker shows each maker's logo beside its name (`dashboard/static/agentmarks.js`).
 - **Going live needs the per-trade loss chosen, not just the total loss.** Until now only the
   total-loss floor had to be chosen before a strategy could trade real money; the per-trade loss
   (`max_risk_per_trade_usd`) could still be the shipped default nobody picked. Now `deployments.go_live`,
@@ -642,6 +643,7 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
 - The backtest now fills four edge cases the way live trading does. **A backtest you run again can show
   other numbers than before, with the same rules and the same prices**; a saved run keeps its numbers until
   you run it again, paper results are worked out again by themselves. Longs and shorts are treated the same.
