@@ -51,7 +51,7 @@ process.stdout.write(mpBody());
 
 def _run(search="", cat=None, extra=""):
     js = (HARNESS.replace("__UTIL__", _module("util"))
-          .replace("__MP__", _module("modelpick"))
+          .replace("__MP__", _module("agentmarks") + "\n" + _module("modelpick"))
           .replace("__CAT__", json.dumps(_cat() if cat is None else cat))
           .replace("__SEARCH__", json.dumps(search))
           .replace("__EXTRA__", extra))
@@ -134,7 +134,7 @@ const document = {getElementById: () => box, createElement: () => box, body: {ap
 const window = {innerWidth: 1440, innerHeight: 900, scrollX: 0, scrollY: 0, addEventListener: () => {}};
 const button = (left, connected) => ({isConnected: connected, dataset: {mpOpen: "f"}, focus(){},
   getBoundingClientRect: () => connected ? {left, top: 100, bottom: 130, width: 400} : {left: 0, top: 0, bottom: 0, width: 0}});
-""" + _module("util") + "\nconst getJSON = async () => ({});\n" + _module("modelpick") + """
+""" + _module("util") + "\nconst getJSON = async () => ({});\n" + _module("agentmarks") + "\n" + _module("modelpick") + """
 mpRegister("f", {});
 MP.cat = {loading: false, data: """ + json.dumps(_cat()) + """, err: null, pollT: 0};
 MP.open = "f"; MP.anchor = button(700, true); mpPaint();
@@ -148,3 +148,42 @@ process.stdout.write(JSON.stringify(out));
     r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == ["700px", "700px", "136px", None, True]
+
+
+def _cat_makers():
+    """A catalog of the makers the marks module knows, so the chips and rows show each one's own mark."""
+    def one(v, co, mid):
+        return {"company": co, "vendor": v, "here": 0, "newest": 1, "count": 1,
+                "models": [{"id": mid, "name": co + " One", "created": 1, "alias": False, "resolves": None, "used_here": False}]}
+    return {"groups": [one("anthropic", "Anthropic", "anthropic/claude-x"), one("openai", "OpenAI", "openai/gpt-x"),
+                       one("google", "Google", "google/gemini-x"), one("x-ai", "xAI", "x-ai/grok-x"),
+                       one("qwen", "Qwen", "qwen/qwen-x"), one("mistral", "Mistral", "mistral/mistral-x"),
+                       one("deepseek", "DeepSeek", "deepseek/deepseek-x")],
+            "fetched_at": 1700000000, "stale": False, "refreshing": False, "could_not_load": False, "note": ""}
+
+
+def test_company_chips_and_model_rows_carry_the_makers_mark():
+    """Every company chip and model row shows its maker's own mark, never the neutral one."""
+    html = _run(cat=_cat_makers(), extra="MP.more = true;")
+    mark = r'<span class="mp-logo"[^>]*><svg(?:(?!</span>).)*</span>'
+    for label in ["Anthropic", "OpenAI", "Google", "xAI", "Qwen", "Mistral", "DeepSeek"]:
+        assert re.search(r'data-mp-co="[^"]+">' + mark + re.escape(label), html, re.S), f"chip {label}"
+        assert re.search(r'class="mp-optn">' + mark + re.escape(label + " One"), html, re.S), f"row {label}"
+    assert "#4D6BFE" in html      # DeepSeek
+    assert "gold" in html         # Mistral
+    assert "#082dff" in html      # Qwen
+    assert "M12 3.5 20.5 12" not in html                      # the neutral LOGO_MODEL token is unused here
+
+
+def test_no_model_maker_is_left_without_a_mark():
+    """MODEL_MARKS_MISSING is empty and modelMark resolves a real (non-neutral) mark for every maker the
+    picker shows, so no chip falls back to the neutral token."""
+    js = (_module("util") + "\n" + _module("agentmarks") + "\n"
+          + "const v = ['anthropic','openai','google','x-ai','qwen','alibaba','mistral','mistralai','deepseek'];\n"
+          + "process.stdout.write(JSON.stringify({missing: MODEL_MARKS_MISSING, "
+          + "neutral: v.filter(x => modelMark(x).missing)}));")
+    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["missing"] == []
+    assert out["neutral"] == []

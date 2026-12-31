@@ -19,6 +19,12 @@
  *  scope, sees no clash with the other pages. */
 import {esc} from "./util.js";
 import {getJSON} from "./app.js";
+import {modelMark, markSpan} from "./agentmarks.js";
+
+// the maker's official mark for a model vendor, small, before a chip or row label. The label already
+// names the maker in words, so the mark is decorative. A maker we hold no mark for shows a neutral one.
+function mpMark(vendor){ const m = modelMark(vendor); return markSpan({logo: m.logo, color: m.color, name: ""}, {cls: "mp-logo", aria: ""}); }
+const mpVendorOf = id => String(id || "").split("/")[0];
 
 export const MP = {
   reg: {},            // id -> {onpick, value, placeholder, label, repaint}
@@ -160,12 +166,14 @@ function mpChipLabel(g){
     ? `${g.product}, ${g.company}` : g.company;
 }
 
-function mpOpt(value, name, {sub, note, cur} = {}){
+function mpOpt(value, name, {sub, note, cur, mark} = {}){
   // `sub` is the id, small on the right on one line; `note` is a muted line under the name (the
-  // default's "Your agent chooses" and an alias's "moves to new versions by itself").
+  // default's "Your agent chooses" and an alias's "moves to new versions by itself"). `mark` is the
+  // maker's brand logo, shown before the name on a model row.
+  const lg = mark || "";
   const inner = note
-    ? `<span class="mp-optl col"><span class="mp-optn">${esc(name)}</span><span class="mp-optnote">${esc(note)}</span></span>`
-    : `<span class="mp-optl"><span class="mp-optn">${esc(name)}</span>${sub ? `<span class="mp-optid">${esc(sub)}</span>` : ""}</span>`;
+    ? `<span class="mp-optl col"><span class="mp-optn">${lg}${esc(name)}</span><span class="mp-optnote">${esc(note)}</span></span>`
+    : `<span class="mp-optl"><span class="mp-optn">${lg}${esc(name)}</span>${sub ? `<span class="mp-optid">${esc(sub)}</span>` : ""}</span>`;
   return `<button type="button" role="option" class="mp-opt${note ? " col" : ""}" data-mp-pick="${esc(value)}" aria-selected="${cur ? "true" : "false"}">
     ${inner}${cur ? MP_CHECK : ""}</button>`;
 }
@@ -188,7 +196,7 @@ function mpBody(){
   if (groups.length > 1){
     const chips = [`<button type="button" class="mp-chip${MP.company ? "" : " on"}" data-mp-co="">All</button>`];
     const shown = MP.more ? groups : groups.slice(0, 6);
-    shown.forEach(g => chips.push(`<button type="button" class="mp-chip${MP.company === g.vendor ? " on" : ""}" data-mp-co="${esc(g.vendor)}">${esc(mpChipLabel(g))}</button>`));
+    shown.forEach(g => chips.push(`<button type="button" class="mp-chip${MP.company === g.vendor ? " on" : ""}" data-mp-co="${esc(g.vendor)}">${mpMark(g.vendor)}${esc(mpChipLabel(g))}</button>`));
     if (!MP.more && groups.length > 6) chips.push(`<button type="button" class="mp-chip mp-chipmore" data-mp-more="1">More</button>`);
     opts += `<div class="mp-chips">${chips.join("")}</div>`;
   }
@@ -201,7 +209,7 @@ function mpBody(){
       used.sort((a, b) => b.created - a.created);
       if (used.length){
         opts += `<div class="mp-sect">Used here before</div>`;
-        used.slice(0, 6).forEach(m => { opts += mpOpt(m.id, m.name, {sub: m.id, cur: m.id === cur}); });
+        used.slice(0, 6).forEach(m => { opts += mpOpt(m.id, m.name, {sub: m.id, cur: m.id === cur, mark: mpMark(mpVendorOf(m.id))}); });
       }
     }
     // companies
@@ -215,9 +223,10 @@ function mpBody(){
       const expanded = MP.company === g.vendor || s || MP.showAll[g.vendor];
       const show = expanded ? use : use.slice(0, 5);
       opts += `<div class="mp-sect">${esc(mpChipLabel(g))}</div>`;
+      const gmark = mpMark(g.vendor);
       show.forEach(m => {
-        if (m.alias) opts += mpOpt(m.id, m.name, {note: `now ${m.resolves}, moves to new versions by itself`, cur: m.id === cur});
-        else opts += mpOpt(m.id, m.name, {sub: m.id, cur: m.id === cur});
+        if (m.alias) opts += mpOpt(m.id, m.name, {note: `now ${m.resolves}, moves to new versions by itself`, cur: m.id === cur, mark: gmark});
+        else opts += mpOpt(m.id, m.name, {sub: m.id, cur: m.id === cur, mark: gmark});
       });
       if (!expanded && use.length > show.length)
         opts += `<button type="button" class="mp-showall" data-mp-all="${esc(g.vendor)}">Show all ${use.length} ${esc(g.company)} models</button>`;
