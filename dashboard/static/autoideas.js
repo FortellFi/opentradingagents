@@ -119,14 +119,14 @@ function aiModelField(f, ro, modelErr){
   return `<div class="ai-fld" data-ai-modelfld><span class="ai-fldl">AI model</span>${field}${note}</div>`;
 }
 
-const AI_HOW_FALLBACK = {
+const AI_HOW_FALLBACK = {   // the steps of auto_ideas.HOW, for a server that does not answer
   steps: [
-    {title: "You turn it on", says: "Pick how often, which markets and a daily limit. It stays off until you do."},
-    {title: "Your agent writes one idea", says: "It is sent the markets to choose from, the name and first line of each of your strategies, your goal and the last ideas. No keys, no balances, no trades."},
-    {title: "The plan is locked", says: "The market, the history, the costs and the pass bar are fixed before any result."},
-    {title: "The app tests it", says: "It runs the rules over years of prices, with the fees and slippage you would pay."},
-    {title: "One clear result", says: "A fail shows the one reason. A pass starts on paper, if you switched that on."},
-    {title: "Never live without you", says: "You take a strategy live yourself. Auto ideas cannot trade."},
+    {title: "You turn it on", says: "Pick who chooses, how often and a daily limit. It is off until you do."},
+    {title: "Your agent picks and writes", says: "It is sent your goal and your room as a number of trades, a kind of idea with building blocks from the library, the lessons that apply, and the name and first line of your strategies. No keys, no balances, no trades. It has no tools and sees no files."},
+    {title: "The plan is locked", says: "The markets, the history, the costs and the pass bar are fixed before any result."},
+    {title: "The app tests it", says: "Years of prices on several markets, with the fees and slippage you would pay. The newest six months stay sealed. Only an idea that passes opens them, once."},
+    {title: "One honest result", says: "Passed, parked, or dropped with one clear cause. A pass can start on paper, for a trial with a fixed end, and is built again from its words to check the code."},
+    {title: "Never live without you", says: "Real money is always your step. Auto ideas cannot trade or change a limit."},
   ],
   notes: ["It uses your own AI plan.", "It runs only while the dashboard is open.", "It stops at your daily limit.",
     "Most ideas fail. The more you try, the more can pass by luck."],
@@ -486,7 +486,7 @@ function aiGoalLine(f, ro){
   const acctSeg = accts.length > 1
     ? `<span class="ai2-goalacct">Account <span class="ai2-miniseg">${accts.map(a =>
         `<button type="button" class="ai2-mini${(f.account || (g && g.connection)) === a.connection ? " on" : ""}" data-ai-acct="${esc(a.connection)}" ${ro ? "disabled" : ""}>${esc(a.label || a.connection)}</button>`).join("")}</span></span>`
-    : (g && g.label ? `<span class="ai2-goalacct">Account <span class="ai2-mini on" aria-disabled="true">${esc(g.label)}</span></span>` : "");
+    : (g && g.label ? `<span class="ai2-goalacct">Account <span class="ai2-miniseg"><span class="ai2-mini on" aria-disabled="true">${esc(g.label)}</span></span></span>` : "");
   const hasAmount = g && isNum(g.make_usd);
   // without an amount: one short line (the loss limit, in plain words); the long sentence only on hover
   const lose = g && isNum(g.lose_usd) ? `$${g.lose_usd.toLocaleString()}` : "";
@@ -675,17 +675,22 @@ async function aiRunNow(){
 }
 
 /* ── body-level windows: How it works, detail, the full list ───────────────── */
-export function aiOverlayNode(){
+function aiOverlayHTML(){
   const o = AI.overlay;
-  if (!o) return null;
-  const host = aiEnsureHost();
-  setHTML(host, o.kind === "how" ? aiHowModal(AI.how || AI_HOW_FALLBACK)
+  return o.kind === "how" ? aiHowModal(AI.how || AI_HOW_FALLBACK)
     : o.kind === "detail" ? aiDetailModal(o.idea)
     : o.kind === "code" ? aiCodeModal(o)
     : o.kind === "settings" ? aiSettingsModal()
     : o.kind === "run" ? aiRunModal()
     : o.kind === "learned" ? aiLearnedModal()
-    : aiListModal());
+    : aiListModal();
+}
+export function aiOverlayNode(){
+  const o = AI.overlay;
+  if (!o) return null;
+  const host = aiEnsureHost();
+  setHTML(host, aiOverlayHTML());
+  const w = host.querySelector(".d3-modal"); if (w) w.dataset.aiKind = o.kind;
   return host;
 }
 /* small helpers shared by these controls */
@@ -714,26 +719,67 @@ function aiEnsureHost(){
 function aiPaintOverlay(){
   if (typeof document === "undefined") return;
   if (!AI.overlay){ const h = document.getElementById("ai-overlay-host"); if (h) h.innerHTML = ""; return; }
+  const host = aiEnsureHost(), cur = host.querySelector(".d3-modal");
   const at = aiPlace();
-  aiOverlayNode();   // ensures the body-level host exists, then fills it
+  // A window that is already open stays: only its inside changes. A new window element plays its opening
+  // fade again, which made every choice flash.
+  if (cur && cur.dataset.aiKind === AI.overlay.kind){
+    const box = document.createElement("div"); box.innerHTML = aiOverlayHTML();
+    const next = box.querySelector(".d3-modal");
+    if (aiSameInside(cur, next)) return;
+    cur.className = next.className;
+    cur.setAttribute("aria-label", next.getAttribute("aria-label") || "");
+    cur.replaceChildren(...next.childNodes);
+  } else aiOverlayNode();   // fills the body-level host
+  aiHowClamp();
   aiPutBack(at);
 }
-/* A window is painted anew while it is open (a choice, a live event): how far it was scrolled and which
-   control had the focus stay as they were. */
+/* How it works: a step longer than two lines is cut at a word, with a "..." button at the end of its
+   second line. Measured, so it follows the width of the window; the open step shows its whole text. */
+function aiHowClamp(){
+  if (!AI.overlay || AI.overlay.kind !== "how") return;
+  const host = document.getElementById("ai-overlay-host");
+  if (!host.querySelectorAll) return;
+  host.querySelectorAll(".ai-hstep").forEach(step => {
+    const says = step.querySelector(".ai-hsays"), txt = step.querySelector(".ai-htext");
+    const full = txt.dataset.full || (txt.dataset.full = txt.textContent);
+    txt.textContent = full;
+    if (step.classList.contains("open")) return;
+    step.classList.remove("more");
+    const most = parseFloat(getComputedStyle(says).lineHeight) * 2.5;   // two lines, the button makes its own a little taller
+    if (!(says.scrollHeight > most)) return;
+    step.classList.add("more");
+    const words = full.split(" ");
+    while (words.length > 1 && says.scrollHeight > most){ words.pop(); txt.textContent = words.join(" "); }
+  });
+}
+/* Nothing to change: the same content, and every field holds what the form holds. */
+function aiSameInside(cur, next){
+  const f = w => [...w.querySelectorAll("input,textarea")].map(e => e.type === "checkbox" ? e.checked : e.value).join("\n");
+  return cur.className === next.className && cur.innerHTML === next.innerHTML && f(cur) === f(next);
+}
+/* A window is painted anew while it is open (a choice, a live event): how far it was scrolled, which
+   control had the focus, and a field somebody types in stay as they were. */
 const AI_SCROLL = [".d3-modalbody", ".ai-codepre"];
 function aiPlace(){
   const h = document.getElementById("ai-overlay-host");
   if (!h || !h.querySelector) return null;
   const a = document.activeElement, held = a && a.dataset && h.contains && h.contains(a) ? a : null;
   const sel = held ? Object.keys(held.dataset).map(k => `[data-${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}="${CSS.escape(held.dataset[k])}"]`).join("") : "";
-  return {top: AI_SCROLL.map(s => (h.querySelector(s) || {}).scrollTop || 0), sel};
+  const typed = held && /^(INPUT|TEXTAREA)$/.test(held.tagName) && held.type !== "checkbox" ? held : null;
+  return {top: AI_SCROLL.map(s => (h.querySelector(s) || {}).scrollTop || 0), sel, typed,
+    caret: typed ? [typed.selectionStart, typed.selectionEnd] : null};
 }
 function aiPutBack(at){
   const h = at && document.getElementById("ai-overlay-host");
   if (!h) return;
   AI_SCROLL.forEach((s, i) => { const e = h.querySelector(s); if (e && at.top[i]) e.scrollTop = at.top[i]; });
-  const e = at.sel && h.querySelector(at.sel);
+  let e = at.sel && h.querySelector(at.sel);
+  // the field with the caret goes back itself, unless the form now holds something else
+  const t = at.typed;
+  if (e && t && e !== t && e.tagName === t.tagName && e.value.trim() === t.value.trim() && !e.disabled){ e.replaceWith(t); e = t; }
   if (e && e !== document.activeElement && e.focus) e.focus({preventScroll: true});
+  if (e && e === t && isNum(at.caret[0])) t.setSelectionRange(...at.caret);
 }
 // one teach card. The count line shows only when the part has served a count, so the window still
 // reads well before anything was counted.
@@ -748,11 +794,13 @@ function aiCount(n, label){ return isNum(n) ? `<b>${n.toLocaleString()}</b> ${es
 export function aiHowModal(how){
   how = how || AI_HOW_FALLBACK;
   const d = AI.data || {}, parts = d.parts || {}, g = d.goal;
-  const steps = (how.steps || []).map((s, i) => `<div class="ai-hstep t-${AI_STEP_TONE[i] || "accent"}">
+  const open = AI.overlay ? AI.overlay.stepOpen : null;
+  const steps = (how.steps || []).map((s, i) => `<div class="ai-hstep t-${AI_STEP_TONE[i] || "accent"}${open === i ? " open" : ""}">
     <span class="ai-hnum">${AI_IC[AI_STEP_IC[i] || "shield"]}</span>
-    <div class="ai-hb"><b><span class="ai-hn">${i + 1}</span>${esc(s.title)}</b><span>${esc(s.says)}</span></div></div>`).join("");
+    <div class="ai-hb"><b><span class="ai-hn">${i + 1}</span>${esc(s.title)}</b><span class="ai-hsays"><span class="ai-htext">${esc(s.says)}</span>
+      <button type="button" class="ai-hmore" data-look data-ai="hstep" data-ai-step="${i}" aria-expanded="${open === i}" aria-label="Show ${open === i ? "less" : "all"} of step ${i + 1}">${open === i ? "Less" : "..."}</button></span></div></div>`).join("");
   const notes = (how.notes || []).map(n => esc(n)).join(" ");
-  const goalCount = g && isNum(g.make_usd) ? `<b>$${esc(String(g.make_usd))}</b> target, <b>$${esc(String(g.lose_usd))}</b> room` : null;
+  const goalCount = g && isNum(g.make_usd) ? `<b>$${esc(String(g.make_usd))}</b> target, <b>$${esc(String(g.lose_usd))}</b> room` : "no amount set";
   const newsCount = parts.events === undefined ? null : `event dates <b>${parts.events ? "known" : "none yet"}</b>`;
   const teach = `<div class="ai2-hteach">
     <div class="ai2-sech" style="margin-top:0">What each part teaches your next idea</div>
@@ -1185,6 +1233,10 @@ if (typeof document !== "undefined" && document.addEventListener){
     if (cb){ aiOpenCode(cb.dataset.aiStrat); return; }
     const host = ev.target.closest(".ai-card, #ai-overlay-host");
     if (!host) return;
+    // a link inside a window goes to another page: the window must not stay open on top of it
+    const link = ev.target.closest("a[href]");
+    if (link && link.closest("#ai-overlay-host") && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey){
+      AI.overlay = null; AI.focusReturn = null; aiPaintOverlay(); return; }
     const b = ev.target.closest("[data-ai]"); if (!b) return;
     const act = b.dataset.ai;
     if (act === "how"){ aiOpenHow(); return; }
@@ -1211,7 +1263,13 @@ if (typeof document !== "undefined" && document.addEventListener){
       if (AI.overlay && AI.overlay.kind === "settings" && aiDirty()){ AI.msg = {text: "Save these settings first, then set the amount.", bad: true}; aiPaintOverlay(); return; }
       AI.overlay = null; AI.form = null; AI.started = false; AI.msg = null; aiPaintOverlay();
       document.dispatchEvent(new CustomEvent("ai-open-goal")); return; }
-    if (act === "morefold"){ if (AI.overlay) AI.overlay.moreOpen = !AI.overlay.moreOpen; aiPaintOverlay(); return; }
+    if (act === "morefold"){   // in place; the state is kept for the next repaint
+      const open = AI.overlay.moreOpen = !AI.overlay.moreOpen;
+      b.closest(".ai2-more").classList.toggle("open", open); b.setAttribute("aria-expanded", String(open));
+      return; }
+    if (act === "hstep"){      // one step open at a time
+      const i = Number(b.dataset.aiStep);
+      AI.overlay.stepOpen = AI.overlay.stepOpen === i ? null : i; aiPaintOverlay(); return; }
     if (act === "lesson"){ aiLessonAct(b.dataset.aiLesson, b.dataset.aiLact); return; }
   });
   // segmented choices and toggles in the form (never a full desk render: keep the caret)
@@ -1284,6 +1342,7 @@ if (typeof document !== "undefined" && document.addEventListener){
     if (ev.shiftKey && (a === first || a === box)){ ev.preventDefault(); last.focus(); }
     else if (!ev.shiftKey && a === last){ ev.preventDefault(); first.focus(); }
   });
+  if (typeof addEventListener === "function") addEventListener("resize", aiHowClamp);
   // the tab coming back: read again so the countdown and state are fresh
   document.addEventListener("visibilitychange", () => { if (!document.hidden) aiLoad(true); });
 }

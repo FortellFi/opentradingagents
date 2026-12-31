@@ -2820,7 +2820,7 @@ body.cx-open{overflow:hidden}
 .ai2-teachg{margin-top:16px}
 /* Your goal and Tests sit side by side; Knowledge is two by two; Real results is three across */
 .ai2-teachrow{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.ai2-teachrow .ai2-teachg{margin-top:16px}
+.ai2-teachrow .ai2-teachg{margin-top:16px;display:flex;flex-direction:column}
 .ai2-teachgh{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--text-3);margin:0 0 9px}
 .ai2-teachgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 .ai2-teachgrid.two{grid-template-columns:1fr 1fr}
@@ -2926,10 +2926,20 @@ body.cx-open{overflow:hidden}
   .ai2-picks{grid-template-columns:1fr}
   .ai2-moregrid{grid-template-columns:1fr}
   .ai2-hiw{display:flex;flex-direction:column}
-  .ai2-hsteps{order:2}.ai2-hteach{order:1}
+  .ai2-hsteps{order:1}.ai2-hteach{order:2}
   .ai2-measgrid{grid-template-columns:1fr}
   .ai2-odds{grid-template-columns:1fr}
 }
+/* How it works: two lines a step, equal boxes in a row, and the whole window on a 1440x900 screen */
+.ai-hmore{display:none;padding:4px 3px;margin:-4px -3px;min-height:24px;background:none;border:0;font:inherit;font-weight:650;color:var(--accent);cursor:pointer;white-space:nowrap}
+.ai-hmore:hover{text-decoration:underline;text-underline-offset:3px}
+.ai-hstep.more .ai-hmore,.ai-hstep.open .ai-hmore{display:inline}
+.ai2-xl .ai-hstep{padding:8px 0}
+.ai2-xl .ai2-sech{margin:12px 0 8px}
+.ai2-xl .ai2-teachg,.ai2-xl .ai2-teachrow .ai2-teachg{margin-top:12px}
+.ai2-xl .ai2-teach{padding:10px 12px;gap:6px}
+.ai2-xl .ai2-loop{margin-top:14px}
+.ai2-teachrow .ai2-teachgrid{flex:1}
 /* goal flow: the goal line that starts the Describe step, and the two ways in */
 .ds-goal{display:flex;align-items:center;gap:10px;padding:10px 13px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);flex-wrap:wrap}
 .ds-goal.none{background:var(--surface)}
@@ -2972,7 +2982,7 @@ body.cx-open{overflow:hidden}
 .goaltgt-make{display:inline-flex;align-items:center;gap:6px}
 .goaltgt-l{font-size:12px;font-weight:600;color:var(--text-2)}
 .goaltgt-seg{display:inline-flex;border:1px solid var(--line-2);border-radius:9px;overflow:hidden}
-.goaltgt-segb{height:30px;padding:0 12px;font-size:12px;font-weight:600;color:var(--text-2);background:var(--surface);border:0;border-right:1px solid var(--line-2);cursor:pointer}
+.goaltgt-segb{display:inline-flex;align-items:center;height:30px;padding:0 12px;font-size:12px;font-weight:600;color:var(--text-2);background:var(--surface);border:0;border-right:1px solid var(--line-2);cursor:pointer}
 .goaltgt-segb:last-child{border-right:0}
 .goaltgt-segb.on{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
 .goaltgt-num{font:inherit;font-size:13px;color:var(--text);background:var(--bg-sub);border:1px solid var(--line-2);border-radius:8px;padding:6px 10px;width:84px;font-family:var(--mono,ui-monospace,monospace)}
@@ -5052,6 +5062,10 @@ a.dbtn.ghost{text-decoration:none}
 .mp-refresh{flex:0 0 auto;font:inherit;font-size:11.5px;color:var(--accent);background:none;border:1px solid var(--line);border-radius:7px;padding:4px 9px;cursor:pointer}
 .mp-refresh:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
 .mp-refresh:disabled{opacity:.5;cursor:default}
+.mp-logo{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;vertical-align:-3px;flex:none}
+.mp-logo svg{width:14px;height:14px;display:block}
+.mp-chip .mp-logo{margin-right:5px}
+.mp-optn .mp-logo{margin-right:6px}
 @media (max-width:560px){
   .mp-pop.mp-sheet{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto !important;border-radius:16px 16px 0 0;max-height:80vh !important;min-width:0}
   .mp-sheet .mp-x{display:inline-flex}
