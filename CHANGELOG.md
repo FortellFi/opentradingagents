@@ -57,6 +57,7 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `agent models --set design=<model>`, reset with an empty value or `--clear`, and list the models with
   `agent models --list`. Only Auto ideas
   passes one on itself ("building and testing"); the others are a note your agent reads.
+  The picker shows each maker's logo beside its name (`dashboard/static/agentmarks.js`).
 - **Recent form: the last 7 and 30 days beside the long tested result.** A backtest or forward test
   tells you a strategy worked over its whole history, not whether it is still working now. Every paper
   card, the paper detail page, the strategy page and `opentradingagents paper <strategy> --symbol X`

@@ -76,6 +76,7 @@ const S = {{remote: {full} ? null : {{access: "full", allow_keys: true}}}};   //
 {_state("remoteCan", "hereOnly")}
 const info = (t, l) => (t ? '<button class="itip" data-tip="' + t + '"></button>' : ""),
   now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
 {_module("modelpick")}
 {_module("autoideas")}
 AI.data = {data_js}; AI.mode = {mode}; AI.form = {form}; AI.started = {started};
@@ -359,6 +360,7 @@ const document = {{ getElementById: id => store[id] || null, createElement: () =
 const getJSON = async () => ({{}}), post = async () => ({{}}), render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
 const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
 {_module("modelpick")}
 {_module("autoideas")}
 AI.data = {json.dumps(_data())};
@@ -391,6 +393,7 @@ const getJSON = url => new Promise(ok => {{ waiting[url.split("code=")[1]] = ok;
 const post = async (u, b) => {{ posted.push(b.code); }}, render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
 const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
 {_module("modelpick")}
 {_module("autoideas")}
 const o = AI.overlay = {{kind: "code", strat: "sample-trend", ver: 0, extra: {{}},
@@ -421,6 +424,7 @@ const document = {{ getElementById: id => id === "ai-overlay-host" ? host : null
 const getJSON = async () => ({{}}), post = {post}, render = () => {{}};
 const loadState = async () => {{}}, stratLoad = async () => {{}};
 const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
 {_module("modelpick")}
 {_module("autoideas")}
 AI.data = {json.dumps(_data())};
@@ -802,3 +806,34 @@ def test_a_parked_idea_uses_its_title_when_the_name_is_empty():
                "progress": []}
     h = _render("(AI.learned = " + json.dumps(learned) + ", aiLearnedModal())", _data())
     assert "gap-fill on GLID" in h
+
+
+def test_an_open_window_stays_when_a_choice_or_a_live_event_repaints_it():
+    """A new window element plays its opening fade again, so each click flashed. The open window now stays
+    and only its inside changes; an event that changes nothing in it leaves it alone."""
+    js = f"""
+class Win {{ constructor(h){{ this.inside = h; this.dataset = {{}}; this.className = ""; this.puts = 0; }}
+  get innerHTML(){{ return this.inside; }} get childNodes(){{ return [this.inside]; }}
+  replaceChildren(...n){{ this.inside = n.join(""); this.puts++; }}
+  getAttribute(){{ return ""; }} setAttribute(){{}} querySelectorAll(){{ return []; }} }}
+const box = () => ({{win: null, set innerHTML(h){{ this.win = h ? new Win(h) : null; }}, contains: () => false,
+  querySelector(q){{ return q === ".d3-modal" ? this.win : null; }} }});
+const host = box(), document = {{getElementById: id => id === "ai-overlay-host" ? host : null, createElement: box,
+  querySelector: () => null, addEventListener: () => {{}}, body: {{appendChild(){{}}}}, activeElement: null, hidden: false}};
+{_module("util")}
+const getJSON = async () => ({{}}), post = async () => ({{}}), render = () => {{}}, loadState = async () => {{}}, stratLoad = async () => {{}};
+const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
+{_module("modelpick")}
+{_module("autoideas")}
+AI.data = {json.dumps(_data())}; AI.form = aiFormFrom(AI.data.settings); AI.orig = aiSnap(AI.form);
+AI.overlay = {{kind: "settings"}}; aiPaintOverlay();
+const first = host.win, before = first.inside, out = {{}};
+aiOnEvent({{...AI.data}}); out.idle = [host.win === first, first.puts];
+AI.form.every_hours = 8; aiPaintOverlay(); out.choice = [host.win === first, first.puts, first.inside !== before];
+AI.overlay = {{kind: "how"}}; aiPaintOverlay(); out.other = host.win !== first;
+process.stdout.write(JSON.stringify(out));
+"""
+    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {"idle": [True, 0], "choice": [True, 1, True], "other": True}

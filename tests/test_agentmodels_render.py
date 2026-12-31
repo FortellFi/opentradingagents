@@ -70,7 +70,7 @@ process.stdout.write(el.innerHTML);
 
 def _run(remote="null", fix=None):
     js = (HARNESS.replace("__UTIL__", _module("util"))
-          .replace("__MP__", _module("modelpick"))
+          .replace("__MP__", _module("agentmarks") + "\n" + _module("modelpick"))
           .replace("__AM__", _module("agentmodels"))
           .replace("__FIX__", json.dumps(fix or _fix()))
           .replace("__STATE__", _state("remoteCan", "hereOnly")).replace("__REMOTE__", remote))
