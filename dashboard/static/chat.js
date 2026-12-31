@@ -6,7 +6,8 @@
  *  RENDERER below) and https links that show their real address. Never raw HTML.
  *
  *  All top-level names here start with `ac` so nothing clashes when the test harness inlines
- *  every module into one scope. */
+ *  every module into one scope. The logos come from the shared agentmarks.js. */
+import {AGENT_GENERIC, agentBrand, markSpan} from "./agentmarks.js";
 
 const acToken = (document.querySelector('meta[name="opentradingagents-token"]') || {}).content || "";
 let acOpen = false;
@@ -437,18 +438,36 @@ function acPaintComposer(){ const ta = acEl("acInput"), comp = acEl("acComposer"
 
 /* ── header ── */
 let acLastHead = "";         // the header as last painted
+/* The brand of a named agent we hold a logo for, or null: then the neutral robot stands in. */
+function acBrand(name){
+  if (!acLabelOk(name)) return null;
+  const br = agentBrand(name);
+  return br.key === "other" || br.key === "cli" ? null : br;
+}
+/* the small mark on a reply: the logo of the agent that wrote it, which can be another one than the
+   agent listening now */
+function acReplyMark(m){
+  const br = acBrand(m.agent);
+  return markSpan(br || AGENT_GENERIC, {cls: "acwho-mk", aria: br ? br.name : ""});
+}
 function acPaintHeader(){
   const hd = acEl("acHd"); if (!hd) return;
   const s = acData.summary || {};
   const info = acStateInfo(s.state);
   const agent = "Your agent";   // agent-neutral label; the specific agent name shows below
+  // a known agent has its proper name, and its logo while it listens; else the neutral robot
+  const br = acBrand(s.agent);
   // Prefer the agent's own name; fall back to a session label; otherwise show nothing.
-  const sub = (s.agent && acLabelOk(s.agent)) ? acEsc(s.agent)
+  const sub = br ? acEsc(br.name)
+            : (s.agent && acLabelOk(s.agent)) ? acEsc(s.agent)
             : (s.session ? acEsc("session " + s.session) : "");
   const ses = sub ? `<span class="ses">${sub}</span>` : "";
+  const av = br && s.state !== "not_listening"
+    ? markSpan(br, {cls: "ask-av ask-av-brand", aria: ""})
+    : `<div class="ask-av"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg></div>`;
   const html = `
     <div class="ask-hdtop">
-      <div class="ask-av"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2.5"/><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M8.5 19v2M15.5 19v2"/></svg></div>
+      ${av}
       <div class="ask-id"><b>${agent}</b>${ses}</div>
       <button class="ask-gear${acSettings ? " on" : ""}" id="acGear" aria-pressed="${acSettings}" aria-label="What your agent may do" title="What your agent may do"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3"/><path d="M19.4 13a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.6 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1A1.7 1.7 0 004.7 8.6a1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
       <button class="ask-x" id="acClose" aria-label="Close chat"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -588,7 +607,7 @@ function acPaintBody(force){
 /* one agent reply: full width, rich text, with a copy button and a time shown on hover */
 function acReplyHtml(m){
   const id = "acr-" + acEsc(m.id || "");
-  return `<div class="reply"><div class="who">Your agent</div>
+  return `<div class="reply"><div class="who">${acReplyMark(m)}Your agent</div>
     <div class="rich" id="${id}">${acFormat(m.text)}</div>
     <div class="rmeta"><time title="${acEsc(acAbs(m.at))}">${acEsc(acAgo(m.at))}</time>
       <button type="button" class="rcopy" data-accopytxt="${id}" aria-label="Copy reply">${acCopyIcon()}<span>Copy</span></button></div></div>`;

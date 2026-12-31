@@ -287,3 +287,37 @@ def test_the_panel_is_loaded_once():
     """Two addresses for one module are two panels, and both answer a click."""
     users = [f.name for f in (ROOT / "dashboard" / "static").glob("*.js") if "./chat.js" in f.read_text()]
     assert users == ["live.js"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is needed to run the renderer")
+def test_the_header_and_each_reply_show_the_right_agent():
+    """The agent listening now shows its logo and proper name; nobody or an unknown agent the neutral robot.
+    A reply keeps the logo of the agent that wrote it, whoever listens now."""
+    marks = (ROOT / "dashboard" / "static" / "agentmarks.js").read_text()
+    marks = re.sub(r"^export ", "", re.sub(r"^import .*;$", "", marks, flags=re.M), flags=re.M)
+    fns = "\n".join(_fn(n) for n in ("acBrand", "acReplyMark", "acPaintHeader", "acReplyHtml"))
+    src = CHAT_JS.read_text()
+    fns += "\n" + re.search(r"^function acEsc\(.*?\n.*$", src, re.M).group(0) + "\n" + re.search(r"^function acLabelOk\(.*$", src, re.M).group(0)
+    harness = "const esc = s => String(s);\n" + marks + "\n" + fns + """
+let hd, acData, acLastHead = "", acSettings = false;
+const acEl = id => id === "acHd" ? hd : null, acStateInfo = () => ({cls: "", word: "", note: ""}), acPermSummary = () => "";
+const acFormat = t => t, acAbs = () => "", acAgo = () => "", acCopyIcon = () => "", acToggleSettings = () => {}, acToggle = () => {};
+const head = s => { hd = {innerHTML: ""}; acLastHead = ""; acData = {summary: s}; acPaintHeader(); return hd.innerHTML; };
+console.log(JSON.stringify({
+  known: head({state: "listening", agent: "claude-code"}), work: head({state: "working", agent: "codex"}),
+  other: head({state: "listening", agent: "sample-agent"}), away: head({state: "not_listening", agent: "claude-code"}),
+  hostile: head({state: "listening", agent: "claude<img>"}),
+  mine: acReplyHtml({id: "1", text: "x", agent: "codex"}), plain: acReplyHtml({id: "2", text: "x"}),
+  openai: SI_OPENAI, claude: SI_CLAUDE, robot: LOGO_AGENT}));"""
+    r = subprocess.run(["node", "-"], input=harness, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    o = json.loads(r.stdout)
+    assert o["claude"] in o["known"] and '<span class="ses">Claude Code</span>' in o["known"]
+    assert o["openai"] in o["work"] and '<span class="ses">Codex</span>' in o["work"]
+    for k in ("other", "away", "hostile"):
+        assert "ask-av-brand" not in o[k] and '<rect x="5" y="8"' in o[k], k
+    assert '<span class="ses">Claude Code</span>' in o["away"]
+    assert '<span class="ses">sample-agent</span>' in o["other"] and "<img" not in o["hostile"]
+    # the last header had another agent listening: the reply still shows its own writer
+    assert o["openai"] in o["mine"] and 'aria-label="Codex"' in o["mine"]
+    assert o["robot"] in o["plain"] and "Your agent" in o["plain"]

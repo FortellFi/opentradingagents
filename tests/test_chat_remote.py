@@ -65,7 +65,10 @@ def test_the_chat_guards_itself_when_the_list_of_rights_were_wrong(runner, monke
 @pytest.mark.skipif(not shutil.which("node"), reason="node is needed to run the page's code")
 @pytest.mark.parametrize("link", [True, False])
 def test_the_page_shows_the_button_only_on_this_computers_own_page(tmp_path, link):
-    src = pathlib.Path(dash.__file__).with_name("static").joinpath("chat.js").read_text().replace("export ", "")
+    static = pathlib.Path(dash.__file__).with_name("static")
+    src = static.joinpath("chat.js").read_text().replace("export ", "")
+    for name in ("agentmarks.js", "util.js"):       # what chat.js imports, beside it as on the page
+        (tmp_path / name).write_text(static.joinpath(name).read_text())
     f = tmp_path / "chat.js"
     f.write_text("""
 const btn = {hidden: false, clicks: 0, dataset: {}, classList: {toggle(){}}, getAttribute: () => null, setAttribute(){},

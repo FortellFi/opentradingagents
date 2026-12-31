@@ -90,6 +90,7 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the box showed; a changed account, strategy version or limit cancels it. Only your page on this
   computer can write as you, change a setting or answer a box. Over the remote link the chat is not
   there at any level: it cannot be read, written in or answered.
+  The panel shows the logo and the name of the agent that listens (`dashboard/static/agentmarks.js`).
 - Stocks that trade around the clock (`sessions.py`, `docs/stock-hours.md`). A price source may state
   the hours of the real market behind a symbol (`calendar(symbol)`: Phoenix, Fortell and trade.xyz do;
   US holidays and early closes from 2025 to 2029). (1) The optional input `market_open` and

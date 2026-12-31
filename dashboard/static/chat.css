@@ -53,6 +53,10 @@ body.ac-open .app{width:calc(100vw - 400px)}
 .askpanel .ask-hdtop{display:flex;align-items:center;gap:11px}
 .askpanel .ask-av{width:32px;height:32px;border-radius:9px;background:var(--surface-3);display:grid;place-items:center;flex:none;color:var(--text)}
 .askpanel .ask-av svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+/* a known agent's logo has its own fill, not the robot's line style */
+.askpanel .ask-av.ask-av-brand svg{width:20px;height:20px;fill:currentColor;stroke:none}
+.askpanel .reply .who .acwho-mk{display:inline-flex;width:12px;height:12px;vertical-align:-2px;margin-right:5px}
+.askpanel .reply .who .acwho-mk svg{width:12px;height:12px}
 .askpanel .ask-id{flex:1;min-width:0}
 .askpanel .ask-id b{font-size:13.5px}
 .askpanel .ask-id .ses{display:block;font-size:11px;color:var(--text-3);font-family:var(--num);margin-top:2px;
