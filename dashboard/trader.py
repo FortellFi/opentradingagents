@@ -1200,28 +1200,7 @@ class Trader:
         ``max_favourable_drift`` stop distances our way. Within those bounds an adverse move is
         re-sized (smaller) and placed, never dropped; the qty cap keeps the size from growing.
         ``max_chase`` tightens the second limit, for a retry (entry_retry.RETRY_MAX_CHASE)."""
-        d = 1 if signals.side(sig) == "long" else -1
-        ref, stop, target = sig["ref_price"], sig.get("stop"), sig.get("target")
-        if stop is not None and (price - stop) * d <= 0:
-            return f"price {price:,.2f} is already past the stop {stop:,.2f}"
-        if target is not None and (target - price) * d <= 0:
-            return f"price {price:,.2f} already reached the target {target:,.2f}"
-        dist = abs(ref - stop) if stop is not None else 0.0
-        favour = (price - ref) * d  # >0 our way, <0 toward the stop, since the signal
-        if dist > 0:
-            adverse = float(self.cfg["execution"].get("max_adverse_drift", 0.5))
-            if -favour > adverse * dist:
-                return (f"price has moved most of the way to the stop since the signal: "
-                        f"{-favour / ref * 100:.2f}% ({-favour / dist:.0%} of the stop distance, "
-                        f"limit {adverse:.0%})")
-            chase = float(self.cfg["execution"].get("max_favourable_drift", 1.0))
-            if max_chase is not None:
-                chase = min(chase, max_chase)
-            if favour > chase * dist:
-                return (f"price moved {favour / ref * 100:.2f}% our way since the signal "
-                        f"({favour / dist:.0%} of the stop distance, limit {chase:.0%}); "
-                        f"entering now would be chasing")
-        return None
+        return signals.setup_invalid(sig, price, self.cfg["execution"], max_chase)
 
     def approval_quote(self, a: Dict) -> Optional[Dict]:
         """A fresh re-price for a pending approval: where price is now versus the signal, and the
