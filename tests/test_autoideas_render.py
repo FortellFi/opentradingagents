@@ -837,3 +837,60 @@ process.stdout.write(JSON.stringify(out));
     r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"idle": [True, 0], "choice": [True, 1, True], "other": True}
+
+
+# ── the windows of Auto ideas: short steps, folds in place, links that leave ──
+def test_a_step_of_how_it_works_opens_alone_and_the_page_copy_is_the_servers():
+    from dashboard import auto_ideas
+    h = _render("aiHowModal(null)", _data(goal=GOAL, parts=PARTS))
+    served = [s["says"] for s in auto_ideas.HOW["steps"]]
+    assert re.findall(r'class="ai-htext">([^<]*)<', h) == served          # the copy for an old server never drifts
+    assert h.count('data-ai="hstep"') == 6 and h.count(">...</button>") == 6 and "Show all of step 2" in h
+    one = _render("(AI.overlay = {kind: 'how', stepOpen: 1}, aiHowModal(null))", _data(goal=GOAL, parts=PARTS))
+    assert re.findall(r'class="ai-hstep t-\w+( open)?"', one) == ["", " open", "", "", "", ""]
+    assert 'aria-expanded="true" aria-label="Show less of step 2">Less<' in one and one.count(">...</button>") == 5
+    # what is sent, and the sealed months, are still said in full
+    assert "name and first line of your strategies. No keys, no balances, no trades." in served[1]
+    assert "The newest six months stay sealed. Only an idea that passes opens them, once." in served[3]
+
+
+def test_the_goal_box_has_a_line_without_an_amount():
+    assert "no amount set" in _render("aiHowModal(null)", _data(parts=PARTS))
+    assert "no amount set" not in _render("aiHowModal(null)", _data(goal=GOAL, parts=PARTS))
+
+
+def test_one_account_is_the_same_pill_as_one_of_several():
+    h = _render("aiSettingsModal()", _data(goal=GOAL, accounts=ACCOUNTS[:1]), mode='"settings"', form=json.dumps(_form2()))
+    assert '<span class="ai2-miniseg"><span class="ai2-mini on" aria-disabled="true">demo-exchange</span></span>' in h
+
+
+def test_more_control_folds_in_place_and_a_link_in_a_window_closes_it():
+    """The module's own click handler runs on small stand-ins; the window's HTML must not be written again
+    for the fold."""
+    js = f"""
+const handlers = [], host = {{writes: 0, set innerHTML(h){{ this.writes++; this.html = h; }}, querySelector: () => null, contains: () => false}};
+const document = {{ getElementById: id => id === "ai-overlay-host" ? host : null, createElement: () => host, body: {{appendChild(){{}}}},
+  querySelector: () => null, addEventListener: (ev, fn) => {{ if (ev === "click") handlers.push(fn); }}, activeElement: null, hidden: false }};
+{_module("util")}
+const getJSON = async () => ({{}}), post = async () => ({{}}), render = () => {{}}, loadState = async () => {{}}, stratLoad = async () => {{}};
+const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
+{_module("modelpick")}
+{_module("autoideas")}
+AI.data = {json.dumps(_data())}; AI.overlay = {{kind: "settings"}}; AI.form = aiFormFrom(AI.data.settings);
+const out = {{}}, wrap = {{on: null, classList: {{toggle: (c, v) => {{ wrap.on = [c, v]; }}}}}};
+const fold = {{dataset: {{ai: "morefold"}}, attrs: {{}}, setAttribute(k, v){{ this.attrs[k] = v; }},
+  closest: q => q === ".ai2-more" ? wrap : q === "[data-ai]" || q.startsWith(".ai-card") ? fold : null}};
+const press = (t, more) => handlers.slice(-2)[0]({{target: t, ...more}});
+press(fold); out.open = [wrap.on, fold.attrs["aria-expanded"], AI.overlay.moreOpen, host.writes];
+press(fold); out.shut = [wrap.on, fold.attrs["aria-expanded"], AI.overlay.moreOpen, host.writes];
+const link = {{closest: q => q === "a[href]" || q === "#ai-overlay-host" || q.startsWith(".ai-card") ? link : null}};
+AI.overlay = {{kind: "detail", idea: AI.data.last}};
+press(link, {{metaKey: true}}); out.newtab = !!AI.overlay;      // it opens elsewhere: this window stays
+press(link); out.left = [AI.overlay, host.html];
+process.stdout.write(JSON.stringify(out));
+"""
+    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {"open": [["open", True], "true", True, 0], "shut": [["open", False], "false", False, 0],
+                                    "newtab": True, "left": [None, ""]}

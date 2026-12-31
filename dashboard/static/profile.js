@@ -17,7 +17,7 @@ import {amMount} from "./agentmodels.js";
    Not a wizard. The first run is a wizard because there is an order to it; this
    is where somebody comes back to change one thing, and making them click
    through six steps to do that would be the wrong shape.                     */
-export const P = {data: null, plan: null, late: null, news: null, scept: null, loading: false, err: null, msg: "", goalAcct: null};
+export const P = {data: null, plan: null, late: null, news: null, scept: null, loading: false, err: null, msg: "", goalAcct: null, goalText: null};
 // An answered question shows as one row; "Change" opens its control in place. OPEN holds the keys
 // the user has opened to change. Unanswered applicable questions are always open.
 const OPEN = new Set();
@@ -35,6 +35,7 @@ export async function profAnswer(key, value){
   try {
     // the answer comes back as the whole interview, so there is nothing to re-fetch
     P.data = await post("/api/profile", {answers: {[key]: value}});
+    if (key === "goal" && P.goalText === value.text) P.goalText = null;   // saved, unless more was typed meanwhile
     P.msg = "Saved. Your agent sees this on its next turn.";
   } catch (e){ P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
@@ -155,7 +156,7 @@ export function goalTargetBlock(){
     : `<span class="goaltgt-seg"><span class="goaltgt-segb on">${esc(sel.label || sel.connection)}</span></span>`;
   const loss = sel.lose_usd == null ? "" : `<div class="goaltgt-limit">
     <span>Most I can lose: <b>$${esc(String(sel.lose_usd))}</b>, from your limits</span>
-    <a class="goaltgt-link" data-view="connections" role="button" tabindex="0">See your limits</a></div>`;
+    <a class="goaltgt-link" data-view="connections" data-at="your-limits" role="button" tabindex="0">See your limits</a></div>`;
   return `<div class="goaltgt"><div class="profgrp2">Target per account</div>
     ${hereOnly(`<div class="goaltgt-row"><span class="goaltgt-l">Account</span>${seg}
       <label class="goaltgt-make"><span class="goaltgt-l">Make $</span>
@@ -166,7 +167,8 @@ export function goalTargetBlock(){
     <p class="dnote" style="margin-top:7px">Auto ideas aims at this. Press Enter to save; empty means just grow.</p></div>`;
 }
 export function goalControl(q, answer){
-  const a = answer || {}, kind = a.kind || "", text = a.text || "";
+  // P.goalText: what is typed and not saved yet, so a repaint keeps it
+  const a = answer || {}, kind = a.kind || "", text = P.goalText == null ? a.text || "" : P.goalText;
   const kinds = (q.kinds || []).map(([v, label, note]) => `
     <button class="opt goalkind" data-goalkind="${esc(v)}" aria-pressed="${kind === v}">
       <b>${esc(label)}</b><small>${esc(note)}</small></button>`).join("");
@@ -433,7 +435,7 @@ export function readRuleInputs(scope){
 document.addEventListener("click", e => {
   const chip = e.target.closest("[data-goalex]");
   if (chip){ const box = chip.closest(".goalbox"), ta = box && box.querySelector("[data-goaltext]");
-    if (ta){ ta.value = chip.dataset.goalex; ta.focus(); }
+    if (ta){ P.goalText = ta.value = chip.dataset.goalex; ta.focus(); }
     const k = chip.dataset.goalexkind;
     if (k){ OPEN.delete("goal"); goalSave(box, k); }   // a chip carries its kind: fill the box and pick the kind in one tap
     return; }
@@ -448,6 +450,7 @@ document.addEventListener("click", e => {
   const rr = e.target.closest("[data-rulesrecommend]");
   if (rr){ profAnswer("rules", readRuleInputs(rr.closest(".profq") || document)); return; }
 });
+document.addEventListener("input", e => { if (e.target.matches && e.target.matches("[data-goaltext]")) P.goalText = e.target.value; });
 document.addEventListener("change", e => {
   const ta = e.target.closest && e.target.closest("[data-goaltext]");
   if (!ta) return;
@@ -543,6 +546,16 @@ export async function saveTarget(connection, raw){
   } catch (e){ P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
 }
+// "See your limits" leaves the page. A goal typed without a kind is not saved by itself, so ask first.
+let goalLeave = false;
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest(".goaltgt-link");
+  const saved = ((P.data || {}).answers || {}).goal || {};
+  if (!a || goalLeave || saved.kind || P.goalText == null || P.goalText === (saved.text || "")) return;
+  e.stopPropagation(); e.preventDefault();
+  askConfirm({title: "Leave without saving?", ok: "Leave", body: `<p>Your goal is not saved yet. Pick the closest fit to save it.</p>`,
+    onOk: () => { const l = document.querySelector(".goaltgt-link"); goalLeave = true; if (l) l.click(); goalLeave = false; }});
+}, true);
 document.addEventListener("click", e => {
   const acc = e.target.closest && e.target.closest("[data-goalacct]");
   if (acc){ P.goalAcct = acc.dataset.goalacct; paintProfile(true); }
