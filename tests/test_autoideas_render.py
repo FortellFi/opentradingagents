@@ -454,3 +454,34 @@ def test_the_page_says_that_most_fail_and_some_pass_by_luck():
     src = (STATIC / "autoideas.js").read_text()
     assert src.count("Most ideas fail. The more you try, the more can pass by") == 2
     assert "Most ideas fail. The more you try, the more can pass by luck." in auto_ideas.HOW["notes"]
+
+
+def test_an_open_window_stays_when_a_choice_or_a_live_event_repaints_it():
+    """A new window element plays its opening fade again, so each click flashed. The open window now stays
+    and only its inside changes; an event that changes nothing in it leaves it alone."""
+    js = f"""
+class Win {{ constructor(h){{ this.inside = h; this.dataset = {{}}; this.className = ""; this.puts = 0; }}
+  get innerHTML(){{ return this.inside; }} get childNodes(){{ return [this.inside]; }}
+  replaceChildren(...n){{ this.inside = n.join(""); this.puts++; }}
+  getAttribute(){{ return ""; }} setAttribute(){{}} querySelectorAll(){{ return []; }} }}
+const box = () => ({{win: null, set innerHTML(h){{ this.win = h ? new Win(h) : null; }}, contains: () => false,
+  querySelector(q){{ return q === ".d3-modal" ? this.win : null; }} }});
+const host = box(), document = {{getElementById: id => id === "ai-overlay-host" ? host : null, createElement: box,
+  querySelector: () => null, addEventListener: () => {{}}, body: {{appendChild(){{}}}}, activeElement: null, hidden: false}};
+{_module("util")}
+const getJSON = async () => ({{}}), post = async () => ({{}}), render = () => {{}}, loadState = async () => {{}}, stratLoad = async () => {{}};
+const remoteCan = () => true, hereOnly = h => h, info = () => "", now = () => 1700000000000, ago = () => "2h ago";
+{_module("agentmarks")}
+{_module("modelpick")}
+{_module("autoideas")}
+AI.data = {json.dumps(_data())}; AI.form = aiFormFrom(AI.data.settings); AI.orig = aiSnap(AI.form);
+AI.overlay = {{kind: "settings"}}; aiPaintOverlay();
+const first = host.win, before = first.inside, out = {{}};
+aiOnEvent({{...AI.data}}); out.idle = [host.win === first, first.puts];
+AI.form.every_hours = 8; aiPaintOverlay(); out.choice = [host.win === first, first.puts, first.inside !== before];
+AI.overlay = {{kind: "how"}}; aiPaintOverlay(); out.other = host.win !== first;
+process.stdout.write(JSON.stringify(out));
+"""
+    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {"idle": [True, 0], "choice": [True, 1, True], "other": True}

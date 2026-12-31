@@ -372,16 +372,21 @@ async function aiRunNow(){
 }
 
 /* ── body-level windows: How it works, detail, the full list ───────────────── */
-export function aiOverlayNode(){
+function aiOverlayHTML(){
   const o = AI.overlay;
-  if (!o) return null;
-  const host = aiEnsureHost();
-  setHTML(host, o.kind === "how" ? aiHowModal(AI.how || AI_HOW_FALLBACK)
+  return o.kind === "how" ? aiHowModal(AI.how || AI_HOW_FALLBACK)
     : o.kind === "detail" ? aiDetailModal(o.idea)
     : o.kind === "code" ? aiCodeModal(o)
     : o.kind === "settings" ? aiSettingsModal()
     : o.kind === "run" ? aiRunModal()
-    : aiListModal());
+    : aiListModal();
+}
+export function aiOverlayNode(){
+  const o = AI.overlay;
+  if (!o) return null;
+  const host = aiEnsureHost();
+  setHTML(host, aiOverlayHTML());
+  const w = host.querySelector(".d3-modal"); if (w) w.dataset.aiKind = o.kind;
   return host;
 }
 function aiEnsureHost(){
@@ -393,26 +398,47 @@ function aiEnsureHost(){
 function aiPaintOverlay(){
   if (typeof document === "undefined") return;
   if (!AI.overlay){ const h = document.getElementById("ai-overlay-host"); if (h) h.innerHTML = ""; return; }
+  const host = aiEnsureHost(), cur = host.querySelector(".d3-modal");
   const at = aiPlace();
-  aiOverlayNode();   // ensures the body-level host exists, then fills it
+  // A window that is already open stays: only its inside changes. A new window element plays its opening
+  // fade again, which made every choice flash.
+  if (cur && cur.dataset.aiKind === AI.overlay.kind){
+    const box = document.createElement("div"); box.innerHTML = aiOverlayHTML();
+    const next = box.querySelector(".d3-modal");
+    if (aiSameInside(cur, next)) return;
+    cur.className = next.className;
+    cur.setAttribute("aria-label", next.getAttribute("aria-label") || "");
+    cur.replaceChildren(...next.childNodes);
+  } else aiOverlayNode();   // fills the body-level host
   aiPutBack(at);
 }
-/* A window is painted anew while it is open (a choice, a live event): how far it was scrolled and which
-   control had the focus stay as they were. */
+/* Nothing to change: the same content, and every field holds what the form holds. */
+function aiSameInside(cur, next){
+  const f = w => [...w.querySelectorAll("input,textarea")].map(e => e.type === "checkbox" ? e.checked : e.value).join("\n");
+  return cur.className === next.className && cur.innerHTML === next.innerHTML && f(cur) === f(next);
+}
+/* A window is painted anew while it is open (a choice, a live event): how far it was scrolled, which
+   control had the focus, and a field somebody types in stay as they were. */
 const AI_SCROLL = [".d3-modalbody", ".ai-codepre"];
 function aiPlace(){
   const h = document.getElementById("ai-overlay-host");
   if (!h || !h.querySelector) return null;
   const a = document.activeElement, held = a && a.dataset && h.contains && h.contains(a) ? a : null;
   const sel = held ? Object.keys(held.dataset).map(k => `[data-${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}="${CSS.escape(held.dataset[k])}"]`).join("") : "";
-  return {top: AI_SCROLL.map(s => (h.querySelector(s) || {}).scrollTop || 0), sel};
+  const typed = held && /^(INPUT|TEXTAREA)$/.test(held.tagName) && held.type !== "checkbox" ? held : null;
+  return {top: AI_SCROLL.map(s => (h.querySelector(s) || {}).scrollTop || 0), sel, typed,
+    caret: typed ? [typed.selectionStart, typed.selectionEnd] : null};
 }
 function aiPutBack(at){
   const h = at && document.getElementById("ai-overlay-host");
   if (!h) return;
   AI_SCROLL.forEach((s, i) => { const e = h.querySelector(s); if (e && at.top[i]) e.scrollTop = at.top[i]; });
-  const e = at.sel && h.querySelector(at.sel);
+  let e = at.sel && h.querySelector(at.sel);
+  // the field with the caret goes back itself, unless the form now holds something else
+  const t = at.typed;
+  if (e && t && e !== t && e.tagName === t.tagName && e.value === t.value && !e.disabled){ e.replaceWith(t); e = t; }
   if (e && e !== document.activeElement && e.focus) e.focus({preventScroll: true});
+  if (e && e === t && isNum(at.caret[0])) t.setSelectionRange(...at.caret);
 }
 export function aiHowModal(how){
   how = how || AI_HOW_FALLBACK;
