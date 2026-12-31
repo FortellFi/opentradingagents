@@ -1,6 +1,6 @@
 """The brief of one account for Auto ideas, and whether an idea fits it.
 
-``build`` puts together what this computer already knows: the goal and the room left, the costs of the
+``build`` puts together what this computer already knows: the goal and the loss limit of the whole account, the costs of the
 venue, the markets it offers with their history, the data beside price, and what already runs. It
 reads stored files and caches only, so it never waits for a venue and never needs a key. What is not known
 is left out as ``None`` and said in ``says``. ``fresh`` may ask one open market list again, and
@@ -230,7 +230,7 @@ def _goal(connection: Optional[str], cfg: Dict) -> Dict:
         from . import goals  # lazy: only when it is needed
         got = goals.for_account(connection)
         if isinstance(got, dict):
-            out.update(got)
+            out.update(goals.from_the_start(got))
     except Exception:  # noqa: BLE001 - the brief stands without a goal
         out["says"] = "The goal of this account could not be read, so only your limits are known."
     return out

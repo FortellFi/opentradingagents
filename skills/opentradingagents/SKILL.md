@@ -591,6 +591,8 @@ need no answer: `--account`, `--mix new|mix|improve`, `--blocks-max`, `--side`, 
 - What the program is sent: the building blocks and lessons, the markets to choose from, the name and first line of
   each of the person's strategies, their goal in their own words, their room as a number of trades, and the last ideas.
   No keys, balances, accounts, connections or trades.
+- An idea is judged on the whole loss limit and goal of the account, as on its first day, not on what is left today. So a
+  pass does not mean there is room for a trade now: read `goal` for what is left before you talk about going live.
 - An idea ends as dropped (one main cause), parked (good, but it does not fit the account now: say `change`),
   candidate, on trial, proven on paper, retired, or unfinished. At most three are on trial at once; a candidate that
   waits says its place in line. Give the cause and `learned`, not only pass or fail.
