@@ -3153,7 +3153,7 @@ function cpTitle(e, t){
   // the strategy name links straight to its own page and uses the app-wide name style (.snm), not a
   // raw underlined link; the click handler lets this link win over the row's action-detail open
   const strat = e.strategy ? ` <a class="snm" href="${stratHref(e.strategy, e.symbol)}" title="Open the ${esc(e.strategy)} strategy page">${esc(e.strategy)}</a>` : "";
-  const mkt = e.symbol ? ` <span class="cp-mkt">${esc(shortSym(e.symbol))}</span>` : "";
+  const mkt = e.symbol ? ` <span class="cp-mkt">${assetMark(e.symbol)}${esc(shortSym(e.symbol))}</span>` : "";
   return `<b class="cp-verb">${esc(cpWord(e, t))}</b>${strat}${mkt}`;
 }
 /* Small badges beside the action line: the trading mode, a backtest's pass/fail and its return. */
@@ -3226,7 +3226,7 @@ function claudeDetail(key, back){
   grid.push(["When", fmtDT((e.at || 0) * 1000)]);
   // the title: the action node, verb + strategy (its own hover style) + market chip + the result badge
   const strat = e.strategy ? ` <a class="snm" href="${stratHref(e.strategy, e.symbol)}" title="Open the ${esc(e.strategy)} strategy page">${esc(e.strategy)}</a>` : "";
-  const mkt = e.symbol ? ` <span class="cp-mkt">${esc(shortSym(e.symbol))}</span>` : "";
+  const mkt = e.symbol ? ` <span class="cp-mkt">${assetMark(e.symbol)}${esc(shortSym(e.symbol))}</span>` : "";
   const title = `${cpNode(e, t)}<div class="cd-ttx"><div class="cd-title"><b class="cp-verb">${esc(cpWord(e, t))}</b>${strat}${mkt}${cpBadges(e)}</div>
     <div class="cd-when">${esc(br.name)}${e.model ? ` · ${esc(e.model)}` : ""} · ${esc(fmtDT((e.at || 0) * 1000))}</div></div>`;
   const known = (D.stages || []).find(s => s.strategy === e.strategy);
