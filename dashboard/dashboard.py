@@ -30,9 +30,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (accounts, adapters, alerts, backtest, book_check, book_record, certs, costs, data, deployments, desk_stats,
+from . import (accounts, adapters, after_entry, alerts, backtest, book_check, book_record, certs, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
-               exits, floor_odds, leadtime, lessons, library, live_accounts, live_check, logchain,
+               exits, floor_odds, late_entry, leadtime, lessons, library, live_accounts, live_check, logchain,
                losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, sessions, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
@@ -1329,6 +1329,22 @@ class Live:
                 nap = 300
             time.sleep(nap)
 
+    def after_entry_loop(self) -> None:
+        """After the entry (after_entry.py): read the prices after each entry, a few markets a round, on a thread of its own like the
+        What-if one. Read-only to trading: it holds no lock of the trader, sends nothing, and a source that trading needs
+        goes first. A page that finds something missing asks for a round (``after_entry.asked``); it never waits for it."""
+        time.sleep(240)   # after the first reconcile, and after the What-if round has begun
+        while True:
+            nap = 1800
+            try:
+                after_entry.asked.clear()
+                if not after_entry.refresh(cfg=state.load_config(), max_markets=3, pause=2.0)["done"]:
+                    nap = 300
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            time.sleep(60)
+            after_entry.asked.wait(nap)
+
     def reconcile_loop(self) -> None:
         """Check positions at the venues. The first round runs as the dashboard starts and reads
         every connection at once; after that each connection is read at its venue's own pace
@@ -1727,6 +1743,7 @@ class Live:
         threading.Thread(target=self.review_loop, daemon=True).start()
         alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up
         threading.Thread(target=self.whatif_loop, daemon=True).start()
+        threading.Thread(target=self.after_entry_loop, daemon=True, name="after-entry").start()
         threading.Thread(target=self.book_record_loop, daemon=True, name="book-record").start()
 
     def _book_markets(self) -> List[Tuple[str, str]]:
@@ -2019,6 +2036,28 @@ class _Handler(BaseHTTPRequestHandler):
                     connection=q.get("connection"), since=q.get("since"), rule=q.get("rule"),
                     account=q.get("account"),
                     extra_slots=int(q.get("extra_slots") or 0), cfg=self.live.cfg))
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
+        elif u.path == "/api/after-entry":
+            # Where the price went after each entry, live and paper apart. From the journal and what the slow thread kept
+            # (after_entry.py), never a venue; something missing asks that thread for a round.
+            try:
+                kinds = (q["kind"],) if q.get("kind") in after_entry.KINDS else after_entry.KINDS
+                got = after_entry.build(q.get("strategy"), q.get("symbol"), kinds, q.get("account") or "current")
+                if got["catching_up"]:
+                    after_entry.asked.set()
+                self._json(200, got)
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
+        elif u.path == "/api/late-entry":
+            # The last "If you enter late" of a strategy and market, and whether one is being worked out: files only.
+            name, symbol = q.get("strategy", ""), q.get("symbol", "").upper()
+            try:
+                spec.get(name)          # a name that is no strategy never reaches the file
+                self._json(200, {"strategy": name, "symbol": symbol, "result": late_entry.saved(name, symbol),
+                                 "job": job_status(f"late-entry {name} {symbol}")})
+            except spec.SpecError as e:
+                self._json(404, {"error": str(e)})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
         elif u.path == "/api/strategy":
@@ -2545,6 +2584,13 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/event-calendar/refresh":
                 # Reads the official pages of the event sources the user switched on, and no other.
                 return self._json(200, events.refresh(body.get("source")))
+            elif u.path == "/api/late-entry":
+                # Repeat a strategy's own test with the entry late (late_entry.py). It is no run and no try, and it changes
+                # nothing; the GET of this route has the result.
+                s, symbol = spec.get(str(body.get("strategy") or "")), str(body.get("symbol") or "").upper()
+                if symbol not in sceptic.markets_of(s):
+                    return self._json(400, {"error": f"{s.name} has no test on {symbol or 'that market'}"})
+                return self._json(200, _start_job(f"late-entry {s.name} {symbol}", lambda: late_entry.in_child(s.name, symbol)))
             elif u.path == "/api/sceptic/setting":
                 # Stricter from anywhere; looser (a lower mode, fewer steps held) is the user's own step.
                 change = {k: body[k] for k in ("mode", "before") if k in body}

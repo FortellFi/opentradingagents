@@ -11,6 +11,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **After the entry** (`after-entry [strategy] [--symbol X] [--live|--paper]`, `GET /api/after-entry`): where was the price one
+  candle and one day after each entry, in dollars for each $1 risked? Compared with entering at any moment of the same market,
+  side and period, it tells a weak entry from a bad exit, or says that it cannot tell yet. Live and paper trades apart. Read in
+  the background, never by a trading loop.
+- **If you enter late** (`late-entry <strategy> --symbol X`, `GET` and `POST /api/late-entry`): the strategy's own test again with
+  the entry 5 and 15 minutes and one full candle late, over the very same trades and with the price limits a live entry has. It
+  says how much of the result is left. Also a fact in the sceptic check. Never recorded, never counted as a try. Both only
+  measure: no verdict, trade, size or setting changes. How often each answer is right on made-up markets is in
+  `tools/entry_check.json` (`tools/entry_check.py` makes it again).
 - **Recent form: the last 7 and 30 days beside the long tested result.** A backtest or forward test
   tells you a strategy worked over its whole history, not whether it is still working now. Every paper
   card, the paper detail page, the strategy page and `opentradingagents paper <strategy> --symbol X`
@@ -572,6 +581,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **A test on a market the strategy does not list is found again.** The sceptic check said "no run on this market" for a strategy
+  tested on a market that its own file does not name, although the test was on record. It now uses that market's own main run.
+  Its reruns are also charged the stop at the US open and the event pause of the run they repeat.
 - The backtest now fills four edge cases the way live trading does. **A backtest you run again can show
   other numbers than before, with the same rules and the same prices**; a saved run keeps its numbers until
   you run it again, paper results are worked out again by themselves. Longs and shorts are treated the same.

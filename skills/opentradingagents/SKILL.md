@@ -461,7 +461,8 @@ live). You may make it stricter when the user asks (`$CLI sceptic setting --mode
 it is their own step, on the dashboard page (Your profile). It never changes a backtest verdict.
 
 ```
-$CLI sceptic facts <strategy> --symbol BTCUSDT     # the facts against it, with a few reruns (never recorded)
+$CLI sceptic facts <strategy> --symbol BTCUSDT     # the facts against it, with a few reruns (never recorded),
+                                                   # among them the result when the entry comes late
 $CLI sceptic brief <strategy> --symbol BTCUSDT     # hand this to a DIFFERENT agent, session or person
 $CLI sceptic record <strategy> --symbol BTCUSDT --verdict pass|fix|reject \
      --reason "..." --next-test "..." --reviewer <name> --reviewer-model <model>
@@ -676,6 +677,31 @@ Compare in R, never money (live sizing differs). If the replay prices are not th
 the entry gap is a cross-venue difference and is not judged. If the measured slippage is clearly
 above the backtest's, it prints the exact `--slippage-bps N` flag to re-run the backtest at the
 measured rate; suggest it, do not run it on your own.
+
+When the user asks why a strategy loses, or whether its entry or its exit is the trouble, run `after-entry`
+(it measures only):
+
+```
+$CLI after-entry                             # live and paper apart: all together, then each strategy
+$CLI after-entry <name> --symbol BTCUSDT     # one strategy and market, with its entries; --live or --paper for one kind
+```
+
+It looks where the price went one candle and one day after each entry, in dollars for each $1 risked, and compares that with
+entering at any moment of the same market, side and period, so a long in a rising market is not called good. The answer is one of:
+looks like a weak entry, looks like a bad exit, entry and exit do their work, costs take what it makes, or cannot tell yet. Read
+`says` to the user as it is. Under 30 separate trades it says "cannot tell yet": do not guess for it. It reads the prices it still
+needs; `--stored` reads none.
+
+When the user asks how much depends on a quick entry, run `late-entry`:
+
+```
+$CLI late-entry <name> --symbol BTCUSDT      # the strategy's recorded test again, entered 5 and 15 minutes and one candle late
+```
+
+It compares the very same trades on time and late, with the live rules for a late entry, and says whether the result keeps most of
+it, loses about half, or is gone. `live_says` tells whether live would send an entry that late at all. The minutes need small candles of
+the same price source, which reach back some months at most, so they are often "cannot tell". It is never recorded and never counts
+as a try, so do not change a strategy to make this number better: that would be a new version, with a test of its own.
 
 ## "Was the log changed?"
 

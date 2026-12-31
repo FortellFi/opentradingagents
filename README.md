@@ -89,6 +89,8 @@ You can start on a paper account, where fills are simulated but the mistakes are
 Once a strategy has traded for real, `opentradingagents live-check <name>` replays the same
 backtest over the same dates and lines the trades up side by side, so you can see whether the
 backtest numbers you chose it by are holding up on your venue. It only reports.
+`after-entry` says whether a weak entry or a bad exit loses the money, and `late-entry <name>` how much of the
+result is left when the entry comes late.
 
 ## Where the strategies come from
 
