@@ -82,7 +82,7 @@ const info = (t, l) => (t ? '<button class="itip" data-tip="' + t + '"></button>
 AI.data = {data_js}; AI.mode = {mode}; AI.form = {form}; AI.started = {started};
 process.stdout.write({call});
 """
-    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "--input-type=module"], input=js, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     return r.stdout
 
@@ -369,7 +369,7 @@ aiPaintOverlay();
 const host = document.getElementById("ai-overlay-host");
 process.stdout.write(host ? host.innerHTML : "NO_HOST");
 """
-    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "--input-type=module"], input=js, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert "How Auto ideas works" in r.stdout and r.stdout != "NO_HOST"
 
@@ -408,7 +408,7 @@ out.text = o.text; out.read = o.cread;
 aiReadThisCode(); await Promise.resolve(); out.posted = posted;
 process.stdout.write(JSON.stringify(out));
 """
-    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "--input-type=module"], input=js, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"before": [], "text": "two", "read": False, "posted": ["bbb"]}
 
@@ -436,7 +436,7 @@ const click = async d => {{
 }};
 (async () => {{ for (const c of {json.dumps(clicks)}) await click(c); console.log(JSON.stringify(host.innerHTML)); }})();
 """
-    out = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=60)
+    out = subprocess.run(["node", "--input-type=module"], input=js, capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr[-2000:]
     return json.loads(out.stdout.strip().splitlines()[-1])
 
@@ -834,7 +834,7 @@ AI.form.every_hours = 8; aiPaintOverlay(); out.choice = [host.win === first, fir
 AI.overlay = {{kind: "how"}}; aiPaintOverlay(); out.other = host.win !== first;
 process.stdout.write(JSON.stringify(out));
 """
-    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "--input-type=module"], input=js, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"idle": [True, 0], "choice": [True, 1, True], "other": True}
 
@@ -890,7 +890,7 @@ press(link, {{metaKey: true}}); out.newtab = !!AI.overlay;      // it opens else
 press(link); out.left = [AI.overlay, host.html];
 process.stdout.write(JSON.stringify(out));
 """
-    r = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["node", "--input-type=module"], input=js, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"open": [["open", True], "true", True, 0], "shut": [["open", False], "false", False, 0],
                                     "newtab": True, "left": [None, ""]}
