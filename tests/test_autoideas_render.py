@@ -894,3 +894,10 @@ process.stdout.write(JSON.stringify(out));
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {"open": [["open", True], "true", True, 0], "shut": [["open", False], "false", False, 0],
                                     "newtab": True, "left": [None, ""]}
+
+
+def test_which_ideas_pay_off_is_beside_how_it_works_on_and_off():
+    for d in (_data(), _data(state="off", now=None), None):
+        h = _render("aiCard()", d) if d else _render("aiHeadPlain()")
+        assert re.search(r'How it works</button><a class="ai-hiw" href="#ideaspay">.*?Which ideas pay off</a>', h, re.S)
+    assert "text-decoration:none" in re.search(r"^\.ai-hiw\{[^}]*\}", (STATIC.parent / "dashboard.html").read_text(), re.M).group(0)

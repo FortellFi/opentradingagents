@@ -11,6 +11,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Which ideas pay off**: which kinds of ideas passed your tests, by kind, asset class and timeframe, and a suggestion
+  of what kind to test next. It is a page of its own (`#ideaspay`), opened beside "How it works" of Auto ideas, on or off.
+  Also `opentradingagents ideas` and `ideas next`, `GET /api/ideas` and `/api/ideas/next`. Each strategy counts once, by
+  the main run of each market (`mainrun.py`), judged by today's pass rules. Below 10 passes no kind is named as better.
+  Report only: it starts nothing and changes no setting.
 - **Auto ideas starts from your goal, picks from the library and learns** (`idea_brief.py`, `idea_pick.py`, `blocks.py`,
   `idea_judge.py`, `idea_trial.py`, `idea_memory.py`, `idea_park.py`, `goals.py`, `ideas.py`). Before a question it reads your
   goal, the room you can lose and what your venue offers, and picks a kind of idea that fits: by the agent's odds (the

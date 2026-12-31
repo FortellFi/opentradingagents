@@ -187,9 +187,11 @@ export function aiCard(){
 function aiShell(body, head){
   return `<section class="ai-card" aria-label="Auto ideas">${head || aiHeadPlain()}<div class="ai-body">${body}</div></section>`;
 }
+// beside "How it works", whether Auto ideas is on or off: the page with the report of all kinds
+const aiPayLink = () => `<a class="ai-hiw" href="#ideaspay">${AI_IC.chart}Which ideas pay off</a>`;
 function aiHeadPlain(){
   return `<div class="ai-top"><span class="ai-name">Auto ideas</span>
-    <button type="button" class="ai-hiw" data-ai="how">${AI_IC.info}How it works</button></div>`;
+    <button type="button" class="ai-hiw" data-ai="how">${AI_IC.info}How it works</button>${aiPayLink()}</div>`;
 }
 const AI_WORD = {waiting: "On", running: "Testing", paused: "Paused", cap: "Daily limit reached",
   no_agent: "No agent", signed_out: "Signed out", failed: "Paused"};
@@ -249,7 +251,7 @@ function aiHead(){
   ].join("");
   return `<div class="ai-top"><span class="ai-name">Auto ideas</span>
     <span class="ai-state ${wc}">${esc(word)}</span>
-    <button type="button" class="ai-hiw" data-ai="how">${AI_IC.info}How it works</button>
+    <button type="button" class="ai-hiw" data-ai="how">${AI_IC.info}How it works</button>${aiPayLink()}
     ${hereOnly(`<div class="ai-acts">${acts}</div>`)}</div>`;
 }
 
@@ -258,7 +260,7 @@ function aiOffCard(){
     <div class="ai-top"><span class="ai-ico">${AI_IC.bolt}</span>
       <div class="ai-lead"><span class="ai-name lg">Auto ideas</span>
         <p>Your agent writes and tests one new idea on a schedule, and can keep a pass on paper.
-          <button type="button" class="ai-hiw" data-ai="how">${AI_IC.info}How it works</button></p></div>
+          <button type="button" class="ai-hiw" data-ai="how">${AI_IC.info}How it works</button>${aiPayLink()}</p></div>
       ${hereOnly(`<button type="button" class="dbtn primary" data-ai="turnon">Turn on</button>`)}</div>
   </section>`;
 }
