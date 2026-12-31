@@ -59,6 +59,8 @@ def prices(strat_home, monkeypatch, tmp_path):
     # parts, and what the app's own rules decide. With all of them: test_auto_ideas_v2.py.
     fake_parts.install(monkeypatch, only=("idea_judge",))
     monkeypatch.setattr(ai, "crowded", lambda: False)        # whatever else runs beside these tests
+    # a pass is built a second time when nothing else runs: that has tests of its own (test_second_build.py)
+    monkeypatch.setattr(ai.second_build, "due", lambda now: None)
     def write(bad=(), error="no such market"):
         (strat_home / "data").mkdir(exist_ok=True)
         (strat_home / "data" / "testsrc.py").write_text(SOURCE % {"bad": list(bad), "error": error})

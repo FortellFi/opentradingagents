@@ -36,7 +36,7 @@ from . import (accounts, adapters, agent_models, alerts, backtest, book_check, b
                losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, sessions, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import auto_ideas, kept, late_signal, locked_code, plain_words, secrets, weights
+from . import auto_ideas, kept, late_signal, locked_code, plain_words, second_build, secrets, weights
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -1852,6 +1852,10 @@ def _book_checks(limit: int = 20) -> List[Dict]:
     return out[-limit:]
 
 
+#: The answer when a second build is asked for without saying that the person said yes.
+SECOND_BUILD_UNCONFIRMED = "Ask the user first: a second build uses their own AI plan. After their yes, send yes: true."
+
+
 class _Handler(BaseHTTPRequestHandler):
     live: Live
     token: str = ""
@@ -2237,6 +2241,16 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, locked_code.text_of(q.get("strategy", ""), q.get("code")))
             except locked_code.CodeChanged as e:
                 self._json(409, {"error": str(e)})
+            except ValueError as e:
+                self._json(404, {"error": str(e)})
+        elif u.path == "/api/auto-ideas/second-build":
+            # Whether the code does what its words say (second_build.py): ?strategy= for all of one strategy, ?id= for one
+            # with its code as text. Local files only, nothing runs.
+            try:
+                if q.get("id"):
+                    self._json(200, second_build.one(q["id"]))
+                else:
+                    self._json(200, second_build.of(q.get("strategy", "")))
             except ValueError as e:
                 self._json(404, {"error": str(e)})
         elif u.path == "/api/auto-ideas/how":
@@ -2762,6 +2776,11 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._auto_ideas(lambda: auto_ideas.set_settings({"paused": body.get("paused")}, who["source"], page=self._from_page()))
             elif u.path == "/api/auto-ideas/run":
                 return self._auto_ideas(lambda: auto_ideas.ask_now(who["source"], seed=body.get("seed")))
+            elif u.path == "/api/auto-ideas/second-build":
+                # start (after a yes that saw what it uses of the AI plan) or stop. It only informs: no verdict, paper or trade.
+                if body.get("action") == "start" and body.get("yes") is not True:
+                    return self._json(409, {"error": SECOND_BUILD_UNCONFIRMED, "cost": second_build.COST})
+                return self._auto_ideas(lambda: second_build.act(body.get("action"), body.get("strategy"), body.get("symbol"), who["source"]))
             elif u.path == "/api/auto-ideas/lesson":
                 # done by a child, so no work of it is in this process and no lock is held while it waits
                 return self._json(200, auto_ideas.in_child("lesson", {**{k: body.get(k) for k in ("id", "act", "text")}, "source": who["source"]}))

@@ -83,6 +83,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "review_ready": (), "news_check": (), "news_answer": (), "news_sources_set": (),
     "log_code": (), "log_started": (),   # the log check's own marks (logchain.py)
     "auto_idea_trial": (), "goal_set": (),   # a paper trial of an idea ended, or how much to make was set (goals.py)
+    "second_build": (),   # a strategy was built once more from its words and compared (second_build.py)
     "auto_idea": (), "auto_ideas_set": (), "auto_idea_read": (),   # one idea ended, its settings changed, or its code was read
     "data_source": (),   # a data source switched on or off: a setting, not a problem
     "agent_model_set": (),   # a preferred model for a kind of work: a setting, grants no right

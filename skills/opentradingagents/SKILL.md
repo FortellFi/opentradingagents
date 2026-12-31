@@ -577,6 +577,7 @@ $CLI auto-ideas lesson ID --act edit|mute|unmute|delete [--text "..."]
 $CLI auto-ideas --blocks [WORD] [--kind reason|exit|state|tool|data]    # what an idea can be made of
 $CLI goal [--make 500 | --clear] [--connection NAME]                    # how much to make, and what can still be lost
 $CLI idea-test <strategy> [--symbols A,B,C]       # the judge's word on any strategy. It counts as a try
+$CLI second-build <strategy> [--symbol X] [--yes]  # does the code do what its words say? --show, --code, --prompt, --stop
 ```
 
 Who picks is one setting: `--who agent` (the default), `--who random` (any kind that fits) or `--who mine`, with
@@ -604,6 +605,20 @@ need no answer: `--account`, `--mix new|mix|improve`, `--blocks-max`, `--side`, 
 - It needs the system's sandbox: macOS has one, on Linux `bwrap` (bubblewrap) must be installed.
 - Unfinished means there was no result: the reason says why (no prices, no room left in the AI plan, a draft
   that was not clean). After three in a row it pauses itself.
+
+### The second build
+
+- Code can run without a fault and still not do what its description says. So a pass is built once more
+  from its words only, by the user's agent, and the app compares the two on the same candles: entries, exits, time in the
+  same position, beside what chance alone would give. It is on by default (`auto-ideas settings --second-build off` stops it) and asks
+  one more question for each pass, two with a repair. It is no idea and does not count against the daily limit.
+- For any other strategy: `second-build <strategy>` prints what it uses and exactly what it sends. Tell the user, and add
+  `--yes` only after their yes. It takes some minutes. Do not write the second version yourself: you know the first one.
+- Tell its result as it is: `verdict`, `says` and one of `differences`. "They differ" does **not** say which of the two is wrong:
+  read the words beside a difference with the user. It is a reason to look, never a reason to call a strategy good or bad, and
+  "Both builds do the same" says nothing about making money. It changes no verdict, paper trial or trade.
+- Never save, install, run or trade the second code (`--code` shows it to read). When the first code is wrong, or the words are,
+  propose the change and let the user decide; a changed strategy needs a new test.
 
 ### Code that nobody has read
 

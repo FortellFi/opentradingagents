@@ -14,7 +14,7 @@ from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, 
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
                trader, universes, variants, versions, weights, whatif)
-from . import plain_words
+from . import plain_words, second_build
 from .providers import sec_edgar, treasury
 
 
@@ -1307,7 +1307,8 @@ def cmd_auto_ideas(args) -> None:
                                     ("markets", args.markets.split(",") if args.markets else None),
                                     ("to_paper", None if args.to_paper is None else args.to_paper == "on"), ("who", args.who),
                                     ("mix", args.mix), ("blocks_max", args.blocks_max), ("side", args.side),
-                                    ("test_markets", args.test_markets)) if v is not None},
+                                    ("test_markets", args.test_markets), ("second_build", None if args.second_build is None else args.second_build == "on"))
+                  if v is not None},
                **({"account": args.account or None} if args.account is not None else {}),
                **({"mine": mine} if mine else {}), **({"learn_from": learn} if learn else {}), **({"bar": bar} if bar else {})}
         if args.before is not None:
@@ -1317,7 +1318,7 @@ def cmd_auto_ideas(args) -> None:
     auto_ideas.make_view()        # a page reads what is stored; a command works it out, and stores it for the page too
     st = auto_ideas.status()
     out = {k: st[k] for k in ("state", "says", "goal", "settings", "agent", "now", "next_at", "next_asset", "tally", "counts", "trial",
-                              "nothing_fits", "today_left", "problem")}
+                              "nothing_fits", "second_build", "today_left", "problem")}
     if st["last"]:
         out["last"] = {k: st["last"][k] for k in ("number", "name", "result", "state", "reason", "cause", "learned", "on_paper")}
     if act == "run":
@@ -1396,6 +1397,34 @@ def cmd_idea_test(args) -> None:
                   **{"try": {"strategy": s.name, "symbols": sorted(markets), "timeframe": s.timeframe,
                              "fingerprint": fingerprint.of(s), "code": testplan.code_id(s)}})
     _print(auto_ideas.test_one(s.name, markets, args.data or s.data or cfg["data"]["source"], s.timeframe, args.bars, args.connection))
+
+
+def cmd_second_build(args) -> None:
+    """Build a strategy once more from its words only and compare the two, after the person's yes (``--yes``). It informs and changes
+    nothing: no verdict, no paper, no trade, and the second build is never a strategy that can run."""
+    if args.stop:
+        second_build.stop()
+        _print({"says": "Stopped."})
+        return
+    if not args.name:
+        raise SystemExit("Say which strategy: opentradingagents second-build NAME [--symbol X] [--yes]")
+    symbol = args.symbol.upper() if args.symbol else None
+    if args.show or args.code or args.prompt:
+        got = second_build.of(args.name)
+        if got["last"] and (args.code or args.prompt):
+            full = second_build.one(got["last"]["id"], prompt=args.prompt)
+            got["last"] = full if args.code else {k: v for k, v in full.items() if k != "code"}
+        _print({k: v for k, v in got.items() if k != "records"})
+        return
+    s = second_build.ready(args.name, symbol)
+    if not args.yes:
+        told, left = second_build.facts(s)
+        _print({"started": False, "cost": second_build.COST, "sends": told, "left_out": left, "last": second_build.of(s.name)["last"],
+                "says": "Ask the user first. After their yes: opentradingagents second-build " + s.name + (f" --symbol {symbol}" if symbol else "") + " --yes"})
+        return
+    second_build.by_command(s.name, symbol, state.agent_source())
+    got = second_build.of(s.name)["last"]
+    _print({**got, "says": f"{got['verdict']}. {got['says']}"})
 
 
 def cmd_news_sources(args) -> None:
@@ -2699,6 +2728,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--model", help="the model's own id; empty (\"\") for the agent's default")
     sp.add_argument("--to-paper", choices=("on", "off"), help="put a pass on paper by itself. Only off works here: "
                                                              "switching it on is the user's own, on the dashboard page")
+    sp.add_argument("--second-build", dest="second_build", choices=("on", "off"), help="check each pass with a second build from its words only: one "
+                                                                                       "more question to your agent, or two. On by default")
     for k, what in (("trades_min", "fewest trades"), ("sharpe_min", "lowest Sharpe"), ("profit_factor_min", "lowest profit factor"),
                     ("max_drawdown_pct", "deepest drop in percent"), ("oos_min", "least return of the newest part in percent")):
         sp.add_argument("--" + k.replace("_", "-"), type=float, metavar="N",
@@ -2720,6 +2751,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--data", help="price source (default: its own)")
     sp.add_argument("--bars", type=int, help="candles before the sealed months (default: as Auto ideas does)")
     sp.add_argument("--connection", help="whose goal and costs (default: the one Auto ideas aims at)")
+    sp = add("second-build", cmd_second_build, "does the code do what its words say? Your agent builds the strategy once more from the words "
+                                               "only, and the app compares the two on the same candles. It only informs")
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--symbol", metavar="X", help="one market (default: those of its last test)")
+    sp.add_argument("--yes", action="store_true", help="the user said yes in the chat. Without it, it only says what it uses and sends")
+    sp.add_argument("--show", action="store_true", help="the last result of this strategy, and whether one is being made")
+    sp.add_argument("--code", action="store_true", help="with the second code, as text to read. It is no strategy and never runs by itself")
+    sp.add_argument("--prompt", action="store_true", help="with the exact question it was asked with")
+    sp.add_argument("--stop", action="store_true", help="end the one that is being made")
     sp = add("sceptic", cmd_sceptic, "the sceptic check (off by default): facts against a strategy, a brief for a "
                                      "different reviewer, its verdict, where it stands, and the setting")
     sp.add_argument("action", choices=["facts", "brief", "record", "status", "setting"])

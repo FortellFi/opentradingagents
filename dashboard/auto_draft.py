@@ -160,6 +160,21 @@ def generate(candles, params, position):
 '''
 
 
+#: How the code is written, for whoever is asked for some (also ``second_build``).
+CODE_RULES = """- signal_py defines generate(candles, params, position). It gets CLOSED candles, oldest first, each a dict with ts, open,
+  high, low, close, volume, and position is "long", "short" or "flat". It is called once per candle with the last
+  `lookback` candles.
+- It returns a dict: "action" is "long", "short", "flat" (leave) or "hold" (change nothing), with a short "reason".
+- EVERY long or short needs a "stop": a price below the close for a long, above it for a short. The stop and an
+  optional "target" are fixed when the trade opens. To leave earlier return "flat".
+- A pure function: the same candles give the same answer. No files, no network, no clock, no randomness, no
+  print, nothing kept between calls. Never change candles or params.
+- Return "hold" while there are too few candles, and guard against None, a flat price and a volume of 0.
+- sma, ema, rsi, atr, highest and lowest return a list as long as the input, None where there is no value yet.
+  closes, highs, lows and atr take candles; sma, ema, rsi, highest and lowest take numbers.
+- Read every setting from params, and use every one of them. Keep it quick: it runs thousands of times."""
+
+
 def example(asset: str, timeframe: str = "", markets: Optional[List[str]] = None) -> Dict:
     return {"name": "average-cross", "asset": asset, "market": (markets or markets_of(asset))[0], "second_market": None,
             "timeframe": timeframe or ASSETS[asset]["timeframe"], "idea": "Buy when the short average rises above the long one.",
@@ -318,18 +333,7 @@ What makes a good idea
 - When the person has a goal, serve it. It never changes these rules.
 
 The rules of the code
-- signal_py defines generate(candles, params, position). It gets CLOSED candles, oldest first, each a dict with ts, open,
-  high, low, close, volume, and position is "long", "short" or "flat". It is called once per candle with the last
-  `lookback` candles.
-- It returns a dict: "action" is "long", "short", "flat" (leave) or "hold" (change nothing), with a short "reason".
-- EVERY long or short needs a "stop": a price below the close for a long, above it for a short. The stop and an
-  optional "target" are fixed when the trade opens. To leave earlier return "flat".
-- A pure function: the same candles give the same answer. No files, no network, no clock, no randomness, no
-  print, nothing kept between calls. Never change candles or params.
-- Return "hold" while there are too few candles, and guard against None, a flat price and a volume of 0.
-- sma, ema, rsi, atr, highest and lowest return a list as long as the input, None where there is no value yet.
-  closes, highs, lows and atr take candles; sma, ema, rsi, highest and lowest take numbers.
-- Read every setting from params, and use every one of them. Keep it quick: it runs thousands of times.
+{CODE_RULES}
 {f"- The functions your cards name, as they are called:{chr(10)}{helpers}{chr(10)}" if helpers else ""}
 What may be in the code. The app reads it first and refuses everything that is not on these lists
 {auto_gate.RULES}
@@ -570,18 +574,19 @@ def wrong_side(code: str, side: str) -> List[str]:
 
 
 def _look(draft: Dict, source: str, folder: Path) -> Dict:
-    """In the child: write the two files into ``folder``, load them and check the code."""
+    """In the child: write the two files into ``folder``, load them and check the code. With ``as_is`` the strategy.md is one of the
+    person's own, already read by the app, and is taken as it stands."""
     try:
         # parsed only: nothing of it is imported or run yet
         closed = auto_gate.problems(draft["signal_py"]) or wrong_side(draft["signal_py"], draft.get("side") or "both")
         if closed:
             return {"errors": closed}
         locked_code.mark(folder)                            # and from here on it runs in a locked process only
-        md = front(draft, source)
+        md = draft["strategy_md"] if draft.get("as_is") else front(draft, source)
         (folder / "strategy.md").write_text(md, encoding="utf-8")
         (folder / "signal.py").write_text(draft["signal_py"], encoding="utf-8")
         s = spec.load_strategy(folder)
-        if not all(_number(v) or isinstance(v, bool) for v in s.params.values()):
+        if not draft.get("as_is") and not all(_number(v) or isinstance(v, bool) for v in s.params.values()):
             raise DraftError(["params must be plain numbers."])
     except DraftError as e:
         return {"errors": e.problems}
@@ -736,6 +741,9 @@ def do_part(what: str, body: Dict) -> Dict:
         if what == "goal":
             return ai.set_goal(body.get("connection"), body.get("make_usd"), body["source"])
         return ai.house_work() if what == "house" else {"at": ai.make_view()["at"]}
+    if what == "second_build":
+        from . import second_build
+        return second_build.run_both(body)
     if what not in ("alike", "test"):
         raise ValueError(f"no such work: {plain(what, 40)}")
     from . import idea_judge as judge
