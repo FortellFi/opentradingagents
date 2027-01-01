@@ -77,7 +77,8 @@ def test_every_setting_that_counts_changes_the_id(make):
            "data": dict(extra="data: binance\n"), "risk": dict(extra="risk:\n  allow_short: false\n"),
            "universe": dict(extra="universe:\n  kind: basket\n  symbols: [ZEPH, NODE]\n"),
            "exits": dict(extra="exits:\n  time_limit: 9\n"), "inputs": dict(extra="inputs: [funding]\n"),
-           "event_pause": dict(extra="event_pause: true\n")}
+           "event_pause": dict(extra="event_pause: true\n"),
+           "news_phrase": dict(extra='news_phrase: "Apple Inc"\n')}
     assert set(one) == set(fingerprint.SETTINGS)
     ids = {k: fingerprint.of(make(**v)) for k, v in one.items()}
     assert base not in ids.values() and len(set(ids.values())) == len(ids)
@@ -97,6 +98,11 @@ def test_event_pause_counts_only_when_a_strategy_opts_in(make):
     on = fingerprint.of(make(extra="event_pause: true\n"))
     assert on != fingerprint.of(make())
     assert on != fingerprint.of(make(extra="event_pause:\n  before_hours: 2\n"))
+
+
+def test_other_news_words_are_another_version(make):
+    plain, apple = fingerprint.of(make()), fingerprint.of(make(extra='news_phrase: "Apple Inc"\n'))
+    assert apple != plain and apple != fingerprint.of(make(extra='news_phrase: "Apple pie"\n'))
 
 
 def test_every_strategy_field_is_part_of_the_id_or_says_why_not():
