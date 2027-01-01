@@ -5669,6 +5669,118 @@ a.dbtn.ghost{text-decoration:none}
   .ec-list li{grid-template-columns:1fr auto}
   .ec-list .ec-when{grid-column:1/-1;display:flex;gap:8px;align-items:baseline}
 }
+
+/* ── Two checks of an entry: After the entry (.ae-*), If you enter late (.le-*) ── */
+/* shared small word pill, tones match the rest of the page. ae words are short (nowrap pill); an
+   le verdict can be a short sentence, so it wraps inside a rounded label instead of forcing width */
+.ae-word,.le-word{display:inline-flex;align-items:center;font-size:11px;font-weight:700;padding:3px 10px;border-radius:999px;color:var(--text-2);background:var(--surface-3)}
+.ae-word{white-space:nowrap}
+.le-word{white-space:normal;border-radius:8px;line-height:1.35}
+.ae-word.sm{font-size:10.5px;padding:2px 8px;white-space:normal;border-radius:8px}
+.ae-word.good,.le-word.good{color:var(--up);background:var(--up-bg)}
+.ae-word.warn,.le-word.warn{color:var(--warn);background:var(--warn-bg)}
+.ae-word.bad,.le-word.bad{color:var(--down);background:var(--down-bg)}
+.ae-word.mut,.le-word.mut{color:var(--text-2);background:var(--surface-3)}
+/* the small segmented market control, shared by After the entry and If you enter late */
+.ae-seg{display:inline-flex;flex-wrap:wrap;gap:4px}
+.ae-segb{font:inherit;font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--text-2);cursor:pointer}
+.ae-segb.on{border-color:var(--accent);color:var(--text);background:var(--accent-bg)}
+.ae-segb:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.ae-two{display:flex;gap:14px;flex-wrap:wrap}
+.ae-side{flex:1 1 220px;min-width:0;border:1px solid var(--line);border-radius:10px;padding:11px 13px;background:var(--bg)}
+.ae-sideh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:600;color:var(--text);margin-bottom:6px}
+.ae-sideh .itip{margin-left:auto}
+.ae-says{margin:0 0 8px;font-size:12.5px;color:var(--text-2);line-height:1.5}
+.ae-why{margin:0 0 8px;font-size:12.5px;color:var(--text-2);line-height:1.5}
+.ae-esec{margin-top:8px}
+.ae-esech{font-size:11px;font-weight:600;color:var(--text-3);margin:0 0 4px}
+.ae-rows{display:flex;flex-direction:column;gap:4px}
+.ae-r{display:flex;align-items:baseline;gap:8px;font-size:12.5px}
+.ae-rl{color:var(--text-2);min-width:96px}
+.ae-rv{font-weight:650;color:var(--text);font-variant-numeric:tabular-nums}
+.ae-rv.good{color:var(--up)}.ae-rv.bad{color:var(--down)}
+.ae-rany{font-size:11px;color:var(--text-3);margin-left:auto;white-space:nowrap}
+.ae-count{margin-top:8px}
+.ae-note,.le-note{margin:10px 0 0;font-size:11.5px;line-height:1.5}
+.ae-catch{margin:10px 0 0;font-size:12px;padding:7px 11px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;background:var(--accent-bg)}
+.ae-empty,.le-empty{font-size:12.5px;color:var(--text-2);line-height:1.5}
+.ae-entries{margin-top:12px}
+.ae-entries>summary{font-size:12px;color:var(--accent);cursor:pointer;padding:4px 0}
+/* one line for each entry, its numbers in the same columns; a long list scrolls in its own box */
+.ae-elist{max-height:300px;overflow-y:auto}
+.ae-erow{display:grid;grid-template-columns:minmax(0,170px) 70px 70px 70px;gap:2px 12px;padding:6px 0;border-top:1px solid var(--line);font-size:12px}
+.ae-erow.ae-eh{border-top:0;padding:0 0 5px;font-size:11px;color:var(--text-3)}
+.ae-esym{font-weight:600;color:var(--text)}
+.ae-eside{font-weight:400;font-size:11px;color:var(--text-3)}
+.ae-ecv{text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+.ae-eh .ae-ecv{color:inherit}
+.ae-est{grid-column:1/-1;font-size:11px}
+.ae-ecap{margin:6px 0 0;font-size:11px}
+/* the overview table over every strategy */
+/* columns size to their content; the name column takes the slack, so the numbers sit close together
+   instead of spreading across the card. The word reads at the left, under its own heading. */
+.ae-ovtab{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:12px}
+.ae-ovtab .num{font-family:inherit}
+.ae-ovtab .ae-word{white-space:nowrap}
+.ae-ovtab th{text-align:right;font-size:11.5px;font-weight:600;color:var(--text-3);padding:4px 14px 4px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+.ae-ovtab th:first-child,.ae-ovtab th.ae-ovwordh{text-align:left}
+.ae-ovtab td{padding:6px 14px 6px 0;border-bottom:1px solid var(--line);vertical-align:middle;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.ae-ovtab td.ae-ovnm{text-align:left;width:100%;overflow:hidden;text-overflow:ellipsis}
+.ae-ovtab td.ae-ovword,.ae-ovtab th.ae-ovwordh{text-align:left;padding-right:0}
+.ae-ovsub{display:block;font-weight:400;font-size:10px;color:var(--text-3)}
+.ae-ovnm a{color:var(--accent);text-decoration:none}
+.ae-ovnm a:hover{text-decoration:underline}
+
+.le-mkts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+/* every row has the same columns, so the numbers line up whatever the length of the word; on a phone the numbers go under the delay */
+.le-tr{display:grid;grid-template-columns:150px 64px 64px 54px minmax(0,1fr);gap:4px 14px;align-items:center;padding:9px 0;border-top:1px solid var(--line);font-size:12.5px}
+.le-tr.le-th{padding:0 0 6px;border-top:0;font-size:11px;font-weight:600;color:var(--text-3)}
+.le-lbl{font-weight:600;color:var(--text)}
+.le-num{text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+.le-th .le-num{color:inherit}
+.le-num.good{color:var(--up)}.le-num.warn{color:var(--warn)}.le-num.bad{color:var(--down)}.le-num.mut{color:var(--text-2)}
+.le-k{display:none}
+.le-few .le-wc{grid-column:2/-1}
+.le-live{grid-column:1/-1;font-size:11.5px;color:var(--text-2);line-height:1.5}
+.le-cap{margin:8px 0 0;font-size:11px}
+.le-none{margin:0;line-height:1.5}
+.le-act{margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.le-stale{margin:0 0 10px;font-size:12px;padding:8px 12px;border-radius:8px;background:var(--warn-bg);border:1px solid color-mix(in srgb,var(--warn) 35%,var(--line))}
+.le-err{margin:0 0 10px;font-size:12.5px;color:var(--down);padding:8px 12px;border-radius:8px;background:var(--down-bg)}
+.le-running{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--text-2);line-height:1.5}
+.le-spin{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent) 30%,transparent);border-top-color:var(--accent);animation:le-rot .8s linear infinite}
+@keyframes le-rot{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.le-spin{animation:none}}
+
+.ae-ovcap{display:none}
+/* the overview table collapses to a stacked block per strategy on a phone, so it never scrolls sideways */
+@media (max-width:480px){
+  .ae-ovtab,.ae-ovtab caption,.ae-ovtab tbody,.ae-ovtab tr,.ae-ovtab td{display:block;width:auto}
+  .ae-ovtab thead{display:none}
+  .ae-ovcap{display:block;text-align:left;font-weight:700;color:var(--text);margin:4px 0 6px;font-size:13px}
+  .ae-ovtab + .ae-ovtab .ae-ovcap{margin-top:16px}
+  .ae-ovtab{table-layout:auto}
+  .ae-ovtab tr{padding:9px 0;border-bottom:1px solid var(--line)}
+  .ae-ovtab tr:last-child{border-bottom:0}
+  .ae-ovtab td{padding:2px 0;text-align:left;white-space:normal;border:0}
+  .ae-ovtab td.ae-ovnm{font-weight:600;margin-bottom:3px;text-overflow:clip}
+  .ae-ovtab td:not(.ae-ovnm){display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12px}
+  .ae-ovtab td:not(.ae-ovnm)::before{content:attr(data-th);color:var(--text-3);font-weight:400}
+}
+@media (max-width:430px){
+  .ae-erow{grid-template-columns:minmax(0,1fr) 58px 58px 58px;gap:2px 8px}
+  .ae-two{flex-direction:column;gap:10px}
+  .ae-side{flex:0 1 auto}
+  .ae-r{flex-wrap:wrap}
+  .ae-rl{min-width:84px}
+  .ae-rany{margin-left:0;flex-basis:100%;text-align:left;white-space:normal}
+  .le-tr{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .le-tr.le-th{display:none}
+  .le-lbl,.le-wc,.le-few .le-wc{grid-column:1/-1}
+  .le-num{text-align:left}
+  .le-k{display:block;font-size:10.5px;color:var(--text-3)}
+}
 </style>
 <script>
 /* Apply the saved sidebar choice before the first paint, so a collapsed rail never flashes open.

@@ -38,6 +38,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   an order button. Over a remote link the list is read only and the live price preview is off. The
   card is on Settings, Alerts. Symbols are also cleaned before they reach a cache file name
   (`state.safe_name`), so a watch cannot shape a cache path.
+- **After the entry** (`after-entry [strategy] [--symbol X] [--live|--paper]`, `GET /api/after-entry`): where was the price one
+  candle and one day after each entry, in dollars for each $1 risked? Compared with entering at any moment of the same market,
+  side and period, it tells a weak entry from a bad exit, or says that it cannot tell yet. Live and paper trades apart. Read in
+  the background, never by a trading loop.
+- **If you enter late** (`late-entry <strategy> --symbol X`, `GET` and `POST /api/late-entry`): the strategy's own test again with
+  the entry 5 and 15 minutes and one full candle late, over the very same trades and with the price limits a live entry has. It
+  says how much of the result is left. Also a fact in the sceptic check. Never recorded, never counted as a try. Both only
+  measure: no verdict, trade, size or setting changes. How often each answer is right on made-up markets is in
+  `tools/entry_check.json` (`tools/entry_check.py` makes it again).
 - **Which ideas pay off**: which kinds of ideas passed your tests, by kind, asset class and timeframe, and a suggestion
   of what kind to test next. It is a page of its own (`#ideaspay`), opened beside "How it works" of Auto ideas, on or off.
   Also `opentradingagents ideas` and `ideas next`, `GET /api/ideas` and `/api/ideas/next`. Each strategy counts once, by
@@ -693,6 +702,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   The app also says itself when the position check is late (three times its pace): a line on the page, an item
   under Alerts, a message to your alert channels when positions are open and it lasts two minutes, and
   `position_check` in `opentradingagents trading` (`dashboard/busy.py`). No trading rule is changed.
+- **A test on a market the strategy does not list is found again.** The sceptic check said "no run on this market" for a strategy
+  tested on a market that its own file does not name, although the test was on record. It now uses that market's own main run.
+  Its reruns are also charged the stop at the US open and the event pause of the run they repeat.
 - A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
 - The activity log check no longer says "edited" when nobody edited anything. When a program was paused while
   it held the log and others wrote more than 50 entries meanwhile, the check took its entry for a changed one.

@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, busy, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
-               fewtrades, fingerprint, first_run, floor_odds, ideas, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
+from . import (__version__, accounts, after_entry, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, busy, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+               fewtrades, fingerprint, first_run, floor_odds, ideas, inputs as inputs_mod, kept, late_entry, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, market_alerts, markets, nearby, news_sources, newsgate, odds, paper, paper_account, paper_group, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
                trader, universes, variants, versions, weights, whatif)
@@ -1125,7 +1125,7 @@ def _sceptic_facts(s, symbol: str, args) -> dict:
     cfg = state.load_config()
     rerun, why = None, "asked for none (--no-reruns)"
     if not getattr(args, "no_reruns", False):
-        run, _ = sceptic.main_run(state.read_runs(s.name), symbol, s.markets, s.timeframe)
+        run, _ = sceptic.main_run(state.read_runs(s.name), symbol, s.timeframe)
         if run is not None:
             try:
                 rerun, why = sceptic.make_rerun(s, run, cfg)
@@ -1757,6 +1757,25 @@ def cmd_live_check(args) -> None:
         _print({"overall": out.get("overall"), "pairs": pairs, "says": out["says"]})
     else:
         _print(out)
+
+
+def cmd_after_entry(args) -> None:
+    """Where the price went after each entry: a weak entry, or a bad exit? Live and paper apart. It reads the prices it still
+    needs first, unless --stored. It measures only."""
+    kinds = [k for k in after_entry.KINDS if getattr(args, k)] or list(after_entry.KINDS)
+    read = {} if args.stored else after_entry.refresh(cfg=state.load_config(), kinds=kinds, strategy=args.name, symbol=args.symbol, force=True)
+    out = after_entry.build(args.name, args.symbol, kinds, _account_arg(args.account or "current"))
+    if not args.name:       # every entry only for one strategy: the list over all of them is long
+        for k in kinds:
+            out[k].pop("entries")
+    notes = [read["stopped"]] if read.get("stopped") else []
+    notes += [f"Not read: {p}" for p in read.get("problems") or []]
+    _print({**out, **({"notes": notes} if notes else {})})
+
+
+def cmd_late_entry(args) -> None:
+    """The strategy's own test again with the entry late: how much of the result is left? Never recorded, never a try."""
+    _print(late_entry.for_strategy(args.name, args.symbol, max_seconds=args.max_seconds))
 
 
 def cmd_stages(args) -> None:
@@ -3413,6 +3432,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("name", nargs="?", help="the strategy to check; omit for a summary over all pairs")
     sp.add_argument("--symbol", help="only this market")
     sp.add_argument("--connection", help="only this connection")
+
+    sp = add("after-entry", cmd_after_entry, "where the price went one candle and one day after each entry: a weak entry or a bad exit? "
+                                             "Live and paper apart; it measures only")
+    sp.add_argument("name", nargs="?", help="only this strategy; omit for all together and each one")
+    sp.add_argument("--symbol", help="only this market")
+    sp.add_argument("--live", action="store_true", help="only live trades")
+    sp.add_argument("--paper", action="store_true", help="only paper trades")
+    sp.add_argument("--account", help="for live trades: current (default), all, an account key (a1) or label")
+    sp.add_argument("--stored", action="store_true", help="only what is stored already, without reading prices")
+    sp = add("late-entry", cmd_late_entry, "a strategy's test again with the entry 5 and 15 minutes or one candle late: how much of the "
+                                           "result is left? Never recorded and never counted as a try")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--max-seconds", dest="max_seconds", type=float, default=late_entry.MAX_SECONDS,
+                    help=f"time for the reruns (default {late_entry.MAX_SECONDS:g})")
 
     add("next", cmd_next, "where you are on the one path and the next thing to do")
 

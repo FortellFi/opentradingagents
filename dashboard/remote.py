@@ -151,6 +151,7 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/auto-ideas/read": "never",     # marks a locked code as read: saying so is the user's own, on the page
 
     "/api/screen": "never",
+    "/api/late-entry": "never",    # a test repeated with the entry late: long work on this computer, and it may read prices
     "/api/news-sources": "never",
     "/api/event-calendar/refresh": "never",
     "/api/event-pause": "never",
@@ -256,6 +257,8 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/paper-account": "view",  # paper accounts and groups, from their saved files only
     "/api/accounts": "view",       # short local keys and labels, never the venue's own account id
     "/api/live-check": "view",     # a report: live trades beside the same backtest
+    "/api/after-entry": "view",    # a report: where the price went after each entry, from local files
+    "/api/late-entry": "view",     # the last check of a late entry, from local files
     "/api/whatif": "view",         # a report: how refused signals would have ended, from local files
     "/api/test-plan": "view",      # the setting, local files only
     "/api/weights": "view",       # the setting and each strategy's weight, local files only
