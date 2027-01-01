@@ -786,6 +786,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- The "Finish setting up" window no longer looks stuck. It read the history of your test runs once for
+  every strategy, so on a long history it could sit on "Reading your account" for a long time. It now reads the
+  history once. While it loads it shows a small spinner (still, if you ask for less motion), no money line
+  until the answer is in (it used to say "practice money" even for a real or evaluation account), and after
+  about eight seconds a calm line that you can close the window. On an error it keeps the message and a
+  "Try again" button.
+- The runs list the Desk polls is much lighter. `GET /api/runs` with no strategy sends one row a run for
+  the whole history, and the equity curve is the bulk of it; on a long history that is megabytes on every
+  Desk load. The list now carries no trades and a small thinned curve (at most 48 points, always the first,
+  last, lowest and highest) in place of the full one, so each card's sparkline looks the same and draws from
+  the list with no extra request. It is built once and read again only when the file changed. A strategy's
+  own runs and a single run by number are unchanged: the full curve and the trades are still there.
 - The Venue menu now lists each venue once. Two accounts of the same venue used to make two rows that both read the same venue name. There is now one row per venue, with a
   quiet "2 accounts" when it holds more than one, and choosing it scopes the Desk to all of that venue's
   accounts. The accounts are told apart in the Account menu beside it, each with its connection and size
