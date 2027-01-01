@@ -318,7 +318,9 @@ Stops fill past their price in fast moves, so every stop counts `stop_overshoot_
 (default 20; 0 switches the allowance off; the CLI may only raise it, lowering is done in the dashboard). An open position with no stop refuses new entries.
 `$CLI trading` shows the numbers per connection under `floors`: `open_risk_usd`,
 `room_to_floor_usd`, `room_to_venue_usd` and `new_risk_allowed_usd`, the most one more entry
-may risk now. When entries keep being refused for room, say so plainly; your agent may suggest
+may risk now. There `open_risk_usd` is what the open trades lose from the price now to their stops,
+because the room already holds their open gains and losses; `open_risk_from_entry_usd` is the same
+trades from their entry prices, which the page shows as open risk. When entries keep being refused for room, say so plainly; your agent may suggest
 closing a position or a smaller risk per trade, never a looser floor.
 
 ### Optional entry pauses

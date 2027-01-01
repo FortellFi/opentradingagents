@@ -761,8 +761,14 @@ def _entry_for(strategy: str, symbol: str) -> Optional[Dict]:
 
 
 def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log: bool = True,
-             source: Optional[str] = None) -> Tuple[Dict, Optional[Dict]]:
+             source: Optional[str] = None, held: Tuple[str, ...] = ()) -> Tuple[Dict, Optional[Dict]]:
     """Backtest + current signal for one strategy x market. Returns (item, new_signal_or_None).
+
+    ``held``: the sides of real positions this strategy decides the exit of. The strategy is asked
+    with its simulated position, and that one can be flat while a real one is still open (stopped
+    out on other prices). Each such side gets a question of its own on the same candles, and the
+    answer (or the error) is in the item's ``held``. Not when the candle brings a fresh signal:
+    that one reaches the real position the usual way.
 
     A strategy with ``inputs:`` gets them here, through the same ``inputs.attach`` the
     backtest uses, in its live form: it never raises for a slow or failed read, and a value it
@@ -796,6 +802,13 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
     else:
         label = "Waiting"
     fresh = label.endswith("signal")
+    answers: Dict = {}
+    for side in held:
+        if not fresh and side != position:
+            try:
+                answers[side] = s.generate(candles[-s.lookback:], side)
+            except Exception as e:  # noqa: BLE001 - the card above stands; the caller says it and asks again
+                answers[side] = e
     new_signal = None
     if fresh and log:
         entry = {"strategy": s.name, "symbol": symbol, "timeframe": s.timeframe, "bar_ts": last["ts"],
@@ -816,6 +829,8 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
         "trades": [t for t in trades if t["exit_reason"] != "end"][-100:][::-1],
         "bars": bt["bars"], "from_ts": bt["from_ts"], "to_ts": bt["to_ts"],
     }
+    if answers:
+        item["held"] = answers
     if used_inputs:
         item["inputs"] = {n: {"value": last.get(n), "known_pct": round(100 - used_inputs[n]["missing_pct"], 1),
                               **({"read_error": used_inputs[n]["read_error"]}
@@ -969,6 +984,9 @@ class Live:
         self._dispatched: Dict[Tuple[str, str, str, str], int] = {}
         # position key -> the thread closing it for a missed exit, one at a time per position
         self._catchups: Dict[str, threading.Thread] = {}
+        # position key -> (the position, the candle) its strategy was last asked on with the side held
+        self._held_asked: Dict[str, Tuple] = {}
+        self._held_failed: Dict[str, Tuple] = {}   # the same, for a question that gave no answer
         self.trader = trader.Trader(cfg, publish=self.publish)
         self.accounts = live_accounts.LiveAccountReader(self.trader)
         self.live_positions: List[Dict] = []
@@ -1195,12 +1213,21 @@ class Live:
                 self._beside(a["strategy"], (source, symbol, timeframe))
                 continue
             done: Dict = {}
+            try:
+                asks = self._to_ask(p, candles, source, timeframe)
+            except Exception:  # noqa: BLE001 - a question more must never hold up the usual exits
+                traceback.print_exc()
+                asks = {}
+            answers: Dict = {}
 
             def run(s: spec.Strategy, log: bool) -> Dict:
                 k = s.fingerprint or id(s)
                 if k not in done:
+                    sides = tuple(sorted({side for side, _ in asks.get(k, {}).values()}))
                     try:
-                        item, new_sig = evaluate(s, symbol, candles, self.cfg, log=log, source=source)
+                        item, new_sig = evaluate(s, symbol, candles, self.cfg, log=log, source=source,
+                                                 **({"held": sides} if sides else {}))
+                        answers[k] = item.pop("held", {})   # for the engine, never for the page
                     except Exception as e:  # noqa: BLE001
                         item, new_sig = {"id": f"{s.name}:{symbol}", "strategy": s.name, "symbol": symbol,
                                          "timeframe": timeframe, "state": "Error", **certs.fields(e)}, None
@@ -1244,6 +1271,11 @@ class Live:
                     self._maybe_dispatch(s, a, item, candles, source, conns=exit_only, exits_only=True)
                 both = {**full, **exit_only}
                 self._catch_up_exits(s, a, item, candles, source, conns=both)
+                k = s.fingerprint or id(s)
+                try:
+                    self._held_exits(s, a, answers.get(k) or {}, asks.get(k) or {}, candles, source, both)
+                except Exception:  # noqa: BLE001 - the same
+                    traceback.print_exc()
                 self._manage_exits(s, a, candles, source, conns=both)
 
     #: how often a locked strategy that gave no answer is asked again for the same candle
@@ -1372,6 +1404,58 @@ class Live:
                 th = threading.Thread(target=self._run_catch_up, args=(key, pos, sim, why), daemon=True)
                 self._catchups[key] = th
             th.start()
+
+    def _to_ask(self, p: Dict, candles: List[dict], source: str, timeframe: str) -> Dict:
+        """The real positions whose strategy may have to be asked with the side really held, per
+        version: {version: {connection: (side, mark)}}. Once per position and closed candle, and
+        never on a candle that had closed when the position opened."""
+        out: Dict = {}
+        last = candles[-1]["ts"]
+        for c in p["conns"]:
+            s, pos = c["strategy"], c.get("position")
+            if s is None or not pos or s.timeframe != timeframe or \
+                    source_for_conn(s, c["connection"], self.cfg) != source:
+                continue
+            if pos.get("provisional") or pos.get("pending_close") \
+                    or pos.get("side") not in ("long", "short") \
+                    or (pos.get("timeframe") and pos["timeframe"] != timeframe) \
+                    or not trader.opened_before_close(pos, last, data.timeframe_ms(timeframe)):
+                continue
+            mark = (pos.get("order_id"), pos.get("opened_at"), last)
+            if self._held_asked.get(f"{c['connection']}:{pos['symbol']}") != mark:
+                out.setdefault(s.fingerprint or id(s), {})[c["connection"]] = (pos["side"], mark)
+        return out
+
+    def _held_exits(self, s: spec.Strategy, entry: Dict, answers: Dict, asks: Dict, candles: List[dict],
+                    source: str, conns: Dict) -> None:
+        """Act on what the strategy answered for the side really held (``evaluate``'s ``held``): a
+        flat, or a turn to the other side, closes that position through the usual exit path. It
+        opens nothing, and a position the catch-up is closing now is left to it."""
+        last = candles[-1]
+        for conn, (side, mark) in asks.items():
+            if conn not in conns or side not in answers:
+                continue   # not asked: the simulation holds the same side, or the candle brought a signal
+            key, got = f"{conn}:{entry['symbol']}", answers[side]
+            if isinstance(got, Exception):   # asked again with the next look at this candle
+                if self._held_failed.get(key) != mark:
+                    self._held_failed[key] = mark
+                    self.publish("trade", trader._journal(
+                        "failed", connection=conn, strategy=s.name, symbol=entry["symbol"], action="exits",
+                        error=f"the strategy gave no answer for the open {side} position ({got}); it is asked "
+                              f"again, and its stop stays at the venue"))
+                continue
+            self._held_asked[key] = mark
+            running = self._catchups.get(key)
+            if got["action"] not in ("long", "short", "flat") or got["action"] == side \
+                    or (running is not None and running.is_alive()):
+                continue
+            pos = self.trader.positions().get(key)
+            if not pos or (pos.get("order_id"), pos.get("opened_at")) != mark[:2]:
+                continue
+            self._dispatch(s, entry, {
+                "strategy": s.name, "symbol": entry["symbol"], "bar_ts": last["ts"], "action": "flat",
+                "price": last["close"], "stop": None, "target": None, "reason": got.get("reason")},
+                source, conns={conn: conns[conn]}, exits_only=True)
 
     def _run_catch_up(self, key: str, pos: Dict, sim: Dict, why: str) -> None:
         try:

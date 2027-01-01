@@ -487,6 +487,21 @@ class BaseAdapter:
         our own recorded stop/target, labelled as our record, not as read from the venue."""
         raise NotImplementedError
 
+    def open_mark(self, symbol: str, side: str) -> Optional[float]:
+        """The price the account values its open ``side`` position in ``symbol`` at, out of the same
+        account read ``balance`` was just answered from. Only for an adapter that keeps that read
+        and whose ``balance`` includes open P&L. NEVER a venue call. None (the default): no such
+        read is here now; the engine then uses the stricter of the figures it has."""
+        return None
+
+    def stop_fault(self, symbol: str, own: Dict) -> Optional[str]:
+        """Why the stop-loss listed on the market does not protect ``own`` (the engine's record: side,
+        entry, stop, initial_stop, qty), in words, or None: it does, none is listed, or the venue does
+        not say enough to tell. Only what the venue states plainly counts, a stop closer than meant is
+        no fault, and the venue's rounding is allowed for. Out of the account read already made, NEVER
+        another venue call. None (the default): not compared."""
+        return None
+
     def protection_active(self, symbol: str) -> Optional[bool]:
         """Whether a stop or target order of ours is still active at the venue for ``symbol``.
 

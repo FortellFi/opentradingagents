@@ -213,6 +213,19 @@ def _trade_changed(row: Dict, since: int) -> bool:
     return max(float(x or 0) for x in (row.get("since"), row.get("changed_at"), switched)) >= since
 
 
+def opened_before_close(pos: Dict, bar_ts: int, tf_ms: int) -> bool:
+    """Whether the candle ``bar_ts`` closed after ``pos`` opened, so an exit may be decided on it.
+    Both its open time and the candle its entry signal was made on must be older; without a
+    readable open time the answer is no."""
+    opened = pos.get("opened_at")
+    if not _finite(opened) or bar_ts + tf_ms <= opened * 1000:
+        return False
+    try:
+        return bar_ts > int(str(pos.get("signal") or "").split(":")[-2])
+    except (IndexError, ValueError):   # a position found at the venue has no signal on record
+        return True
+
+
 #: Journal fields that can hold text a venue sent back.
 _VENUE_TEXT = ("error", "reason", "reasons", "detail", "warnings", "message", "note", "account_loss_error")
 
@@ -854,13 +867,32 @@ class Trader:
         rows, torn = _journal_rows()
         return self._ctx_from(connection, self.account_state(connection, ad=ad), rows, torn)
 
+    def _room_risk(self, connection: Optional[str], held: Dict[str, Dict]) -> Dict:
+        """What the positions open on ``connection`` still take from its room (``risk.room_exposure``).
+        Call it right after ``account_state``: the price of each position is taken from the same
+        account read as the equity when the adapter keeps one (``open_mark``, never a venue call),
+        else from the last position check, which can only make the figure stricter."""
+        rows = []
+        for key, pos in held.items():
+            if pos.get("connection") != connection:
+                continue
+            mark = None
+            try:
+                mark = self.adapter(connection).open_mark(pos["symbol"], pos["side"])
+            except Exception:  # noqa: BLE001 - no price from that read: the last one seen, or the entry
+                pass
+            same = mark is not None
+            if not same:
+                mark = risk.mark_of(self._live.get(key))
+            rows.append((pos, mark, same))
+        return risk.room_exposure(rows)
+
     def _ctx_from(self, connection: Optional[str], acct: Dict, rows: List[Dict],
                   torn: List[Optional[int]]) -> Dict:
         today = self.today(rows, torn)
         hour = time.time() - 3600
-        held = list(self.positions().values())
-        # the floors are per account, so the room check counts this connection's stops only
-        mine = risk.exposure([p for p in held if p.get("connection") == connection])
+        book = self.positions()
+        held = list(book.values())
         return {"kill": self.kill_on(), "stop_entries": self.stop_entries_state(),
                 "open_positions": len(held), **risk.exposure(held),
                 # the account on this connection: held after it ended or changed (fail closed), and
@@ -872,8 +904,8 @@ class Trader:
                 "connection": connection, "now": time.time(), "journal_rows": rows, "journal_torn": torn,
                 # the user's event pause (events.py), read from its local file: never the network
                 "event_rule": events.load_rule()["rule"],
-                "account_open_risk_usd": mine["open_risk_usd"],
-                "account_open_risk_unmeasured": mine["open_risk_unmeasured"],
+                # the floors are per account, so the room check counts this connection's stops only
+                **self._room_risk(connection, book),
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
                 "account_loss_error": acct.get("account_loss_error"),
                 "floor_latched": self.floor_latches().get(connection) if connection else None,
@@ -1017,6 +1049,14 @@ class Trader:
         out = book_check.judge(look, order)
         return None if out["action"] == "none" else out
 
+    @staticmethod
+    def _leaves(sig: Dict, pos: Optional[Dict]) -> bool:
+        """Whether ``sig`` says to leave ``pos``: an exit, or an entry to the other side, of the
+        strategy that holds it."""
+        if not pos or pos.get("strategy") != sig["strategy"]:
+            return False
+        return sig["action"] == "exit" or signals.side(sig) not in (None, pos.get("side"))
+
     def _handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict,
                        _retry: Optional[Dict] = None, before_entry: bool = False) -> Optional[Dict]:
         """``handle_signal`` under the lock. ``before_entry``: do all that comes before the entry (a
@@ -1025,19 +1065,23 @@ class Trader:
         if not settings or not settings.get("connection"):
             return None
         self._refresh_config()  # size and check against the limits on disk right now
+        leaves = self._leaves(sig, self.positions().get(f"{settings['connection']}:{sig['symbol']}"))
+        no_entry = None   # why only the way out of this signal may be taken
         if settings.get("mode", "off") == "off":
             # Off means stop TRADING, not abandon a trade. An exit for a position this engine
             # opened still goes through, because the alternative is a live position whose
-            # strategy has decided to leave and cannot - left to its stop-loss alone.
-            held = self.positions().get(f"{settings['connection']}:{sig['symbol']}")
-            if not (sig["action"] == "exit" and held and held["strategy"] == sig["strategy"]):
+            # strategy has decided to leave and cannot - left to its stop-loss alone. A turn to
+            # the other side is such an exit too: it closes, and opens nothing.
+            if not leaves:
                 return None
+            no_entry = "it is set to Off, so nothing new was opened"
         if time.time() > sig["expires_at"]:
             # An exit never expires for a position this app holds for that strategy: a late
-            # exit still beats a position its strategy has left. Entries expire as before.
-            held = self.positions().get(f"{settings['connection']}:{sig['symbol']}")
-            if not (sig["action"] == "exit" and held and held["strategy"] == sig["strategy"]):
+            # exit still beats a position its strategy has left. Entries expire as before. A
+            # retry only ever opens, so an expired one is over.
+            if not leaves or (_retry is not None and sig["action"] != "exit"):
                 return _journal("skipped", signal=sig["id"], reason="signal expired before it could be traded")
+            no_entry = no_entry or "the signal came too late to open a new trade"
         with self.lock:
             key = f"{settings['connection']}:{sig['symbol']}"
             pos = self.positions().get(key)
@@ -1056,6 +1100,11 @@ class Trader:
                 if pos and pos["strategy"] == sig["strategy"]:
                     return self._close(key, "exit signal", timing=exit_tmg)
                 return None
+            if no_entry:
+                if not self._leaves(sig, pos):   # closed meanwhile
+                    return None
+                return self._close(key, f"exit signal (the strategy turned {signals.side(sig)}; {no_entry})",
+                                   timing=exit_tmg)
             want = signals.side(sig)
             if want == "short" and not strategy_risk.get("allow_short", True):
                 # As in the backtest: a short this strategy may not take means "flat". It closes
@@ -1372,10 +1421,8 @@ class Trader:
         and the hard ceilings a size above the usual one may never pass, ``{words: usd}``.
         ``most_usd`` is what the caps on the position's value leave."""
         lim = risk.with_account_floor(self.cfg["limits"], accounts.floor_for(connection))
-        held = list(self.positions().values())
-        mine = risk.exposure([p for p in held if p.get("connection") == connection])
-        ctx = {**self.account_state(connection, ad=ad), "account_open_risk_usd": mine["open_risk_usd"],
-               "account_open_risk_unmeasured": mine["open_risk_unmeasured"]}
+        book = self.positions()
+        ctx = {**self.account_state(connection, ad=ad), **self._room_risk(connection, book)}
         caps = {"your max risk per trade": lim.get("max_risk_per_trade_usd"), "your position size limits": most_usd}
         try:
             over = risk.validate_limit("stop_overshoot_pct", lim.get("stop_overshoot_pct", risk.STOP_OVERSHOOT_PCT))
@@ -1385,7 +1432,7 @@ class Trader:
         except ValueError:   # the entry check refuses and says why; nothing goes above the usual size
             caps["the room left before your loss limit"] = 0.0
         if lim.get("max_open_risk_usd") is not None:
-            total = risk.exposure(held)
+            total = risk.exposure(book.values())
             caps["your max open risk"] = 0.0 if total["open_risk_unmeasured"] or not _finite(lim["max_open_risk_usd"]) \
                 else max(0.0, lim["max_open_risk_usd"] - total["open_risk_usd"])
         # a ceiling that is not known holds the size at the usual one
@@ -2018,15 +2065,21 @@ class Trader:
             if _finite(qty) and qty > 0:
                 rec["qty"] = float(qty)
             self._save_positions(p)
+        fault = None
         try:
-            protected = self.adapter(pos["connection"]).protection_active(pos["symbol"])
+            ad = self.adapter(pos["connection"])
+            protected = ad.protection_active(pos["symbol"])
+            fault = ad.stop_fault(pos["symbol"], rec) if protected else None
         except Exception:  # noqa: BLE001 - only a hint for the message below
             protected = None
+        if fault:   # a stop that does not protect it is no stop
+            protected = False
         self.publish("trade", _journal(
             "open_confirmed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
             side=rec["side"], qty=rec["qty"], entry=rec["entry"], signal=pos.get("signal"), stop_seen=protected,
             message=f"The {rec['side']} {pos['symbol']} whose fill was unknown is open at the venue."
-                    + (" No stop-loss of it was found there: check it on the venue." if protected is False else "")))
+                    + (f" The stop-loss there is not the one that was set: {fault}. Check it on the venue." if fault else
+                       " No stop-loss of it was found there: check it on the venue." if protected is False else "")))
         return rec
 
     def _drop_provisional(self, key: str, pos: Dict, why: str) -> Optional[Dict]:
@@ -3657,12 +3710,10 @@ class Trader:
             over = risk.validate_limit("stop_overshoot_pct", lim.get("stop_overshoot_pct", risk.STOP_OVERSHOOT_PCT))
         except ValueError:
             over = None  # the entry check refuses and says why; here the allowance is unknown
-        held = list(self.positions().values())
+        held = self.positions()
         for name in self.connections():
             st = self.account_state(name)
-            mine = risk.exposure([p for p in held if p.get("connection") == name])
-            ctx = {**st, "account_open_risk_usd": mine["open_risk_usd"],
-                   "account_open_risk_unmeasured": mine["open_risk_unmeasured"]}
+            ctx = {**st, **self._room_risk(name, held)}
             own = risk.with_account_floor(lim, accounts.floor_for(name))   # tighter only
             out[name] = {**st, "max_total_loss_usd": own.get("max_total_loss_usd"),
                          "account": accounts.key_for(name), "account_block": accounts.entry_block(name),

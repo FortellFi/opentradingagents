@@ -24,6 +24,7 @@ from dashboard import ratelimit
 from dashboard.adapters import (AdapterError, BaseAdapter, NoFillError, UnknownOrderError, before_send,
                                 clean_orders, not_placed, orders)
 from dashboard.adapters.orders import PREFIX
+from dashboard.risk import mark_of
 
 BASE = "https://api.fortell.finance/v1/agent"
 #: One back-off record is shared with the data provider (``providers/fortell.py``) under
@@ -612,6 +613,27 @@ class Adapter(BaseAdapter):
                 "liquidation": _num(row, "autoClosePriceUsd"),
                 "unrealized_pnl": _num(row, "unrealizedPnlUsd", "pnlUsd", default=0.0)}
 
+    def open_mark(self, symbol: str, side: str) -> Optional[float]:
+        """From the kept account read only, while ``balance`` would still be answered from it. The
+        row gives the position's value now (``sizeUsd``) and its open P&L, so its size is its value
+        at entry over the entry price, and the price now is its value over that size."""
+        acct = self._account_cache
+        if acct is None or time.time() - self._account_at > self.ACCOUNT_TTL:
+            return None
+        mid, rows = market_id(symbol), acct.get("positions")
+        found = [p for p in rows if isinstance(p, dict) and p.get("marketId") == mid] if isinstance(rows, list) else []
+        if len(found) != 1 or str(found[0].get("side", "")).lower() != side:
+            return None
+        row, d = found[0], 1 if side == "long" else -1
+        entry, pnl = _num(row, "entryUsd", "entryPriceUsd", "entry"), _num(row, "unrealizedPnlUsd", "pnlUsd")
+        qty, value = _num(row, "baseQty", "qty", "sizeBase"), _num(row, "sizeUsd", "notionalUsd")
+        if not entry or entry <= 0 or pnl is None:
+            return None
+        if not qty and value:
+            qty = (value - d * pnl) / entry
+        return mark_of({"side": side, "entry": entry, "qty": abs(qty) if qty else None, "unrealized_pnl": pnl})
+
+
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Fortell's own record of the deals that closed THIS APP'S ``side`` since ``since_ms``.
 
@@ -742,6 +764,13 @@ class Adapter(BaseAdapter):
             # the open is atomic, so a missing stop means Fortell did not take it: say so
             # rather than trust the reply's shape
             warnings.append("Fortell has no stop-loss on this position; its auto-close level still applies")
+        try:
+            fault = self.stop_fault(symbol, {"side": side, "entry": price, "stop": stop, "qty": min(abs(filled), qty)})
+        except Exception:  # noqa: BLE001 - the fill is real: never lose it over a comparison
+            fault = None
+        if fault:
+            warnings.append(f"the stop-loss on this position is not the one that was sent: {fault}. "
+                            f"Check it on Fortell; its auto-close level still applies")
         return {"order_id": res.get("orderId") or res.get("tradeId") or body["clientOrderId"],
                 "price": price, "qty": abs(filled),
                 "stop_order_id": res.get("stopLossOrderId") or "fortell-attached",
@@ -769,6 +798,55 @@ class Adapter(BaseAdapter):
             if o.get("marketId") == mid and o.get("kind") == kind and o.get("status") == "active":
                 return o
         return None
+
+    #: How far a stop may sit beyond the one meant: this share of the distance the trade was planned
+    #: with, and never less than the second number as a share of the price (a venue's price step).
+    STOP_OFF = (0.05, 0.0002)
+    #: The size a stop covers may differ this much from the position's (rounding, a size worked out
+    #: from a value in USD).
+    SIZE_OFF = 0.02
+
+    def stop_fault(self, symbol: str, own: Dict) -> Optional[str]:
+        """See BaseAdapter. From the kept account read only. Of the market's active stop rows, one
+        that is right is enough, and several may share the size. A row is wrong when its trigger is
+        further from the entry than meant, when it is a closer one the price is already past (then it is
+        no stop for this side), or when it buys for a long or sells for a short. Fortell's docs do not say
+        whether "long" and "short" on a row mean the position or the order, so those words decide nothing.
+        Fortell leaves most fields of a row empty; an empty one is never held against it. A row whose
+        status or kind is not known may be ours on its way: then nothing is a fault."""
+        rows = (self._account_cache or {}).get("stopAndTakeOrders")
+        side, stop, qty = own.get("side"), _num(own, "stop"), _num(own, "qty")
+        if not isinstance(rows, list) or side not in ("long", "short") or stop is None:
+            return None
+        mid, d = market_id(symbol), 1 if side == "long" else -1
+        entry, first = _num(own, "entry"), _num(own, "initial_stop", "stop")
+        mark = self.open_mark(symbol, side)
+        off = max(self.STOP_OFF[1] * stop, self.STOP_OFF[0] * abs(entry - first) if entry else 0.0)
+        wrong, covered, sized = None, 0.0, True
+        for o in rows:
+            if not isinstance(o, dict) or not isinstance(o.get("marketId"), str):
+                return None
+            if o["marketId"] != mid or str(o.get("status")).lower() in _DONE_STATUS:
+                continue
+            if o.get("status") != "active" or o.get("kind") not in ("stop_loss", "take_profit"):
+                return None
+            if o["kind"] != "stop_loss":
+                continue
+            at, size = _num(o, "triggerPrice", "triggerUsd"), _num(o, "sizeBase", "baseQty", "qty")
+            way = str(o.get("side") or "").lower()
+            if way == ("buy" if side == "long" else "sell"):
+                wrong = f"it would {way}, which does not close a {side}"
+            elif at is not None and (stop - at) * d > off:
+                wrong = f"it triggers at {at:g}, not at {stop:g}"
+            elif at is not None and mark is not None and (at - stop) * d > off and (at - mark) * d > off:
+                wrong = f"it triggers at {at:g}, which the price of {mark:g} is already past"
+            elif size is None or size <= 0:
+                sized = False   # right as far as it says, and no size given: it covers the position
+            else:
+                covered += abs(size)
+        if not sized or (covered and (qty is None or covered >= qty * (1 - self.SIZE_OFF))):
+            return None
+        return f"it covers {covered:g} of {qty:g}" if covered else wrong
 
     def _resting_orders(self, symbol: str) -> Optional[list]:
         """The stop and take-profit orders Fortell lists for this market, read from the SAME cached

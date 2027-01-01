@@ -815,6 +815,22 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the stream and everything began again, at full processor use. The stream is read at once now, missed candles are read
   beside it, and only a market with a new closed candle or an open position is worked out again. A closed candle is never
   decided on while candles before it are missing.
+- **A stop-loss at Fortell that is not the one that was set is no longer taken for it.** After an entry any stop on the market
+  counted. Now its trigger, its side and the size it covers are compared, out of the same account read. One that triggers
+  further away, would not close this side or covers only a part is said like a missing stop. A closer stop is fine, and
+  what Fortell leaves empty is never held against it.
+- **A strategy set to Off still leaves its open trade when it turns to the other side.** Only a plain exit got through
+  before, so a reversal left the trade open. The same for a reversal that comes too late to open a new trade. It closes
+  the trade and opens nothing.
+- **A strategy's exit reaches a trade that outlived its simulated one.** A strategy was asked what to do with the position of
+  its simulation. When the simulation was stopped out on its own prices and the real trade was not, it was told it held
+  nothing and its exit never came. It is now asked once per closed candle with the side really held, and only a way out is
+  taken from the answer. Nothing opens because of it.
+- **An open gain that a stop can still give back now counts as risk.** The room before your loss limit comes from the
+  account's value, which already holds open gains and losses, but an open trade was counted from its entry to its stop. A
+  trade with $0.70 at risk and a $2.00 open gain can give back $2.70 and counted as $0.70, and an open loss counted twice
+  in part. The entry check now counts from the price now, with no extra call to the venue. Open risk on the page and your
+  own max open risk keep the figure from the entry.
 - **An overloaded computer could stop the position check.** Every page request worked out the whole state on its
   own, part of it while holding a lock the trading loops need, and read the whole backtest history each time.
   With a dozen requests at once the open positions went unchecked for 16 minutes. Now the state and the other
