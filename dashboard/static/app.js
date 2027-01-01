@@ -32,6 +32,7 @@ export function writeHash(){
   const h = S.view === "overview" ? "#overview"
           : S.view === "agents" ? "#agents"
           : S.view === "activity" ? `#activity${DV.apSel ? "/row/" + encodeURIComponent(DV.apSel) : ""}`
+          : S.view === "ideaspay" ? "#ideaspay"
           : S.view === "whatif" ? `#whatif${WI.rule ? "/" + encodeURIComponent(WI.rule) : ""}`
           : S.view === "desk" ? `#desk${det}`
           : S.view === "positions" ? `#positions${DV.posTab && DV.posTab !== "open" ? "/" + encodeURIComponent(DV.posTab) : ""}`
@@ -73,6 +74,7 @@ export function readHash(){
   else if (parts[0] === "activity"){ S.view = "activity"; DV.apSel = (parts[1] === "row" && parts[2]) ? parts[2] : null; }
   // #whatif, or #whatif/<rule>: the What-if page, with an optional rule filter carried in the URL
   // so a direct link, a reload and the Back button all land on the same filtered view.
+  else if (parts[0] === "ideaspay"){ S.view = "ideaspay"; }   // "Which ideas pay off", opened from Auto ideas on the Desk
   else if (parts[0] === "whatif"){ S.view = "whatif"; WI.rule = parts[1] ? parts[1] : null; }
   else if (parts[0] === "agents" || parts[0] === "claude"){ S.view = "agents"; }   // #claude kept as an alias
   else if (parts[0] === "profile"){ S.view = "profile"; }

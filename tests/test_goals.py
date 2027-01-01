@@ -89,6 +89,17 @@ def test_unknown_connection_and_unread_account(home, monkeypatch):
         goals.set_target("demo-exchange", 500, "cli")
 
 
+def test_a_new_idea_is_judged_on_the_account_as_it_was_on_its_first_day(home):
+    """An account near its limit must not turn every idea away: each needs months on paper first."""
+    now = {"make_usd": 100.0, "lose_usd": 50.0, "made_usd": -42.0, "left_to_make": 142.0, "left_to_lose": 8.0, "risk_usd": 7.0}
+    got = goals.from_the_start(now)
+    assert (got["left_to_lose"], got["left_to_make"], got["made_usd"], got["left_now"]) == (50.0, 100.0, 0.0, 8.0)
+    assert now["left_to_lose"] == 8.0 and got["risk_usd"] == 7.0           # what the pages show stays as it is
+    assert goals.from_the_start(got) is got                                 # twice changes nothing
+    for unknown in ({**now, "lose_usd": None}, {**now, "left_to_lose": None}):
+        assert goals.from_the_start(unknown) is unknown
+
+
 def test_a_broken_file_is_said_and_never_overwritten(home):
     (home / goals.FILE).write_text('{"targets": {"a1"')
     assert "cannot be read" in goals.read()["error"]

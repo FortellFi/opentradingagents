@@ -2107,10 +2107,11 @@ function recentRefusal(strategy, symbol){
 /* The reasons a journal row carries: the `reasons` list, or an older single reason/error. */
 const reasonsOf = e => Array.isArray(e && e.reasons) ? e.reasons : (e && e.reason ? [e.reason] : (e && e.error ? [e.error] : []));
 /* Some refusals are not a strategy fault, only a calm skip: the book is full, the market is already
-   held by another strategy, or your own late signal setting skipped it. Returns {kind} with the detail, else null for a real problem
+   held by another strategy, your own late signal setting skipped it, or it was checked too late. Returns {kind} with the detail, else null for a real problem
    (margin, a wrong-side stop, an exchange fault) that does deserve attention. */
 function calmSkip(e){
   if (e.late_signal) return {kind: "late"};
+  if (e.delayed_signal) return {kind: "delayed"};
   const raw = reasonsOf(e)[0] || "", txt = raw.toLowerCase();
   if (/already open|position limit|max[_ ]?open|slots?\s+in\s+use/.test(txt)){
     const m = txt.match(/your max is (\d+)/) || txt.match(/(\d+)\s+of\s+(\d+)/) || txt.match(/(\d+)\s+positions?/);
@@ -2125,6 +2126,7 @@ function skipReason(e, skip){
   if (skip.kind === "full") return `all ${skip.cap || "available"} slots in use`;
   if (skip.kind === "held") return `${shortSym(skip.symbol || "")} held by ${skip.by}`;
   if (skip.kind === "late") return "missed while the app was off";
+  if (skip.kind === "delayed") return "checked too late, the price may be old";
   return "skipped";
 }
 const EV_WORD = {signal: "Signal", fill: "Fill", close: "Close", skipped: "Skipped", refused: "Refused", risk: "Risk", claude: "Agent", news: "News check"};
