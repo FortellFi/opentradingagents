@@ -487,6 +487,13 @@ class BaseAdapter:
         our own recorded stop/target, labelled as our record, not as read from the venue."""
         raise NotImplementedError
 
+    def open_mark(self, symbol: str, side: str) -> Optional[float]:
+        """The price the account values its open ``side`` position in ``symbol`` at, out of the same
+        account read ``balance`` was just answered from. Only for an adapter that keeps that read
+        and whose ``balance`` includes open P&L. NEVER a venue call. None (the default): no such
+        read is here now; the engine then uses the stricter of the figures it has."""
+        return None
+
     def protection_active(self, symbol: str) -> Optional[bool]:
         """Whether a stop or target order of ours is still active at the venue for ``symbol``.
 

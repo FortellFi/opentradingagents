@@ -786,6 +786,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **An open gain that a stop can still give back now counts as risk.** The room before your loss limit comes from the
+  account's value, which already holds open gains and losses, but an open trade was counted from its entry to its stop. A
+  trade with $0.70 at risk and a $2.00 open gain can give back $2.70 and counted as $0.70, and an open loss counted twice
+  in part. The entry check now counts from the price now, with no extra call to the venue. Open risk on the page and your
+  own max open risk keep the figure from the entry.
 - **An overloaded computer could stop the position check.** Every page request worked out the whole state on its
   own, part of it while holding a lock the trading loops need, and read the whole backtest history each time.
   With a dozen requests at once the open positions went unchecked for 16 minutes. Now the state and the other

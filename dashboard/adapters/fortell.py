@@ -24,6 +24,7 @@ from dashboard import ratelimit
 from dashboard.adapters import (AdapterError, BaseAdapter, NoFillError, UnknownOrderError, before_send,
                                 clean_orders, not_placed, orders)
 from dashboard.adapters.orders import PREFIX
+from dashboard.risk import mark_of
 
 BASE = "https://api.fortell.finance/v1/agent"
 #: One back-off record is shared with the data provider (``providers/fortell.py``) under
@@ -611,6 +612,27 @@ class Adapter(BaseAdapter):
         return {"side": str(row.get("side", "")).lower(), "qty": abs(qty), "entry": entry,
                 "liquidation": _num(row, "autoClosePriceUsd"),
                 "unrealized_pnl": _num(row, "unrealizedPnlUsd", "pnlUsd", default=0.0)}
+
+    def open_mark(self, symbol: str, side: str) -> Optional[float]:
+        """From the kept account read only, while ``balance`` would still be answered from it. The
+        row gives the position's value now (``sizeUsd``) and its open P&L, so its size is its value
+        at entry over the entry price, and the price now is its value over that size."""
+        acct = self._account_cache
+        if acct is None or time.time() - self._account_at > self.ACCOUNT_TTL:
+            return None
+        mid, rows = market_id(symbol), acct.get("positions")
+        found = [p for p in rows if isinstance(p, dict) and p.get("marketId") == mid] if isinstance(rows, list) else []
+        if len(found) != 1 or str(found[0].get("side", "")).lower() != side:
+            return None
+        row, d = found[0], 1 if side == "long" else -1
+        entry, pnl = _num(row, "entryUsd", "entryPriceUsd", "entry"), _num(row, "unrealizedPnlUsd", "pnlUsd")
+        qty, value = _num(row, "baseQty", "qty", "sizeBase"), _num(row, "sizeUsd", "notionalUsd")
+        if not entry or entry <= 0 or pnl is None:
+            return None
+        if not qty and value:
+            qty = (value - d * pnl) / entry
+        return mark_of({"side": side, "entry": entry, "qty": abs(qty) if qty else None, "unrealized_pnl": pnl})
+
 
     def exit_fills(self, symbol: str, side: str, since_ms: int) -> Optional[Dict]:
         """Fortell's own record of the deals that closed THIS APP'S ``side`` since ``since_ms``.

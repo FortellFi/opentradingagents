@@ -165,17 +165,61 @@ def validate_limit(key: str, value):
     return int(value) if whole else float(value)
 
 
-def position_risk(pos: Dict) -> Optional[float]:
+def position_risk(pos: Dict, mark: Optional[float] = None) -> Optional[float]:
     """What one open position loses if its stop is hit: |entry - stop| x qty, never below zero
     (a stop already past the entry has locked in a gain). None when it has no stop to measure,
-    or when the venue refused its stop (``unprotected``): then nothing caps what it can lose."""
+    or when the venue refused its stop (``unprotected``): then nothing caps what it can lose.
+    With ``mark`` it is what the position loses from that price instead of from its entry."""
     try:
         if pos.get("stop") is None or pos.get("unprotected"):
             return None
         d = 1 if pos.get("side") == "long" else -1
-        return max(0.0, (float(pos["entry"]) - float(pos["stop"])) * d * float(pos["qty"]))
+        start = float(pos["entry"] if mark is None else mark)
+        return max(0.0, (start - float(pos["stop"])) * d * float(pos["qty"]))
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def mark_of(live: Optional[Dict]) -> Optional[float]:
+    """The price a venue's read of a position (``BaseAdapter.position``) valued it at, from its
+    entry, size and open P&L. None when one of them is not known. Of the whole position there, so
+    it is right for ours too when a part was added by hand."""
+    live = live or {}
+    entry, qty, pnl = (live.get(k) for k in ("entry", "qty", "unrealized_pnl"))
+    if not (_num_ok(entry) and _num_ok(qty) and _num_ok(pnl)) or entry <= 0 or qty <= 0 \
+            or live.get("side") not in ("long", "short"):
+        return None
+    mark = entry + pnl / qty * (1 if live["side"] == "long" else -1)
+    return mark if mark > 0 else None
+
+
+def room_exposure(positions) -> Dict:
+    """What the open positions of one account still take from its room, for ``loss_room``. The room
+    comes from the account's equity, which already holds each open gain and loss, so a position
+    counts from the price now to its stop: a gain it can give back counts, a loss already taken
+    does not count again. ``positions``: (position, mark, same_read) for each. With ``same_read``
+    the mark is from the read the equity came from. Any other mark may be older, and a venue may
+    leave open P&L out of its balance, so then the stricter of the two figures counts (from that
+    mark, or from the entry). Without a mark it is the figure from the entry.
+
+    ``account_open_risk_planned_usd`` is what ``stop_overshoot_pct`` is a share of: how late a stop
+    fills goes with the distance the trade was planned with, not with how far the price has moved."""
+    now, entry, planned, unmeasured = 0.0, 0.0, 0.0, []
+    for pos, mark, same_read in positions:
+        r = position_risk(pos)
+        if r is None:
+            unmeasured.append(pos.get("symbol") or "?")
+            continue
+        entry += r
+        if mark is None:
+            now, planned = now + r, planned + r
+            continue
+        m = position_risk(pos, mark)
+        now += m if same_read else max(r, m)
+        first = pos.get("initial_stop")
+        planned += abs(float(pos["entry"]) - float(first if _num_ok(first) else pos["stop"])) * float(pos["qty"])
+    return {"account_open_risk_usd": round(now, 2), "account_open_risk_unmeasured": unmeasured,
+            "account_open_risk_planned_usd": round(planned, 2), "account_open_risk_from_entry_usd": round(entry, 2)}
 
 
 def exposure(positions) -> Dict:
@@ -238,7 +282,9 @@ def loss_room(ctx: Dict, lim: Dict, overshoot_pct: Optional[float]) -> Dict:
       (known only when both are known);
     * the exchange's: ``venue_loss_room``, what it still allows before it closes the account.
 
-    Open risk is this connection's open positions only, because both floors are per account.
+    Open risk is this connection's open positions only, because both floors are per account. It is
+    counted from the price now (``room_exposure``) when the ctx says so; ``open_risk_from_entry_usd``
+    is then the figure from the entries, the one the page shows as open risk.
     Every stop, open or new, counts ``overshoot_pct`` worse than planned (None = the allowance
     is unknown, so nothing that uses it is worked out). Returns::
 
@@ -247,6 +293,7 @@ def loss_room(ctx: Dict, lim: Dict, overshoot_pct: Optional[float]) -> Dict:
          "room_usd", "room_binds": "floor" | "venue" | None,
          "new_risk_allowed_usd"}   # the most one more entry may risk to its stop now
     """
+    from_entry = ctx.get("account_open_risk_from_entry_usd")
     if "account_open_risk_usd" in ctx:
         open_risk = float(ctx.get("account_open_risk_usd") or 0.0)
         unmeasured = list(ctx.get("account_open_risk_unmeasured") or [])
@@ -260,15 +307,24 @@ def loss_room(ctx: Dict, lim: Dict, overshoot_pct: Optional[float]) -> Dict:
     known = [(r, w) for r, w in ((to_floor, "floor"), (to_venue, "venue")) if r is not None]
     room, binds = min(known, key=lambda x: x[0]) if known else (None, None)
     f = None if overshoot_pct is None else 1 + overshoot_pct / 100
-    with_allowance = None if f is None or unmeasured else open_risk * f
+    late = None if f is None else _late_fill(ctx, open_risk, overshoot_pct)
+    with_allowance = None if f is None or unmeasured else open_risk + late
     allowed = None
     if room is not None and with_allowance is not None:
-        allowed = max(0.0, room / f - open_risk)
+        allowed = max(0.0, (room - with_allowance) / f)
     rnd = lambda x: None if x is None else round(x, 2)  # noqa: E731
     return {"open_risk_usd": round(open_risk, 2), "open_risk_unmeasured": unmeasured,
             "stop_overshoot_pct": overshoot_pct, "open_risk_with_allowance_usd": rnd(with_allowance),
             "room_to_floor_usd": rnd(to_floor), "room_to_venue_usd": rnd(to_venue),
-            "room_usd": rnd(room), "room_binds": binds, "new_risk_allowed_usd": rnd(allowed)}
+            "room_usd": rnd(room), "room_binds": binds, "new_risk_allowed_usd": rnd(allowed),
+            **({} if from_entry is None else {"open_risk_from_entry_usd": round(float(from_entry), 2)})}
+
+
+def _late_fill(ctx: Dict, open_risk: float, overshoot_pct: float) -> float:
+    """What the open stops may lose on top by filling late: ``overshoot_pct`` of the risk they were
+    planned with (``room_exposure``), or of the open risk itself when that is not given."""
+    planned = ctx.get("account_open_risk_planned_usd") if "account_open_risk_usd" in ctx else None
+    return (open_risk if planned is None else float(planned)) * overshoot_pct / 100
 
 
 def _room_checks(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
@@ -300,7 +356,7 @@ def _room_checks(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
     if venue is not None and new > venue:
         return []  # refused above: this trade alone risks more than the exchange allows
     open_risk, room, f = r["open_risk_usd"], r["room_usd"], 1 + over / 100
-    need = (open_risk + new) * f
+    need = open_risk + _late_fill(ctx, open_risk, over) + new * f
     if need <= room + 1e-9:
         return []
     said = (f"open trades could lose ${open_risk:,.2f} at their stops and this one ${new:,.2f} more"
@@ -310,7 +366,10 @@ def _room_checks(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
     elif open_risk > 0:
         said += f", ${need:,.2f} in all"
     left = f"only ${room:,.2f} is left" if room > 0 else "nothing is left"
-    return [f"{said}, but {left} {where}"]
+    gain = open_risk - r.get("open_risk_from_entry_usd", open_risk)
+    why = (f" (${gain:,.2f} of it is open gain the trades would give back; the money left counts it too)"
+           if gain >= 0.01 else "")
+    return [f"{said}, but {left} {where}{why}"]
 
 
 def _num_ok(x) -> bool:
@@ -323,7 +382,8 @@ def _num_ok(x) -> bool:
 _LIMIT_KEYS = ("max_notional_usd", "max_risk_per_trade_usd", "max_open_positions", "max_daily_loss_usd",
                "max_orders_per_hour")
 _ORDER_KEYS = ("qty", "price", "risk_usd")
-_CTX_KEYS = ("pnl_today", "account_loss", "venue_loss_room", "open_risk_usd", "account_open_risk_usd")
+_CTX_KEYS = ("pnl_today", "account_loss", "venue_loss_room", "open_risk_usd", "account_open_risk_usd",
+             "account_open_risk_planned_usd")
 
 
 def _unreadable(order: Dict, ctx: Dict, lim: Dict) -> List[str]:
@@ -374,7 +434,9 @@ def check(order: Dict, ctx: Dict, cfg: Dict) -> List[str]:
           "open_risk_usd": float,           # every open position's loss if its stop is hit
           "open_risk_unmeasured": [symbol], # open positions with no stop to measure
           "open_sides": {"long": int, "short": int},
-          "account_open_risk_usd": float,   # the same two, this connection's positions only
+          "account_open_risk_usd": float,   # this connection's positions only, from the price now
+          "account_open_risk_planned_usd": float,     # what the late-fill allowance is a share of
+          "account_open_risk_from_entry_usd": float,  # the same positions from their entries
           "account_open_risk_unmeasured": [symbol],
           "account_block": str | None,      # accounts.entry_block: why nothing new opens here
           "account_floor_usd": float | None,# the account's own loss floor (tightens only)

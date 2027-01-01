@@ -854,13 +854,32 @@ class Trader:
         rows, torn = _journal_rows()
         return self._ctx_from(connection, self.account_state(connection, ad=ad), rows, torn)
 
+    def _room_risk(self, connection: Optional[str], held: Dict[str, Dict]) -> Dict:
+        """What the positions open on ``connection`` still take from its room (``risk.room_exposure``).
+        Call it right after ``account_state``: the price of each position is taken from the same
+        account read as the equity when the adapter keeps one (``open_mark``, never a venue call),
+        else from the last position check, which can only make the figure stricter."""
+        rows = []
+        for key, pos in held.items():
+            if pos.get("connection") != connection:
+                continue
+            mark = None
+            try:
+                mark = self.adapter(connection).open_mark(pos["symbol"], pos["side"])
+            except Exception:  # noqa: BLE001 - no price from that read: the last one seen, or the entry
+                pass
+            same = mark is not None
+            if not same:
+                mark = risk.mark_of(self._live.get(key))
+            rows.append((pos, mark, same))
+        return risk.room_exposure(rows)
+
     def _ctx_from(self, connection: Optional[str], acct: Dict, rows: List[Dict],
                   torn: List[Optional[int]]) -> Dict:
         today = self.today(rows, torn)
         hour = time.time() - 3600
-        held = list(self.positions().values())
-        # the floors are per account, so the room check counts this connection's stops only
-        mine = risk.exposure([p for p in held if p.get("connection") == connection])
+        book = self.positions()
+        held = list(book.values())
         return {"kill": self.kill_on(), "stop_entries": self.stop_entries_state(),
                 "open_positions": len(held), **risk.exposure(held),
                 # the account on this connection: held after it ended or changed (fail closed), and
@@ -872,8 +891,8 @@ class Trader:
                 "connection": connection, "now": time.time(), "journal_rows": rows, "journal_torn": torn,
                 # the user's event pause (events.py), read from its local file: never the network
                 "event_rule": events.load_rule()["rule"],
-                "account_open_risk_usd": mine["open_risk_usd"],
-                "account_open_risk_unmeasured": mine["open_risk_unmeasured"],
+                # the floors are per account, so the room check counts this connection's stops only
+                **self._room_risk(connection, book),
                 "account_loss": acct.get("account_loss"), "venue_loss_room": acct.get("venue_loss_room"),
                 "account_loss_error": acct.get("account_loss_error"),
                 "floor_latched": self.floor_latches().get(connection) if connection else None,
@@ -1372,10 +1391,8 @@ class Trader:
         and the hard ceilings a size above the usual one may never pass, ``{words: usd}``.
         ``most_usd`` is what the caps on the position's value leave."""
         lim = risk.with_account_floor(self.cfg["limits"], accounts.floor_for(connection))
-        held = list(self.positions().values())
-        mine = risk.exposure([p for p in held if p.get("connection") == connection])
-        ctx = {**self.account_state(connection, ad=ad), "account_open_risk_usd": mine["open_risk_usd"],
-               "account_open_risk_unmeasured": mine["open_risk_unmeasured"]}
+        book = self.positions()
+        ctx = {**self.account_state(connection, ad=ad), **self._room_risk(connection, book)}
         caps = {"your max risk per trade": lim.get("max_risk_per_trade_usd"), "your position size limits": most_usd}
         try:
             over = risk.validate_limit("stop_overshoot_pct", lim.get("stop_overshoot_pct", risk.STOP_OVERSHOOT_PCT))
@@ -1385,7 +1402,7 @@ class Trader:
         except ValueError:   # the entry check refuses and says why; nothing goes above the usual size
             caps["the room left before your loss limit"] = 0.0
         if lim.get("max_open_risk_usd") is not None:
-            total = risk.exposure(held)
+            total = risk.exposure(book.values())
             caps["your max open risk"] = 0.0 if total["open_risk_unmeasured"] or not _finite(lim["max_open_risk_usd"]) \
                 else max(0.0, lim["max_open_risk_usd"] - total["open_risk_usd"])
         # a ceiling that is not known holds the size at the usual one
@@ -3657,12 +3674,10 @@ class Trader:
             over = risk.validate_limit("stop_overshoot_pct", lim.get("stop_overshoot_pct", risk.STOP_OVERSHOOT_PCT))
         except ValueError:
             over = None  # the entry check refuses and says why; here the allowance is unknown
-        held = list(self.positions().values())
+        held = self.positions()
         for name in self.connections():
             st = self.account_state(name)
-            mine = risk.exposure([p for p in held if p.get("connection") == name])
-            ctx = {**st, "account_open_risk_usd": mine["open_risk_usd"],
-                   "account_open_risk_unmeasured": mine["open_risk_unmeasured"]}
+            ctx = {**st, **self._room_risk(name, held)}
             own = risk.with_account_floor(lim, accounts.floor_for(name))   # tighter only
             out[name] = {**st, "max_total_loss_usd": own.get("max_total_loss_usd"),
                          "account": accounts.key_for(name), "account_block": accounts.entry_block(name),
