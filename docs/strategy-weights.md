@@ -22,6 +22,9 @@ done, slowly and within bounds. This page states the rule, then a test of whethe
 * **Your own cap.** A row can be held at or under a number of yours, whatever its results say.
 * **New entries only.** Every hard limit applies after the weight. A size under the venue's minimum is
   refused, never rounded up.
+* **With trade size while losing on too.** Both apply, the weight first: 80% of $94 is $75.20, and half of
+  that is $37.60. `bigger` never lifts a trade over its weight: a strategy at 100% or less stays there, and
+  only one you let go above 100% can be raised by both, up to every hard limit.
 
 Example: the usual risk is $10. A strategy has 32 live trades of this version averaging -0.20R and
 the group averages +0.05R. Shrunk is (32 x -0.20 + 20 x 0.05) / 52 = -0.10R, so the target is 79%.

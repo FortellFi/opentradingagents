@@ -200,7 +200,7 @@ def stored(symbol: str, timeframe: str, bars: int) -> List[dict]:
 # ------------------------------------------------------------------ disk cache (closed candles)
 
 def _cache_path(symbol: str, timeframe: str):
-    return state.home() / "cache" / f"fortell-{market_id(symbol)}-{timeframe}.csv"
+    return state.home() / "cache" / f"fortell-{state.safe_name(market_id(symbol))}-{timeframe}.csv"
 
 
 def _read_cache(path) -> List[dict]:

@@ -100,7 +100,24 @@ def funding_rows(rows: list) -> List[Tuple[int, float]]:
 
 
 def funding(symbol: str, start_ms: int, end_ms: int, timeout: float = 20.0) -> List[Tuple[int, float]]:
-    raw, cursor = [], start_ms - 17 * HOUR     # two settlements before start: one gives the other's period
+    return funding_rows(_funding_raw(symbol, start_ms - 17 * HOUR, end_ms, timeout))
+
+
+def settled_rows(rows: list) -> List[Tuple[int, float]]:
+    """Binance funding rows -> [(settled_ms, fraction of notional, longs pay)], as paid: the
+    rate of each settlement for its own period, never rescaled. Split out so tests can feed it."""
+    return sorted((int(r["fundingTime"]), float(r["fundingRate"])) for r in rows)
+
+
+def funding_settled(symbol: str, start_ms: int, end_ms: int, timeout: float = 20.0) -> List[Tuple[int, float]]:
+    """Every settlement of one USD-M perpetual in ``[start_ms, end_ms]``, as paid (see
+    ``settled_rows``). Binance charges ``position size x mark price x rate`` at each
+    ``fundingTime`` (every 8 h, 4 h or 1 h, per market)."""
+    return settled_rows(_funding_raw(symbol, start_ms, end_ms, timeout))
+
+
+def _funding_raw(symbol: str, start_ms: int, end_ms: int, timeout: float) -> list:
+    raw, cursor = [], start_ms
     while cursor <= end_ms:
         page = _get("/fapi/v1/fundingRate", {"symbol": symbol.upper(), "startTime": cursor,
                                               "endTime": end_ms, "limit": FUNDING_PAGE},
@@ -112,7 +129,7 @@ def funding(symbol: str, start_ms: int, end_ms: int, timeout: float = 20.0) -> L
         if nxt <= cursor:
             break
         cursor = nxt
-    return funding_rows(raw)
+    return raw
 
 
 def oi_rows(rows: list) -> List[Tuple[int, float]]:

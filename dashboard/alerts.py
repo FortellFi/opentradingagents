@@ -73,6 +73,7 @@ PING_EVERY = 300         # seconds between still-alive calls
 BEAT_FRESH = 180         # each engine loop must have finished a round this recently for a ping
 ENGINE_LOOPS = ("reconcile", "poll")
 SLEPT_AFTER = 60         # this long between two rounds of the worker: the computer was asleep
+POSITIONS_LATE_AFTER = 120  # open positions not checked for this long: an urgent message of its own
 STALL_ALERT_AFTER = 600  # the engine loops stuck this long: an urgent message (computer awake)
 VENUE_DOWN_AFTER = 600   # a venue whose positions cannot be read for this long: urgent
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
@@ -556,6 +557,7 @@ class Worker:
         self.window: Dict[str, List[float]] = {}   # channel -> when its last messages went
         self.started = time.time()
         self.ended: Optional[float] = None         # when the last round ended
+        self._positions_told = 0.0                 # the late position check already said: its last round
         self._told_not_saved: Optional[int] = None   # the full disk already said (kept.py)
         self.stop = threading.Event()
         self._dirty = True
@@ -655,6 +657,22 @@ class Worker:
             gone = self.st["queue"].pop(worst)
             self.ch(gone["ch"])["dropped"] = self.ch(gone["ch"]).get("dropped", 0) + 1
 
+    def enqueue_market(self, msg: Dict, conf: Dict) -> None:
+        """A "tell me when" price watch (market_alerts.py). It does not use the trade levels: it
+        goes only to channels that turned this kind on (``market``), each with its own switch, and
+        never when a channel is off. Same dedup as ``enqueue`` so a restart sends none twice."""
+        sent = set(self.st["sent"])
+        queued = {(q["ch"], q["id"]) for q in self.st["queue"]}
+        for name, c in conf["channels"].items():
+            if not c.get("on", True) or not c.get("market"):
+                continue
+            if msg["at"] < int(c.get("added_at") or 0):
+                continue
+            if f"{name}|{msg['id']}" in sent or (name, msg["id"]) in queued:
+                continue
+            self.st["queue"].append({**msg, "ch": name, "tries": 0, "next": 0})
+            self._dirty = True
+
     def gather(self, conf: Dict, now: float) -> None:
         rows_cache: List[List[Dict]] = []
 
@@ -672,6 +690,7 @@ class Worker:
                     self.enqueue(m, conf)
         self._venues(conf, now)
         self._engine(conf, now)
+        self._positions(conf, now)
         self._daily(conf, now, rows)
 
     def _venues(self, conf: Dict, now: float) -> None:
@@ -721,6 +740,29 @@ class Worker:
                               [f"A trading loop has not finished a round for {int((now - since) // 60)} min. "
                                "Check this computer."]), conf)
         self._dirty = True
+
+    def _positions(self, conf: Dict, now: float) -> None:
+        """The loop that checks the open positions is late: said well before the engine counts as stuck."""
+        last = max(_beats.get("reconcile", 0.0), self.started)
+        e = self.st["engine"]
+        if now - last < POSITIONS_LATE_AFTER:
+            if self._positions_told:
+                self._positions_told = 0.0
+                if not e.get("told"):     # else "Engine working again" says it
+                    self.enqueue(_msg(f"positions-ok:{int(now)}", now, "urgent", "positions_checked",
+                                      "Positions checked again", ["The position check is on time again."]), conf)
+            return
+        if self._positions_told or e.get("told"):
+            return
+        try:
+            held = bool(state.read_json("positions.json", {}))
+        except (OSError, ValueError):
+            held = True     # not known: said, rather than kept quiet
+        if held:
+            self._positions_told = last
+            self.enqueue(_msg(f"positions:{int(last)}", now, "urgent", "positions_late", "Position check is late",
+                              [f"Your open positions were last checked {int((now - last) // 60)} min ago. Stops placed "
+                               "at the exchange still work. This computer may be overloaded."]), conf)
 
     def _daily(self, conf: Dict, now: float, rows) -> None:
         m = _TIME.match(str(conf.get("daily_at") or ""))
@@ -1090,6 +1132,41 @@ def send_test(name: Optional[str] = None) -> Dict:
     return {"tests": out}
 
 
+# ------------------------------------------------------------------ "tell me when" price watches
+
+def market_channels() -> List[str]:
+    """The names of away channels that turned the "tell me when" kind on."""
+    return [n for n, c in _conf()["channels"].items() if c.get("on", True) and c.get("market")]
+
+
+def set_channel_market(name: str, on: bool, tags: Optional[Dict] = None) -> Dict:
+    """Turn the "tell me when" kind on or off for one away channel. Its own switch, kept apart
+    from the trade levels, and off by default so an existing channel is never changed by surprise."""
+    conf = _conf()
+    c = conf["channels"].get(name)
+    if not c:
+        raise AlertError("no channel by that name")
+    c["market"] = bool(on)
+    _save_conf(conf)
+    state.journal("alerts_channel", action="market_on" if on else "market_off", channel=name,
+                  **(tags or state.agent_tags()))
+    return status()
+
+
+def queue_market(mid: str, at: int, title: str, lines: List[str]) -> None:
+    """Hand a fired price watch to the away-alert worker, for the channels that turned this kind
+    on. A plain one-way message: no amounts, no account, no link, nothing that acts on trading.
+    With no such channel, or no worker, nothing is sent and the dashboard notice still stands."""
+    msg = _msg(f"market:{mid}:{int(at)}", at, "market", "market_alert",
+               data(title, 60), [data(ln, 160) for ln in (lines or [])])
+    w = start_if_needed()
+    if not w:
+        return
+    with _lock:
+        w.enqueue_market(msg, _conf())
+        w._dirty = True
+
+
 # ------------------------------------------------------------------ status (masked only)
 
 WHERE = "the dashboard: Connections > Away alerts"
@@ -1106,7 +1183,8 @@ def status() -> Dict:
         failing = bool(s.get("fails_in_row"))
         chans.append({"name": name, "service": c.get("service"), "service_name": SERVICES.get(c.get("service"), "?"),
                       "masked": c.get("masked"), "on": c.get("on", True), "levels": {**DEFAULT_LEVELS, **(c.get("levels") or {})},
-                      "amounts": bool(c.get("amounts")), "local_ok": bool(c.get("allow_local")),
+                      "amounts": bool(c.get("amounts")), "market": bool(c.get("market")),
+                      "local_ok": bool(c.get("allow_local")),
                       "last_sent": s.get("last_sent"), "last_failure": s.get("last_failure"),
                       "last_failure_at": s.get("last_failure_at"), "failing": failing,
                       "queued": sum(1 for q in st.get("queue") or [] if q.get("ch") == name),

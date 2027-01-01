@@ -588,7 +588,7 @@ def _runs() -> List[Dict]:
     hit = _runs_cache.get(str(path))
     if hit and hit[0] == sig:
         return hit[1]
-    runs = [{k: v for k, v in r.items() if k not in ("trades", "equity_curve")} for r in state.read_runs()]
+    runs = state.runs_light()
     _runs_cache[str(path)] = (sig, runs)
     return runs
 
@@ -900,7 +900,7 @@ def switch(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str]
         if enabled(cfg):
             r.pop("follows_files", None)
         if mode == "paper":
-            r["since"] = now
+            r.update(deployments.paper_start(s_new, symbol, now))
         deployments._save(items)
     cancelled = 0
     if mode == "live":
@@ -976,7 +976,7 @@ def set_lock(on: bool, confirmed: bool = False, tags: Optional[Dict] = None) -> 
                          "venue": d.get("venue"), "fingerprint": fp}
                     if d["mode"] == "paper":   # the old record was not all made by these rules
                         r.update(paper_record_from=d.get("since"), paper_record_to=now)
-                        d["since"] = now
+                        d.update(deployments.paper_start(s, d["symbol"], now))
                     relocked.append(r)
             d.pop("follows_files", None)
         deployments._save(items)
