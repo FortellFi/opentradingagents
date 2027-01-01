@@ -456,6 +456,14 @@ its age and the price then and now) or `skip` (nothing sent, and the journal say
 Auto; never an exit or a stop, and never past a limit. With the user's yes you may make it stricter
 (`$CLI late-signals --set ask`); making it looser is their step, on the dashboard page (Your profile).
 
+**A delayed signal.** The app was awake and the strategy already on when the candle closed, but the signal
+was checked too long after: more than 5 minutes on candles of 1h and longer, a tenth of the candle on shorter
+ones (3 minutes on 30m), never less than 2 minutes. That one entry is skipped for good, on Auto and on Ask
+("this signal was checked N min after its candle closed, so it may be old", `delayed_signal` in the journal).
+Other trades open as usual, and there is no setting for it. Never an exit, a stop or the close half of a
+reversal. A retry, an approval pressed later and a strategy switched on in the middle of a candle are not
+delayed. If it happens often, tell the user that the computer may be too busy or the price source too slow.
+
 **Liquidation before the stop.** With leverage the stop can sit beyond the liquidation price,
 and then the venue closes the position first. Every entry (signal, approval and missed-fill
 retry) is checked at the price then: it is **refused** when the exchange would liquidate it

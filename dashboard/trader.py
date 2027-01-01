@@ -206,6 +206,13 @@ def missed_exit(pos: Dict, strategy: str, symbol: str, timeframe: str, candle_ts
     return t, "the trade it came from ended by an exit signal the live engine missed"
 
 
+def _trade_changed(row: Dict, since: int) -> bool:
+    """Whether a live trade was started, switched on or off, set to ask or auto, or moved to another
+    version at or after ``since`` (whole seconds: the same second counts as after)."""
+    switched = row.get("locked_at") if row.get("lock_origin") == "switch" else 0
+    return max(float(x or 0) for x in (row.get("since"), row.get("changed_at"), switched)) >= since
+
+
 #: Journal fields that can hold text a venue sent back.
 _VENUE_TEXT = ("error", "reason", "reasons", "detail", "warnings", "message", "note", "account_loss_error")
 
@@ -1108,6 +1115,9 @@ class Trader:
     def _enter(self, sig: Dict, settings: Dict, strategy_risk: Dict, timing: Dict,
                retry: Optional[Dict] = None) -> Dict:
         """Size, check and place (or ask for) one entry, under the lock."""
+        delayed = self._skip_delayed(sig, settings)
+        if delayed:
+            return delayed
         self._keep_weights()
         try:
             order = self._size(sig, settings, strategy_risk)
@@ -1129,6 +1139,26 @@ class Trader:
         settings["cap_qty"] = cap
         return self._place(sig, settings, strategy_risk, settings["mode"], cap_qty=cap,
                            account=order.get("account"), timing=timing)
+
+    def _skip_delayed(self, sig: Dict, settings: Dict) -> Optional[Dict]:
+        """This one entry skipped for good because its own signal is delayed, or None: the app was awake and
+        this trade was on when its candle closed, and it is handled later than ``late_signal.delay_limit``.
+        Asked for entries only, never for an exit, a close or a stop. Not for an approval you pressed nor for
+        a retry (entry_retry.py): their signal was on time, and each has its own limits."""
+        if settings.get("waited") or "retry_since" in settings:
+            return None
+        closed = entry_retry.signal_time(sig)
+        age = late_signal.awake_age(closed)
+        if age is None or age <= late_signal.delay_limit(float(sig["expires_at"]) - closed):
+            return None
+        row = self._live_row(sig, settings["connection"])
+        if row and _trade_changed(row, int(closed)):   # e.g. switched on in the middle of the candle
+            return None
+        ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
+                      symbol=sig["symbol"], delayed_signal=True,
+                      reason=f"this signal was checked {int(age // 60)} min after its candle closed, so it may be old")
+        self.publish("trade", ev)
+        return ev
 
     @staticmethod
     def _sending(order: Dict, settings: Dict) -> Dict:
@@ -1638,8 +1668,7 @@ class Trader:
             return "the trade was switched off"
         if _other_version(row, sig):   # its stop and target are the locked version's that made the signal
             return "the strategy now runs another version"
-        switched = row.get("locked_at") if row.get("lock_origin") == "switch" else 0
-        if max(float(x or 0) for x in (row.get("since"), row.get("changed_at"), switched)) >= since:
+        if _trade_changed(row, since):
             return "its trade was changed since the first try"
         return None
 
@@ -1837,6 +1866,9 @@ class Trader:
                     checked = {"book_check": judged["detail"]}
                 if judged is not None and judged["action"] == "refuse":   # one look: refused, and said so
                     return self._reject(sig, settings, [judged["says"]], **checked)
+            delayed = self._skip_delayed(sig, settings)   # after every read above: they may have taken long
+            if delayed:
+                return delayed
             if settings.get("entry_record") and not attempt:
                 try:   # from here on this signal is never sent a second time
                     entry_retry.mark_sending(settings["entry_record"])

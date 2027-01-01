@@ -107,11 +107,14 @@ def test_a_signal_younger_than_the_cut_off_is_entered(home, choice):
     assert start(home, sig4h(age_s=300))["event"] == "opened"     # 5 minutes: under 24
 
 
-def test_a_late_poll_while_the_app_runs_is_not_missed(home):
-    """The app started two hours ago; this candle closed an hour ago, while it ran. A slow poll
-    brings it now: it is entered as before, whatever the setting."""
-    late_signal.set_choice("skip", source="dashboard", page=True)
-    assert start(home, sig4h(age_s=3600), started=time.time() - 7200)["event"] == "opened"
+@pytest.mark.parametrize("choice", ["enter", "skip"])
+def test_a_late_poll_while_the_app_runs_is_not_missed(home, choice):
+    """The app started two hours ago; this candle closed while it ran, so this setting has no say. A poll
+    that is a little slow enters it; an hour late it is delayed and skipped (tests/test_delayed_signal.py)."""
+    late_signal.set_choice(choice, source="dashboard", page=True)
+    assert start(home, sig4h(age_s=3600), started=time.time() - 7200)["event"] == "skipped"
+    assert "checked 60 min after its candle closed" in rows("skipped")[-1]["reason"]
+    assert start(home, sig4h(age_s=90), started=time.time() - 7200)["event"] == "opened"
 
 
 def test_only_the_live_run_on_record_decides(home):
@@ -131,7 +134,7 @@ def test_never_an_exit_and_never_past_a_limit(home):
     state.write_json("kill.json", {"on": False})
     late_signal.set_choice("skip", source="dashboard", page=True)
     awake_since(time.time() - 7200)                              # an entry made while the app ran
-    s = sig4h(3700)
+    s = sig4h(200)
     assert t.handle_signal(s, {"connection": CONN, "mode": "auto"}, RISK)["event"] == "opened"
     late_signal.mark_run()                                       # restart; the exit's candle closed before it
     ex = signals.make("sample-trend", "0.1.0", "ZEPH", H4, "4h", s["bar_ts"] - H4 // 2, "flat", 101.0,

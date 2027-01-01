@@ -106,6 +106,21 @@ def test_drop_in_r_and_dollars_against_the_room_now_and_in_all():
         assert v["fits_at_usd"] * v["drop_r"] <= 64.0 and "would have ended the account" in says
 
 
+def test_the_room_of_the_first_day_decides_and_todays_is_said():
+    goal = {"risk_usd": 7.0, "lose_usd": 50.0, "left_to_lose": 8.0, "make_usd": None, "left_to_make": None, "max_open": 6}
+    tested = {"trades": [], "markets": {}}
+
+    def said(g):
+        out = {"info": [], "drop_usd": 21.0, "drop_r": 3.0, "avg_r": 0.2, "markets": {}, "separate_markets": 1, "trades": 0}
+        J._facts(out, tested, g)
+        return out
+    from dashboard.goals import from_the_start
+    near = said(goal)
+    assert near["fits_at_usd"] == 2.66 and "can lose $8 now" in near["info"][0]
+    first = said(from_the_start(goal))
+    assert "fits_at_usd" not in first and "can lose $50 from its start, and has $8 of it left today" in first["info"][0]
+
+
 def test_too_large_a_size_is_a_drop_too_big():
     v = verdict(trades(400, 0.12), goal={**GOAL, "risk_usd": 50.0, "left_to_make": 1000.0, "make_usd": 1000.0})
     assert v["cause"] == "drop_too_big" and v["measures"][-2]["key"] == "drop" and v["measures"][-2]["got"] > 0.5
