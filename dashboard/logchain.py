@@ -284,11 +284,18 @@ def _follow(path: Path) -> Dict:
 def _out_of_order(data: bytes, seen: List[Tuple[int, int, str]], link: str, sure: bool) -> Optional[int]:
     """Two programs wrote at once, one of them without the lock, or an older version did: does the link
     fit the log as it was just before the lines that came in between? None: it does not. Else: which of
-    ``seen`` is the first of those. A line that had the lock can only be overtaken by lines without it."""
-    for i in range(len(seen) - 1, max(len(seen) - LOOK_BACK, 0) - 1, -1):
+    ``seen`` is the first of those. A line that had the lock can only be overtaken by lines without it.
+    A program that is paused while it holds the lock can be overtaken by any number of those: each of them
+    says itself that it did not wait, so only the others count for ``LOOK_BACK``."""
+    left = LOOK_BACK
+    for i in range(len(seen) - 1, -1, -1):
         start, region, theirs = seen[i]
         if sure and theirs == "locked":
             return None
+        if not (sure and theirs == "unlocked"):
+            left -= 1
+            if left < 0:
+                return None
         if link == digest(data[region:start]):
             return i
     return None
