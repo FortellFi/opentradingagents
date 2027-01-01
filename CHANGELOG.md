@@ -31,6 +31,77 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   that used to crowd it inline now live on the page. An agent action opens the agent action page with
   its real title and a Back to Activity crumb. The page survives reload and the Back button
   (`#activity/row/<key>`).
+- **A shorter start: three screens, then your agent finds ideas for you.** The first screens ask what you want to do (with
+  "Make" and "Stop if I lose" when you want to trade an account), where you will trade, and "Find ideas for you?". Only the
+  goal is needed. Experience, trader type and the pass rules are answered under Your profile, and the loss per trade before
+  going live. After a yes, Auto ideas switches on and your agent tries 5 ideas one after the other
+  (`first_run.py`, `POST /api/auto-ideas/first-run`, `opentradingagents auto-ideas first-run`; `next` names it after the
+  goal). It says first what it uses of your AI plan, keeps to the same pass bar and the daily limit, can be stopped at any
+  moment, goes on after a restart, and does not burn through the 5 when your plan, your agent or the price source has a
+  problem. "5 more" asks before it goes over the limit, for that run only. A pass starts on paper, never with real money.
+- One example strategy comes with the app (`example-ma-cross`, a moving average cross on BTCUSDT). The first run puts it on
+  paper once, for somebody without a strategy, so the Desk shows what paper looks like. It is marked as an example: no idea,
+  in no tally, not known to new ideas, nothing is learned from it, and nothing says it is ready for real money. Remove it
+  like any other strategy; it does not come back.
+- How much to make can be said before an account is connected (the first screen, Your profile, `profile --set
+  goal_make_usd=500` or `goal --make 500`; not over the remote link). Auto ideas uses it with your total loss limit as the
+  room, and the Desk's goal line shows both. The first account you connect takes it over, unless it has a target of its own.
+- **Auto ideas starts from your goal, picks from the library and learns** (`idea_brief.py`, `idea_pick.py`, `blocks.py`,
+  `idea_judge.py`, `idea_trial.py`, `idea_memory.py`, `idea_park.py`, `goals.py`, `ideas.py`). Before a question it reads your
+  goal, the room you can lose and what your venue offers, and picks a kind of idea that fits: by the agent's odds (the
+  default), at random, or within what you choose. The question holds about a dozen building blocks, the lessons that
+  apply, and your account only as a number of trades. Each idea is tested on 4, 6 or 8 markets of one kind together
+  with the same numbers. It passes only when your pass rules and a judge, who asks whether it brings the goal closer,
+  both say yes. The newest six months stay out of every first test (`backtest --until`, `test-plan lock --until`) and are
+  opened once, by what passed. Each idea ends with one state, one main cause and what it taught; a good one that does
+  not fit your account is parked with what would change it, and "nothing fits" names the cheapest change. At most three
+  are on a paper trial at once, each with a fixed end, and the others wait in line. New: `opentradingagents goal`,
+  `idea-test`, `auto-ideas show`, `how`, `lesson`, `--learned` and `--blocks`; `GET /api/auto-ideas/learned` and
+  `/blocks`, `GET` and `POST /api/goal`, `POST /api/auto-ideas/lesson` (the last two never over the remote link); 48
+  more indicator functions; `library/blocks/` and `library/facts.json`, this project's own words. It is still off until
+  you turn it on, settings from before keep working, and nothing here switches trading on.
+- **Auto ideas**, off by default (`auto_ideas.py`, `opentradingagents auto-ideas`, `GET /api/auto-ideas`, `/list`
+  and `/how`, `POST /api/auto-ideas/on`, `/pause`, `/run` and `/settings`, the `auto_ideas` event). While the
+  dashboard is open, every 2, 4, 8 or 24 hours, your own agent program writes one new idea, the app locks the
+  test plan, backtests it with your costs and judges it by your pass rules and a bar that can only be stricter. A
+  pass starts on paper only if you switch that on. It never goes live and has no way to an order. The agent program (`agent_program.py`, Claude Code) is started
+  with no tools, no files, no network tools, no project instructions and no keys, and is ended if it says it has
+  any; it only writes text. Its answer is untrusted (`auto_draft.py`): the app writes the top of strategy.md
+  itself, and the code runs only as code that nobody has read. The work is done in processes of its own at low
+  priority, never in the 10 minutes before a live strategy's candle closes, and ends with the dashboard. A run
+  that is cut off ends as unfinished and is never repeated; three in a row that do not finish pause it. Every idea
+  counts as a try. It uses the preferred model of "building and testing" when no other is set.
+- Code that nobody has read never runs in the app (`locked_code.py`, `locked_runner.py`). A strategy on the app's
+  record of such code runs in a process of its own inside the system's sandbox (macOS `sandbox-exec`, Linux
+  `bwrap`): no files of yours, no keys, no network, no other programs. It gets candles and hands back a signal.
+  That holds in backtests, the code check, paper and live, for an edited or renamed copy and for the saved copy a
+  running row uses too, and there is no setting for it. It is one code file: with a second one nothing runs, so what
+  you read is all that runs. Without a sandbox that works, which includes Windows, such code does not run at all. No answer is
+  never a signal, and a strategy that hangs holds up no other one. `auto_gate.py` reads such code first, without
+  running it, and refuses all that is not on its short lists. `show`, `list` and `promote` say "Nobody has read its
+  code" until you say on the page that you did. Every strategy you or your agent wrote runs exactly as before.
+- **Preferred models**: note which model you would like your agent to use for each kind of work
+  (designing and judging, building and testing, news and research, quick lookups), on the Your profile
+  page or with `opentradingagents agent models`. The picker's list is not hardcoded: it is read from a
+  public model directory (no key, nothing about you sent) at most once a day, cached on disk, so a new
+  model or a new company appears by itself; offline you can still type a name and the page says the list
+  could not be loaded. A preference is only a preference, read as data and length- and character-checked,
+  with anything key-like refused. It switches nothing on and grants no permission: the app runs no model
+  itself, your agent does, and the app only records the model your agent reports it used and shows a
+  gentle note when the last used differs from the one you asked for. Set per kind with
+  `agent models --set design=<model>`, reset with an empty value or `--clear`, and list the models with
+  `agent models --list`. Only Auto ideas
+  passes one on itself ("building and testing"); the others are a note your agent reads.
+  The picker shows each maker's logo beside its name (`dashboard/static/agentmarks.js`).
+- **Going live needs the per-trade loss chosen, not just the total loss.** Until now only the
+  total-loss floor had to be chosen before a strategy could trade real money; the per-trade loss
+  (`max_risk_per_trade_usd`) could still be the shipped default nobody picked. Now `deployments.go_live`,
+  the one door every switch-on shares (CLI, HTTP, the connect flow), also refuses to start live
+  until the user has chosen their per-trade loss on the dashboard (Settings, or the connect window). A
+  tighter number from the command line still works but does not count as the choice; an already-live
+  strategy goes on, closes and restarts without being re-asked; and a per-trade answer recorded before
+  this gate existed keeps counting. The answer and its live-gate flag are written to `profile.json`
+  together under one lock, so a stop between two writes can never leave it looking chosen when it was not.
 - **Recent form: the last 7 and 30 days beside the long tested result.** A backtest or forward test
   tells you a strategy worked over its whole history, not whether it is still working now. Every paper
   card, the paper detail page, the strategy page and `opentradingagents paper <strategy> --symbol X`
@@ -596,6 +667,7 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
 - The backtest now fills four edge cases the way live trading does. **A backtest you run again can show
   other numbers than before, with the same rules and the same prices**; a saved run keeps its numbers until
   you run it again, paper results are worked out again by themselves. Longs and shorts are treated the same.
@@ -652,6 +724,26 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 - A failed entry that waits to be tried again now also ends for good when new trades were stopped or
   the loss floor was reached since its first try. Before, it could still go out by itself after you
   allowed new trades again or released the floor.
+- `validate` reads every file in a strategy's folder, not only `signal.py`. A second `.py` file could
+  reach the network unseen, or take the place of a Python module by having its name; compiled files
+  and packages could not be read at all. All of these are errors now, and a running strategy never
+  loads them. The `.py` file itself runs, never a compiled copy of it from `__pycache__`.
+- `validate` refuses a name that an allowed module only uses itself. `from dashboard.library import
+  Path` passed, and `Path(...).replace(...)` renames a file.
+- A strategy can no longer change what it shares with the app and every other strategy.
+  `library.load("repos").clear()` emptied the list the Library page shows: the library now gives out
+  copies. `validate` refuses an attribute write on anything but a strategy's own `self`
+  (`statistics.mean = mine`), a change to an imported name, and what Python itself shares, such as
+  `decimal.getcontext()` or `random.seed()`. The process that tries the strategy also compares the
+  shared modules, and a strategy that ends that process early is an error, not "skipped".
+- A file beside `signal.py` with the name of an installed package is an error in `validate`, and a new
+  backtest or start with it is refused: which of the two ran depended on the computer. A strategy that
+  already runs keeps loading as it did, so its exits keep running.
+- A change to a strategy's `inputs` (funding, open interest) is now a new version, so a running
+  strategy shows it as an edit. Strategies without inputs keep their id. A copy locked before this
+  keeps running, and is not called edited while its files are the same.
+- Dashboard on a phone: the Limits table no longer shows "Opened" and "Side" on every row. Each table
+  names its own values.
 - Sharing a backtest report no longer crashes. The "Is the edge real?" block of the report was
   built and then not returned, so any run saved with those checks could not be shared.
 - A position whose stop was refused and whose emergency close failed too is no longer lost.

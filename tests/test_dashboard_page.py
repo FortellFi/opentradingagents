@@ -21,8 +21,15 @@ MODULES = sorted(STATIC.glob("*.js"))
 def test_the_page_loads_one_module_and_nothing_inline():
     html = PAGE.read_text()
     assert '<script type="module" src="/static/app.js"></script>' in html
-    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>\s*\S", html), \
-        "the page has inline script again; it belongs in a module"
+    # exactly one inline script is allowed: the tiny no-flash read that must run before the first
+    # paint, so a collapsed sidebar never flashes open. All real logic still belongs in a module.
+    inline = [b for b in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S) if b.strip()]
+    assert len(inline) <= 1, "the page has extra inline script; it belongs in a module"
+    if inline:
+        body = inline[0]
+        assert "ota.side" in body and "data-side" in body and "localStorage" in body, \
+            "the only allowed inline script is the sidebar's pre-paint read"
+        assert len(body) < 400, "the pre-paint script must stay tiny: a no-flash read, not logic"
     assert "<body" in html
 
 
@@ -54,6 +61,9 @@ def _exports():
         # "export const a = 1, b = 2;" declares both
         for line in re.findall(r"^export (?:const|let|var)\s+(.*)$", src, re.M):
             names.update(re.findall(r"(?:^|,)\s*([A-Za-z_$][\w$]*)\s*=", line))
+        # re-exports: `export {a, b, c} from "./other.js";` pass the names straight through
+        for grp in re.findall(r"^export \{([^}]*)\} from ", src, re.M):
+            names.update(re.findall(r"([A-Za-z_$][\w$]*)", grp))
         out[m.name] = names
     return out
 
@@ -204,10 +214,11 @@ console.log(JSON.stringify(out));
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     by_state = {s: html for s, html in json.loads(r.stdout)}
-    # the live state marks the dot live and shows its word; other states show their word, no nv-live
-    assert "nv-live" in by_state["live"] and "Live" in by_state["live"]
-    assert "nv-live" not in by_state["wait"] and "Connecting" in by_state["wait"]
-    assert "nv-live" not in by_state["idle"] and "Connected" in by_state["idle"]
+    # the live state colours its word (tone-up, no dot); other states show their word in their own
+    # tone (wait is tone-warn, idle has no tone class)
+    assert "tone-up" in by_state["live"] and "Live" in by_state["live"]
+    assert "tone-up" not in by_state["wait"] and "Connecting" in by_state["wait"]
+    assert "tone-up" not in by_state["idle"] and "Connected" in by_state["idle"]
     # the removed session card and its elements are gone from the feed code
     assert "session-card" not in src and "#sideState" not in src and "#sideTitle" not in src
     assert "paintSideState(s, txt" in src, "paintClock no longer feeds the brand header"
@@ -232,7 +243,7 @@ const isNum = v => typeof v==="number" && isFinite(v);
 const fmtUsd = (v,d=2)=> (v<0?"-$":"$")+Math.abs(Number(v)).toFixed(d);
 const venueOf = c => ({k:c.kind, mark:"FT", brandName:"Fortell"});
 const stakesTag = c => c.kind==="fortell"?{word:"Evaluation",cls:"t-eval"}:{word:"Real money",cls:"t-real"};
-const accountLabel = c => "Fortell · $100 Eval";
+const accountLabel = c => "Fortell $100 Eval";
 const exName = c => c.name;
 const markHTML = (k,t)=>'<span class="cmark">'+esc(t)+'</span>';
 const S = {data:{trading:{connections:[{name:"fortell-eval",kind:"fortell"}], limits:{max_total_loss_usd:5.5},
@@ -287,6 +298,19 @@ def test_module_urls_change_when_a_module_changes():
     # and the page's own entry point, which is the one nothing else can stamp
     page = PAGE.read_text()
     assert 'src="/static/app.js"' in page   # stamped when served, plain on disk
+
+
+def test_every_module_is_loaded_under_one_url():
+    """A bare ``import "./chat.js"`` was left unstamped while ``from "./chat.js"`` was stamped, so
+    the chat panel loaded twice: two copies with their own state answered every click, and the
+    second copy undid the first (the permissions view closed itself on a click). Every relative
+    import, bare or not, must carry the same stamp."""
+    from dashboard import dashboard as dash
+    stamp = dash._static_stamp()
+    for f in STATIC.glob("*.js"):
+        stamped = dash._stamp_imports(f.read_text()).decode()
+        for spec in re.findall(r'(?:from|import)\s+"(\./[^"]+)"', stamped):
+            assert spec.endswith(f"?v={stamp}"), (f.name, spec)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is needed to render the modules")
@@ -498,7 +522,7 @@ def test_the_topbar_live_strip_is_dynamic_and_labelled():
     assert "paintMarquee" not in feed and "mqPositions" not in feed and "mqRunning" not in feed
     # the rebuilt strip, its urgency sort, in-place number refresh, new-item highlight and phone rotation
     assert "function paintStrip" in feed and "function stripItems" in feed
-    assert "unrealized_pnl" in feed and "to stop" in feed and "Next candle" in feed  # real, live data
+    assert "positionOpenPnl(p)" in feed and "to stop" in feed and "Next candle" in feed  # real, live data
     assert "out.sort((a, b) => b.u - a.u" in feed               # ordered by urgency
     assert "stripUpdateNums" in feed and "ts-new" in feed       # numbers in place, new items highlighted
     assert "narrow" in feed and "prefers-reduced-motion" in feed  # phone rotation + reduced motion
@@ -555,17 +579,19 @@ def test_alerts_panel_uses_type_glyphs_and_colours_the_key_word():
     assert ".al-ic.refused" in css and ".al-ic{" in css
 
 
-def test_header_pill_word_carries_the_state_not_a_pulsing_dot():
-    """The status pill drops the pulsing dot; the word Live is green and pulses (reduced-motion
-    honoured), other states keep their colour. A polled source with its socket down reads
-    the pill reads just 'Live' (the "polled" detail lives in the hover), never 'Market feed retrying'."""
+def test_the_one_badge_carries_the_state_on_its_icon_and_opens_the_panel():
+    """The status badge now carries a state ICON, not a dot: Live is green, other states their own
+    colour. The green icon alone carries the Live state, with no pulsing dot or animation. The state
+    words stay for screen readers (#conn-text .sr-only) and in the hover. It is one button that also
+    opens the Now panel. A polled source with its socket down reads just 'Live' (the "polled" detail
+    lives in the hover)."""
     css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
-    assert ".conn[data-s=live] #conn-text{color:var(--up);animation:livepulse" in css
-    assert re.search(r"@media \(prefers-reduced-motion:reduce\)\{\.conn\[data-s=live\] #conn-text\{animation:none", css)
-    assert ".conn .dot{" not in css                               # the dot rule is gone
+    assert ".conn[data-s=live] .conn-ico{color:var(--up)}" in css
+    assert "animation:livepulse" not in css and "@keyframes livepulse" not in css
     conn = PAGE.read_text()
-    seg = conn[conn.index('id="conn"'):conn.index('id="conn"') + 220]
-    assert 'class="dot"' not in seg                               # and no dot in the pill markup
+    seg = conn[conn.index('id="conn"'):conn.index('id="conn"') + 520]
+    assert 'class="conn-ico"' in seg and 'aria-controls="liveRail"' in seg   # an icon, and it opens the panel
+    assert 'id="conn-text" class="sr-only"' in seg                 # the state words stay for screen readers
     feed = (STATIC / "feed.js").read_text()
     assert "!streams.length && polled.length" in feed            # the polled-source branch reads Live
     assert "Polled source" in feed and '"Live (polled)"' not in feed  # "polled" is in the hover, not the pill
@@ -658,12 +684,16 @@ def test_connections_uses_brand_groups_with_the_overview_folded_in():
     assert "export function venuesOverviewHTML" not in tr          # folded into the rows, no separate section
     m = re.search(r"export function connectionsHTML.*?\n\}", tr, re.S)
     assert m and "brandGroupHTML" in m.group(0) and 'class="vgrid"' not in m.group(0)
-    # the account row carries only the account's own facts (Mode, Leverage, Size); the hard limits are
-    # one global set, so they are shown once for the whole page, never repeated per account row
+    # item 4 (second round): the account row is one clean block - a top line (name + chips), one row of
+    # labelled figures, the odds as chips, a soft notice and the actions. Its own facts (Mode, Leverage,
+    # Size) are figures; the hard limits are one global set, shown once for the page, never per row.
     row = re.search(r"export function connRowHTML.*?\n\}", tr, re.S).group(0)
-    assert 'class="bk-grp"' in row and ">Account<" in row
-    for field in ("Mode", "Leverage", "Size"):
+    assert 'class="acct-top"' in row and 'class="acct-figs"' in row and 'class="acct-acts"' in row
+    for field in ("Mode", "Leverage", "Size", "Positions checked"):
         assert field in row, field
+    # Value and Room left are the shared standing figures the row folds in
+    stand = re.search(r"export function standFigsHTML.*?\n\}", tr, re.S).group(0)
+    assert "Value" in stand and "Room left" in stand
     for glob in ("Loss floor", "Max risk", "Max open positions"):
         assert glob not in row, glob                               # global limits are not per account
     assert "export function pageLimitsHTML" in tr                  # the one global-limits block
@@ -813,6 +843,40 @@ def test_the_venue_selector_lists_connected_and_connectable_venues():
     assert ".gv-cur{" in css and ".gv-menu{" in css
 
 
+def test_agent_connect_window_switches_tabs_in_place():
+    """Item 3: switching agents in the Connect window updates only the window (header, chosen tab,
+    steps), never the whole page, so the window does not flash or replay its open animation. The tab
+    handler and the arrow keys call paintAgentModal, not paintClaude, and the open animation sits on the
+    overlay (never recreated on a switch), with a steady window height."""
+    dv = (STATIC / "desk-v3.js").read_text()
+    dk = (STATIC / "desk.js").read_text()
+    assert "export function paintAgentModal" in dv                      # the in-place window updater exists
+    assert "function acmStepsHTML" in dv                                # steps are rebuilt in place, not the node
+    # the tab-switch paths use the in-place updater, not the full page repaint
+    assert "t.dataset.agenttab !== undefined){ DV.agentModal = t.dataset.agenttab; paintAgentModal()" in dk
+    assert "DV.agentModal = tabs[j].dataset.agenttab; paintAgentModal()" in dk
+    css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
+    assert "animation:modalin" in css and ".d3-modal{" in css           # animation is on the overlay (not recreated on switch)
+    assert re.search(r"\.acm-box\{[^}]*min-height", css)                # steady window height across agents
+
+
+def test_lessons_is_a_compact_control_with_a_window_on_the_agents_page():
+    """Item 4: Lessons is a button in the Agents heading row that opens a window; the inline card is gone,
+    the window node is kept across the 2s poll, and the Actions subtitle is shortened with its full text
+    behind an info button."""
+    dv = (STATIC / "desk-v3.js").read_text()
+    assert "lessonsButton()" in dv                                     # the compact control sits in the roster header
+    assert "${lessonsModalHTML()}" in dv                               # the window is mounted on the page
+    assert "lessonsKeepModal()" in dv                                  # and kept as the same node across the poll
+    # the inline lessons card is no longer placed in the Actions column
+    assert "\n    ${lessonsCardHTML()}\n" not in dv
+    assert "About the actions list" in dv  # the shortened Actions subtitle + the one shared info button (itip)
+    assert "What agents changed at the command line, newest first." in dv
+    ls = (STATIC / "lessons.js").read_text()
+    assert "export function lessonsButton" in ls and "export function lessonsModalHTML" in ls
+    assert "export function lessonsKeepModal" in ls
+
+
 def test_sidebar_counts_are_only_attention_items_and_strategy_totals_moved():
     """Sidebar counts stay only for live attention: Desk open positions and new Activity. The Library
     badge (which wrongly showed a strategy count on the indicator library) is gone, and Connections
@@ -848,7 +912,7 @@ def test_hint_elements_show_a_structured_tooltip():
     """Every dotted/help-cursor hint shows its structured tooltip on hover, focus and tap. The toast
     reason (.jar) and the sidebar venue labels (.vc-nl) carry data-tip (not a native title the system
     cannot read), the tooltip system handles .vc-nl, and the tooltip layer sits above toasts/modals."""
-    st = (STATIC / "state.js").read_text()
+    st = (STATIC / "info.js").read_text()   # the one shared info/tooltip engine now lives in info.js
     m = re.search(r'tipOf = .*?closest\("([^"]+)"\)', st)
     assert m, "tipOf selector not found"
     for klass in (".itip", ".jar", ".tipterm", ".vc-nl"):
@@ -881,7 +945,9 @@ def test_connections_header_renamed_and_brand_info_modal():
     tr = (STATIC / "trading.js").read_text()
     conn = re.search(r"export function connectionsHTML.*?\n\}", tr, re.S).group(0)
     assert '"Connected accounts"' in conn and "Add a connection" in conn and '"Your venues"' not in conn
-    assert 'class="addconn"' in conn                               # the collapsed picker
+    # item 5: the Add and Experimental sections are always open (no accordion), each a grid of venue cards
+    assert 'class="addconn"' not in conn and "<details" not in conn and "<summary" not in conn
+    assert '"conngrid"' in conn and "Experimental venues" in conn
     bg = re.search(r"export function brandGroupHTML.*?\n\}", tr, re.S).group(0)
     assert 'class="vinfo"' in bg and 'data-tr="veninfo"' in bg and "esc(brand.say)" not in bg
     vib = re.search(r"export function venueInfoBody.*?\n\}", tr, re.S).group(0)
@@ -1046,9 +1112,9 @@ def test_agents_rename_and_source_icons():
     and #claude stays an alias."""
     desk = (STATIC / "desk.js").read_text()
     assert "export function agentOf" in desk and "export function agentIcon" in desk
-    assert 'e.source !== "dashboard"' in desk                # user (dashboard) actions are not an agent's
+    assert '!== "dashboard"' in desk                         # user (dashboard) actions are not an agent's
     dv = (STATIC / "desk-v3.js").read_text()
-    assert "agentBrand(e.source)" in dv                      # the row/badge uses the agent's brand mark
+    assert "agentBrand(actorOf(e))" in dv                     # the row/badge uses the agent's brand mark (by actor)
     assert "<h2>Agents</h2>" in dv                           # the agent-actions card title is "Agents"
     assert "cp-badge" in dv and "cp-meta" in dv              # richer rows: badges + meta
     html = PAGE.read_text()
@@ -1086,8 +1152,10 @@ def test_a_switch_off_rule_firing_is_not_an_agent_action(tmp_path):
     with source "rule", and the deployment it stops with "switch_off_rule") is not an agent's
     action; an agent setting a rule is, and it counts as a limit change."""
     desk = (STATIC / "desk.js").read_text()
-    m = re.search(r"const RULE_SOURCES = [^\n]*\nexport const isClaudeAction = [^\n]*", desk)
-    assert m, "isClaudeAction and RULE_SOURCES moved"
+    rule = re.search(r"const RULE_SOURCES = new Set\([^\n]*\);", desk)
+    actor = re.search(r"export const actorOf = [^\n]*;", desk)
+    isc = re.search(r"export const isClaudeAction = e => \{.*?\n\};", desk, re.S)
+    assert rule and actor and isc, "isClaudeAction, actorOf or RULE_SOURCES moved"
     dv = (STATIC / "desk-v3.js").read_text()
     fn = re.search(r"function claudeType\(e\)\{.*?\n\}", dv, re.S).group(0)
     cases = [{"event": "switched_off", "source": "rule"},
@@ -1095,7 +1163,8 @@ def test_a_switch_off_rule_firing_is_not_an_agent_action(tmp_path):
              {"event": "switch_off_rule", "source": "codex"},
              {"event": "deployment", "event_kind": "live"},
              {"event": "trade_settings", "source": "dashboard"}]
-    harness = (m.group(0).replace("export ", "") + "\n" + fn
+    lifted = rule.group(0) + "\n" + actor.group(0).replace("export ", "") + "\n" + isc.group(0).replace("export ", "")
+    harness = (lifted + "\n" + fn
                + "\nconst c = %s;\nconsole.log(JSON.stringify([c.map(isClaudeAction), claudeType(c[2])]));" % json.dumps(cases))
     f = tmp_path / "rule.js"; f.write_text(harness)
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)

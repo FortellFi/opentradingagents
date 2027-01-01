@@ -706,6 +706,8 @@ def _order_out(order: Dict, v1: Dict) -> Dict:
             "price": order["price"], "stop": order.get("stop"), "target": order.get("target"),
             "leverage": order.get("leverage"), "margin_mode": order.get("margin_mode"),
             "risk_usd": order.get("risk_usd"), "notional_usd": round(shown * price, 2),
+            **({"min_order_usd": (order.get("market") or {}).get("min_notional")}
+               if _finite((order.get("market") or {}).get("min_notional")) else {}),
             **size_steps.kept(order)}
 
 
