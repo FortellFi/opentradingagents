@@ -444,7 +444,8 @@ def due(now: float) -> Optional[Dict]:
     ai, d = _ai(), _read()
     a = ai._read()
     s, st = a["settings"], a["state"]
-    allowed = s["on"] and not s["paused"] and s["second_build"]
+    # the first ideas are tried one after the other: a second build of one that passed waits for their end
+    allowed = s["on"] and not s["paused"] and s["second_build"] and not ai.first_run.active(st)
     left = d.get("run")         # what an ended dashboard left, or one that a pause ended after its code was written
     if left and left.get("pid") != os.getpid() and running():
         return None             # the command line is making it

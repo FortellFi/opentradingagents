@@ -285,7 +285,9 @@ def test_a_build_that_does_something_else_is_said_and_the_pass_stands(agent, sec
     assert (got["state"], got["verdict"]) == ("differ", "They differ: the words leave room, or the code does something else")
     assert "not say which" in got["note"] and 1 <= len(got["differences"]) <= bc.FIRST < got["difference_count"]
     d = got["differences"][0]
-    assert d["market"] == MKT and "UTC" in d["when"] and "strategy" in d["says"].lower() and d["strategy"]
+    assert d["market"] == MKT and "UTC" in d["when"] and "strategy" in d["says"].lower()
+    # which of the two bought first depends on the hour the test runs: the prices are a wave that ends now
+    assert all(x["strategy"] or x["second"] for x in got["differences"]) and any(x["strategy"] for x in got["differences"])
     last = ai.status()["last"]
     assert last["result"] == "pass" and last["on_paper"] and last["state"] != "dropped" and len(deployments.load()) == 1
     # and no later question hears of it
@@ -486,6 +488,9 @@ def test_an_idea_that_is_due_soon_or_a_busy_computer_goes_first(agent, second, m
         with monkeypatch.context() as m:
             m.setattr(ai, name, value)
             assert DUE(now) is None, name
+    with monkeypatch.context() as m:        # the first five ideas are tried one after the other, with nothing in between
+        m.setattr(ai.first_run, "active", lambda st: True)
+        assert DUE(now) is None
     # switched off meanwhile, paused or turned off: it waits
     for no in ({"second_build": False}, {"paused": True}, {"on": False}):
         back = {k: ai._read()["settings"][k] for k in no}
@@ -602,6 +607,12 @@ def test_the_page_asks_for_a_yes_and_the_dashboard_makes_it_also_while_auto_idea
 def test_the_cost_is_said_and_the_link_only_reads_it():
     assert "one question, or two with a repair" in ai.status()["second_build"]["uses"]
     assert remote.POST_RIGHTS["/api/auto-ideas/second-build"] == "never" and remote.GET_RIGHTS["/api/auto-ideas/second-build"] == "view"
+
+
+def test_the_cost_of_the_first_ideas_names_the_second_build_while_it_is_on():
+    assert "One or two more for each idea that passes" in ai.first_run.cost()
+    ai.set_settings({"second_build": False}, "dashboard", page=True)
+    assert "One or two more" not in ai.first_run.cost()
 
 
 def test_loading_it_starts_nothing_and_knows_no_trader(tmp_path):

@@ -2,7 +2,7 @@
 
 ``install(folder)`` puts an executable ``claude`` there. It keeps each call (its options, environment,
 folder and prompt) in ``calls.jsonl`` and answers with ``answer-1.json``, ``answer-2.json`` ... or the
-last one there is. ``mode.json`` changes how it behaves."""
+last one there is. ``mode.json`` changes how it behaves: ``signed_out`` is what ``claude auth status`` says."""
 import json
 import stat
 import sys
@@ -11,6 +11,13 @@ PROGRAM = r'''#!@PY@
 import json, os, subprocess, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 mode = json.load(open(here + "/mode.json"))
+if sys.argv[1:3] == ["auth", "status"]:       # is it signed in: no question, so it is no call either
+    open(here + "/asked-status", "a").write("x")
+    if "--help" in sys.argv:
+        print("Usage: claude [options] [prompt]" if mode.get("old") else "Usage: claude auth status [options]")
+    else:
+        print(json.dumps({"loggedIn": not mode.get("signed_out")}))
+    sys.exit(0)
 prompt = sys.stdin.read()
 with open(here + "/calls.jsonl", "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd(), "files": os.listdir("."),

@@ -22,10 +22,11 @@ def _part(a, b):
     return s[s.index(a):s.index(b, s.index(a))].replace("export ", "")
 
 
-def _run(data, then="process.stdout.write(goalTargetBlock());", acct=None, here="true"):
+def _run(data, then="process.stdout.write(goalTargetBlock());", acct=None, here="true", conns=0):
     js = f"""
 const esc = s => String(s).replace(/[&<>"]/g, c => ({{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}}[c]));
 const P = {{data: {json.dumps(data)}, goalAcct: {json.dumps(acct)}, msg: ""}};
+const conns = () => Array({conns});
 const hereOnly = html => {here} ? html : "OFF" + html;
 {_part("export function goalTargets", "export function goalControl")}
 {_part("export async function saveTarget", "document.addEventListener")}
@@ -46,8 +47,18 @@ def test_each_account_shows_what_to_make_and_what_can_be_lost_from_its_limits():
     assert 'value=""' in other and "<b>$80</b>" in other
 
 
-def test_without_an_account_there_is_nothing_to_show():
-    assert _run({}).strip() == "" and _run({"goal_targets": []}).strip() == ""
+def test_without_an_account_and_a_goal_to_trade_there_is_nothing_to_show():
+    assert _run({}).strip() == "" and _run({"goal_targets": [], "answers": {"goal": {"kind": "learn"}}}).strip() == ""
+
+
+def test_before_there_is_an_account_the_amount_is_one_number_beside_the_goal():
+    trade = {"goal": {"kind": "trade"}}
+    h = _run({"answers": trade})
+    assert "How much to make" in h and "data-goalamount" in h and 'value=""' in h and "first account you connect takes it over" in h
+    assert 'value="500"' in _run({"answers": {**trade, "goal_make_usd": 500}})
+    assert "OFF" in _run({"answers": trade}, here="false")
+    # an account is there but its goal was not worked out yet: no second place to type it
+    assert _run({"answers": {**trade, "goal_make_usd": 500}}, conns=1).strip() == ""
 
 
 def test_over_the_link_the_amount_is_not_changed_here():

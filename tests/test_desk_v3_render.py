@@ -262,6 +262,7 @@ S.data.next = {...S.data.next, trading: true, step: "live", actor: "agent", says
   journeys: [{connection: "demo", steps: [{id: "pass", name: "Pass <it>", state: "now", says: "halfway there"}]}]};
 try { out.ovlive = renderDeskV3(); } catch (e){ out.ovlive = "THREW: " + e.message; }
 DV.deskTab = undefined;
+Object.assign(S.data.next, (__PAGE__).goal_numbers || {});
 try { out.describe_goal = describeStage(); } catch (e){ out.describe_goal = "THREW: " + e.message; }
 console.log(JSON.stringify(out));
 """
@@ -1610,6 +1611,14 @@ def test_the_describe_goal_header_quotes_the_goal_as_data(page, d, tmp_path):
     assert 'class="ds-goal"' in dg and "Your goal" in dg
     assert "grow &lt;b&gt;safely&lt;/b&gt;" in dg and "<b>safely</b>" not in dg
     assert "Change" in dg and 'data-view="profile"' in dg
+
+
+@pytest.mark.parametrize("numbers, line", [
+    ({"goal_make_usd": 500, "floor_usd": 5.5}, "make $500, stop if I lose $5.50"), ({"floor_usd": 5.5}, "stop if I lose $5.50"),
+    ({"goal_make_usd": 1250}, "make $1,250"), ({}, None)])
+def test_the_goal_line_is_made_from_the_two_numbers(page, d, tmp_path, numbers, line):
+    dg = render({**page, "goal_numbers": numbers}, d, tmp_path)["describe_goal"]
+    assert (f'<span class="ds-goalgn">{line}</span>' in dg) if line else "ds-goalgn" not in dg
 
 
 def test_overview_prefers_the_live_venue_balance_with_estimate_fallback(page, d, tmp_path):
