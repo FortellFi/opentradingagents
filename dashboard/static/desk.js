@@ -13,6 +13,7 @@ import {ensureWhatif} from "./whatif.js";
 import {openPractice} from "./practice.js";
 import {recentAlerts, unreadCount} from "./alerts.js";
 import {acctOnScope, acctPaintSide, acctParam} from "./accounts.js";
+import {agentBrand} from "./agentmarks.js";
 
 /* ── the Desk ───────────────────────────────────────────────────────────────
    Four steps: Describe, Backtest, Paper, Live. Inside the Desk the strip is the
@@ -263,8 +264,11 @@ export function agentOf(src){
   return {name: src, mark: "A", tone: "mut"};   // unknown source: generic mark + the raw name
 }
 export function agentIcon(src){
-  const a = agentOf(src);
-  return `<span class="ag-ic tone-${a.tone}" title="${esc(a.name)}">${esc(a.mark)}</span>`;
+  const a = agentOf(src), br = agentBrand(src);
+  // the agent's real brand mark in the tinted circle, named for screen readers; the lettermark is the
+  // fallback only when the brand carries no logo (it always does today).
+  const inner = br.logo || esc(a.mark);
+  return `<span class="ag-ic ag-mk tone-${a.tone}" title="${esc(a.name)}" role="img" aria-label="${esc(a.name)}"${br.color ? ` style="color:${br.color}"` : ""}>${inner}</span>`;
 }
 const caIcon = t => `<span class="ca-ic ${t}" aria-hidden="true"></span>`;
 const caKw = (w, t) => `<b class="ca-kw ${t}">${w}</b>`;
@@ -325,6 +329,11 @@ export function claudeLine(e){
     if (e.change === "contact") return caIcon("accent") + (nm ? `Updated the contact for ${caKw(esc(nm), "accent")}` : `Updated a ${caKw("data source", "accent")} contact`);
     return caIcon("accent") + (nm ? `Changed ${caKw(esc(nm), "accent")}` : `Changed a ${caKw("data source", "accent")}`);
   }
+  // a backtest run only to look (backtest --no-record): it counts as a try, and no result was kept
+  if (e.event === "test_not_saved"){
+    const w = e.verdict === "pass" ? ` ${caKw("pass", "up")}` : e.verdict === "fail" ? ` ${caKw("fail", "down")}` : "";
+    return caIcon("accent") + `Quick test${strat}${w}, not saved`;
+  }
   if (e.event === "test_plan_locked")
     return caIcon("accent") + `Locked a ${caKw("test plan", "accent")}, ${e.planned === 1 ? "1 try" : `${esc(String(e.planned))} tries`} planned` + strat;
   if (e.event === "test_plan_setting")
@@ -339,7 +348,6 @@ export function claudeLine(e){
     return caIcon("accent") + `${caKw("Argued against", "accent")} a strategy on${sym}: ${esc(String(e.verdict))}` + strat;
   if (e.event === "sceptic_setting")
     return caIcon("accent") + `Set the ${caKw("sceptic check", "accent")} to ${esc(String((e.new || {}).mode))}`;
-  if (e.event === "test_not_saved") return caIcon("mut") + `Ran a test ${caKw("without saving", "mut")}` + strat;
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;
     if (k === "paper") return caIcon("accent") + `Put${sym} ${caKw("on paper", "accent")}` + strat;
@@ -380,6 +388,19 @@ export const PRACTICE_USD = 10000;
 /* A run "charged costs" when it recorded a fee or slippage above zero. A run that recorded
    its costs as zero (none charged) or that has no costs field (an older run) did not. */
 export const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
+/* Funding, as a run recorded it: what it came to and where the rate is from. A run or paper record made
+   before funding was charged (no costs.model 2) is marked, so it is never read beside a newer one as if
+   both paid the same costs. */
+export const fundingOf = r => {
+  const c = (r && r.costs) || {}, f = c.funding || {};
+  if ((+c.model || 0) < 2) return +c.funding_bps
+    ? {text: `funding ${+c.funding_bps} bps per 8 h`, from: "set by you", tip: "A flat rate typed for this run."}
+    : {text: "made without funding", from: "not charged", tip: f.says || "Saved before funding was charged. Its return leaves funding out, so do not compare it with a newer run.", warn: true, old: true};
+  if (f.model === "none") return {text: "no funding", from: "none", tip: f.says || ""};
+  const usd = +f.paid_usd || 0;
+  const from = {history: "venue history", proxy: "stand-in", typed: "set by you", assumed: "assumed"}[f.model] || "several sources";
+  return {text: `funding $${Math.abs(usd).toFixed(2)} ${usd < 0 ? "earned" : "paid"}, ${from}`, from, tip: f.says || "", warn: f.model === "assumed"};
+};
 
 /* What a stop hit at the US open cost this run (dashboard/sessions.py), for a stock that trades 24/7.
    null for every other market. A run from before that cost is marked, as one without funding is. */
@@ -604,12 +625,13 @@ export function paintDesk(force){
     // keep the stage search box usable across the ~2s poll repaint: if it had focus, remember the caret
     // and restore both after the re-render (a repaint only happens when the HTML actually changed)
     const act = document.activeElement;
-    const hadSearch = act && act.matches && act.matches("#deskv3 [data-search]");
+    const box0 = ["[data-search]", "[data-ptsearch]"].find(s => act && act.matches && act.matches("#deskv3 " + s));
+    const hadSearch = !!box0;
     const caret = hadSearch ? [act.selectionStart, act.selectionEnd] : null;
     const changed = setHTML(el, banner + renderDeskV3());
     applySearch();            // re-apply the stage search filter after a re-render
     if (changed && hadSearch){
-      const box = el.querySelector("[data-search]");
+      const box = el.querySelector(box0);
       if (box){ box.focus(); if (caret && caret[0] != null){ try { box.setSelectionRange(caret[0], caret[1]); } catch (err) { /* no selection API */ } } }
     }
     focusRow(el);

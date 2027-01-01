@@ -29,7 +29,12 @@ def module(name: str) -> str:
     src = (STATIC / f"{name}.js").read_text()
     # no re.S: with it, ".*?;" spans lines and swallows the code after the imports
     src = re.sub(r"^import .*;$", "", src, flags=re.M)
-    return re.sub(r"^export ", "", src, flags=re.M)
+    src = re.sub(r"^export ", "", src, flags=re.M)
+    # assetMark (assetmark.js) is imported by many views to show a logo beside a ticker; the mark
+    # is aria-hidden decoration, so a faithful stub returns nothing. `var`, so inlining several
+    # modules together never trips a redeclaration. assetmark.js itself is rendered for real in
+    # test_asset_marks.py.
+    return 'var assetMark = () => "";\n' + src
 
 
 def state_line(name: str) -> str:
@@ -1282,6 +1287,7 @@ __LIBRARY__
 __NEWS__
 __DESK__
 const aiCodeNotice = () => "";      // autoideas.js, rendered in test_autoideas_render.py
+const aeCard = () => "", leCard = () => "";
 __SCEPTIC__
 __STRATEGY__
 Object.assign(SV, __SV_STATE__);
@@ -1906,3 +1912,64 @@ def test_source_label_cleans_paths_and_urls_server_side():
     assert _source_label("https://api.example.com/v3/klines?x=1") == "api.example.com"
     assert _source_label("binanceusdm") == "binanceusdm"
     assert _source_label("") == ""
+
+
+# ---------------------------------------------------------------- what the costs took
+
+def _cost_page(tmp_path, costs, says=(), verdict="pass"):
+    run = {"strategy": "sample-trend", "n": 1, "verdict": verdict, "symbols": ["ZEPH"], "timeframe": "4h",
+           "started_at": 1_700_000_000, "costs": costs, "says": list(says), "bars": 1500,
+           "metrics": {"return_pct": 27.6, "sharpe": 1.4, "win_rate": 0.45, "trades": 90, "profit_factor": 1.6,
+                       "max_drawdown_pct": 5.0},
+           "trades": [], "equity_curve": [[1_700_000_000_000, 10000.0], [1_700_100_000_000, 12764.0]]}
+    out = render(stages=[], runs={"runs": [run]}, paper=[], deps=[],
+                 state={"trading": {"connections": [], "limits": {}, "positions": [], "journal": []}},
+                 tmp_path=tmp_path, bt_detail={"kind": "bt", "strategy": "sample-trend", "n": 1, "data": run})["bt_detail"]
+    assert not out.startswith("THREW:"), out
+    return out
+
+
+def _full_costs(**funding):
+    f = {"model": "history", "rate_source": "Hyperliquid perp ZEPH", "paid_usd": 128.35, "says": "Funding: the settled history.",
+         "approximations": ["An approximation."], **funding}
+    return {"fee_bps": 4.5, "slippage_bps": 6.2, "stop_slippage_bps": 11, "funding_bps": 0, "venue": "hyperliquid",
+            "assumed": False, "model": 2, "says": "Costs per side: x.", "funding": f,
+            "from": {"fee_bps": "hyperliquid, --venue", "slippage_bps": "your measured fills on hyperliquid",
+                     "stop_slippage_bps": "your measured stop fills on hyperliquid"},
+            "charged_usd": {"fee": 52.18, "slippage": 34.79, "funding": f["paid_usd"], "total": 86.97 + f["paid_usd"],
+                            "pct": {"fee": 0.52, "slippage": 0.35, "funding": 1.28, "total": 2.15}}}
+
+
+def test_the_results_page_shows_what_each_cost_took(tmp_path):
+    page = _cost_page(tmp_path, _full_costs(), says=["Costs per side: x."])
+    for part in ("What the costs took", "$52.18", "$34.79", "$128.35", "$215.32", "6.2 bps a side, stops 11 bps",
+                 "your own fills", "Hyperliquid perp ZEPH", "venue history", "An approximation.",
+                 "funding $128.35 paid, venue history"):
+        assert part in page, part
+    assert "Cleared every rule you set." in page      # the cost sentence sits in its own block now
+
+
+def test_earned_and_assumed_funding_read_as_what_they_are(tmp_path):
+    page = _cost_page(tmp_path, _full_costs(model="assumed", typical_bps_8h=1, paid_usd=-12.5))
+    assert "earned $12.50" in page and "funding $12.50 earned, assumed" in page and "1 bps per 8 h" in page
+
+
+def test_stops_at_the_us_open_are_their_own_line_and_the_rows_add_up(tmp_path):
+    c = _full_costs()
+    c["open_stop"] = {"extra_r": 0.25, "market": "US market", "from": "execution.open_stop_extra_r", "stops": 3,
+                      "usd": 75.0, "says": "Stops at the US market open: x."}
+    c["charged_usd"].update(open_stop=75.0, total=290.32)
+    c["charged_usd"]["pct"]["open_stop"] = 0.75
+    page = _cost_page(tmp_path, c)
+    for part in ("Stops at the US open", "up to 0.25 R more, 3 hit", "$75.00", "$290.32", "Stops at the US market open: x.",
+                 "US open stops $75.00", "funding $128.35 paid, venue history"):
+        assert part in page, part
+    assert "up to 0.25 R more" not in _cost_page(tmp_path, _full_costs())      # and not on any other market
+
+
+def test_a_run_from_before_funding_was_charged_is_marked(tmp_path):
+    old = {"fee_bps": 4.5, "slippage_bps": 3, "funding_bps": 0.0, "venue": "hyperliquid"}
+    page = _cost_page(tmp_path, old)
+    assert "made without funding" in page and "What the costs took" not in page
+    typed = _cost_page(tmp_path, {**old, "funding_bps": 1.0})     # it did pay a flat rate, typed for it
+    assert "made without funding" not in typed and "funding 1 bps per 8 h" in typed

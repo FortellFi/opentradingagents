@@ -98,7 +98,7 @@ def test_a_plan_is_locked_and_the_run_is_as_planned(lab):
     (("--holdout", "20"), "percent held back: 20.0, the plan says 0"),
     (("--oos-gap", "5"), "gap before the untuned part: 5, the plan says 0"),
     (("--trail", "1:0.5"), "the exit rules are not the ones in the plan"),
-    (("--funding-bps", "1"), "funding bps 1.0, the plan says 0.0"),
+    (("--funding-bps", "1"), "flat funding bps 1.0, the plan says the venue's own"),
     (("--time-limit", "5"), "the exit rules are not the ones in the plan")])
 def test_a_run_that_differs_says_what_differed(lab, more, what):
     lab.plan()

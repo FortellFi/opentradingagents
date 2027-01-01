@@ -326,7 +326,11 @@ ROUTES = {
     "/api/ccxt/install": None, "/api/promote": "looser", "/api/news-check/answer": "page",
     "/api/weights": "looser",
     "/api/news-sources": "looser",
-    "/api/alerts/": "page", "/api/version/switch": "page", "/api/stop": None, "/api/discard": None,
+    "/api/alerts/": "page",
+    # price watches: no key, no address, no trading; a program on this computer may add one, and the
+    # remote link is refused at every level (remote.POST_RIGHTS). Not a loosening.
+    "/api/market-alerts/": None,
+    "/api/version/switch": "page", "/api/stop": None, "/api/discard": None,
     "/api/profile": "looser", "/api/rules": "looser", "/api/trade-settings": "looser",
     "/api/accounts/start": "page", "/api/accounts/keep": "page", "/api/accounts/reopen": "page",
     "/api/accounts/label": None, "/api/approvals/decide": "looser", "/api/kill": "looser",
@@ -343,12 +347,14 @@ ROUTES = {
     "/api/auto-ideas/lesson": None, "/api/goal": None,
     # a preferred model grants no right and changes no permission, so it needs no page check
     "/api/agent-models": None,
+    "/api/chat/send": "page", "/api/chat/clear": "page", "/api/chat/perm": "page", "/api/chat/decide": "page",
     # the remote link's own settings, which also need the passphrase (tests/test_remote.py)
     "/api/remote/lower": None, "/api/remote/end-sessions": None, "/api/remote/raise": "page",
     "/api/remote/unlock": "page", "/api/remote/passphrase": "page", "/api/remote/clear-passphrase": "page",
 
     "/api/late-signal": "looser", "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
     "/api/sceptic/setting": "looser", "/api/sceptic/answer": "page",
+    "/api/late-entry": None,                # repeats a test with the entry late; no run, no try, no setting
 }
 
 

@@ -7,8 +7,9 @@
  *  the entire reason paper runs at all.
  */
 import {DASH, esc, fmtPct, isNum, marketHoursLine, PART_SEP, pct1} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {getJSON} from "./app.js";
-import {D, PRACTICE_USD, RULE_ROWS, costed, openStopOf, stratHref} from "./desk.js";
+import {D, PRACTICE_USD, RULE_ROWS, costed, fundingOf, openStopOf, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
@@ -345,7 +346,7 @@ function breakEvenCard(be){
 /** Buy-and-hold: what one buy over the same window, paying the same costs once, would have
  *  done. Two comparisons: the raw return gap, and the gap once both sides take the same
  *  drawdown, because buy-and-hold is fully invested while the strategy risks a fraction. */
-function baselineCard(bh, m){
+function baselineCard(bh, m, funding){
   if (!bh || !isNum(bh.return_pct)) return "";
   const usd = v => isNum(v) ? fmtUsdS(PRACTICE_USD * v / 100, 0) : DASH;
   const edge = (e) => isNum(e)
@@ -367,7 +368,7 @@ function baselineCard(bh, m){
         buy and hold returns about ${usd(bh.baseline_scaled_return_pct)}, an edge of
         ${isNum(bh.risk_adjusted_edge_pct) ? usd(bh.risk_adjusted_edge_pct) : DASH}.` : "";
   return `<div class="dcard"><div class="dhead"><h2>Against just buying and holding</h2>
-      <span class="dnote">same market, same window, same costs</span></div>
+      <span class="dnote">same market, same window, ${funding ? "same fee and slippage, no funding" : "same costs"}</span></div>
     <div class="dbody"><div class="cmpkv">
       <span></span><span class="n dnote">strategy</span><span class="n dnote">buy and hold</span>
       <span class="lab">Would have made<small>return</small></span>
@@ -414,7 +415,7 @@ function badLuckCard(bl){
 }
 
 function edgeReal(r){
-  const be = breakEvenCard(r.break_even), bh = baselineCard(r.buy_and_hold, r.metrics || {}),
+  const be = breakEvenCard(r.break_even), bh = baselineCard(r.buy_and_hold, r.metrics || {}, r.funding_usd || (((r.costs || {}).funding || {}).paid_usd)),
         bl = badLuckCard(r.bad_luck), nb = nearbyCard(r.nearby), wf = whyFewCard(r.why_few);
   if (!be && !bh && !bl && !nb && !wf) return "";
   return `<div class="dcard" style="background:none;border:none;padding:0;box-shadow:none">
@@ -517,6 +518,36 @@ function costsFrom(c){
   return {label: c.assumed ? "typical costs, assumed" : own ? "set by you" : `${c.venue} costs`,
           tip: c.says || "", assumed: !!c.assumed};
 }
+const fundingChip = r => { const f = fundingOf(r); return `<span class="btv-chip jar${f.warn ? " warn" : ""}" data-tip="${esc(f.tip)}">${esc(f.text)}</span>`; };
+/* Where one cost's rate came from, in a word or two. */
+function costSource(s){
+  s = String(s || "");
+  if (!s || s === "assumed") return s || "not recorded";
+  if (s.startsWith("your measured")) return "your own fills";
+  return /^(--|execution\.)/.test(s) ? "set by you" : s.split(",")[0];
+}
+/* What each cost took over the whole run: Fee, Slippage, Funding, the stops at the US open on a stock
+   that trades 24/7, and a total, each with its rate and where that came from. Only a run that recorded them. */
+function costBlock(r){
+  const c = r.costs || {}, u = c.charged_usd, from = c.from || {}, f = c.funding || {}, fund = fundingOf(r), at = openStopOf(r);
+  if (!u) return "";
+  const took = k => `${u[k] < 0 ? "earned " : ""}${esc(fmtUsd(Math.abs(u[k]), 2))}${isNum((u.pct || {})[k]) ? ` <small>${Math.abs(u.pct[k]).toFixed(2)}%</small>` : ""}`;
+  const row = (k, name, rate, src, warn) => `<div class="cst-row${k === "total" ? " cst-total" : ""}"><span class="cst-k">${name}</span>
+    <span class="cst-rate">${esc(rate)}</span><span class="cst-src${warn ? " warn" : ""}">${esc(src)}</span><span class="cst-took">${took(k)}</span></div>`;
+  const stop = isNum(c.stop_slippage_bps) && c.stop_slippage_bps !== c.slippage_bps ? `, stops ${c.stop_slippage_bps} bps` : "";
+  const fundRate = f.model === "none" ? "none" : f.model === "typed" ? `${c.funding_bps} bps per 8 h`
+    : f.model === "assumed" ? `${f.typical_bps_8h} bps per 8 h` : f.rate_source || "";
+  const why = [c.says, f.says, (c.open_stop || {}).says, ...(f.approximations || [])].filter(Boolean);
+  return `<div class="dcard cst"><div class="dhead"><h2>What the costs took</h2><span class="dnote">over the whole run, in percent of the starting money</span></div>
+    <div class="dbody">
+      ${row("fee", "Fee", `${c.fee_bps} bps a side`, costSource(from.fee_bps), from.fee_bps === "assumed")}
+      ${row("slippage", "Slippage", `${c.slippage_bps} bps a side${stop}`, costSource(from.slippage_bps), from.slippage_bps === "assumed")}
+      ${row("funding", "Funding", fundRate, fund.from, fund.warn)}
+      ${at && isNum(u.open_stop) ? row("open_stop", "Stops at the US open", +c.open_stop.extra_r ? `up to ${+c.open_stop.extra_r} R more, ${c.open_stop.stops || 0} hit` : "off", /^set for/.test(c.open_stop.from || "") ? "set by you" : "your setting", at.warn) : ""}
+      ${row("total", "Total", "", "")}
+      <details class="cst-more"><summary>How these were worked out</summary>${why.map(x => `<p>${esc(x)}</p>`).join("")}</details>
+    </div></div>`;
+}
 function testedCard(r){
   const c = r.costs || {}, fee = +c.fee_bps || 0, slip = +c.slippage_bps || 0;
   const o = r.out_of_sample || {};
@@ -530,6 +561,7 @@ function testedCard(r){
     ["Costs charged", fee || slip
       ? `<span class="jar" data-tip="${esc(costsFrom(c).tip)}">${(fee / 100).toFixed(2)}% fee + ${(slip / 100).toFixed(2)}% slippage per side <span class="dnote">(${fee} + ${slip} bps${costsFrom(c).label ? `, ${esc(costsFrom(c).label)}` : ""})</span></span>`
       : `<span class="jar" data-tip="A result with no costs is the best case, not the likely one. Ask your agent to re-run it with fees.">no fees or slippage</span>`],
+    ["Funding", `<span class="jar${fundingOf(r).warn ? " cst-warn" : ""}" data-tip="${esc(fundingOf(r).tip)}">${esc(fundingOf(r).text)}</span>`],
     ...(openStopOf(r) ? [["Stops at the US open", `<span class="jar" data-tip="${esc(openStopOf(r).tip)}"${openStopOf(r).warn ? ' style="color:var(--warn)"' : ""}>${esc(openStopOf(r).word)}</span>`]] : []),
     ["Starting money", `${esc(fmtUsd(PRACTICE_USD, 0))}, the practice account`],
     ["Entries skipped", isNum(r.skipped_entries)
@@ -573,7 +605,7 @@ export function btDetail(r, runs){
   const tries = runs.length, stage = (D.stages || []).find(s => s.strategy === r.strategy) || {};
   const onPaper = stage.stage === "paper" || stage.stage === "live";
   const sym = (r.symbols || [])[0] || "", tf = r.timeframe || "", W = chartW(true);
-  const oosFrom = oos.from_ts, says = (r.says || [])[0] || (pass ? "Cleared every rule you set." : "Did not clear your rules.");
+  const oosFrom = oos.from_ts, said = (r.says || [])[0], says = (pass && said === costs.says ? "" : said) || (pass ? "Cleared every rule you set." : "Did not clear your rules.");
   const startEq = curve.length ? curve[0][1] : PRACTICE_USD, endEq = curve.length ? curve[curve.length - 1][1] : null;
   const win = isNum(m.win_rate) ? m.win_rate * 100 : null;
   const avgR = ts => { const sel = trades.filter(t => ts == null || t.entry_ts >= ts); return sel.length ? sel.reduce((a, t) => a + (t.r || 0), 0) / sel.length : null; };
@@ -598,6 +630,7 @@ export function btDetail(r, runs){
     !(costs.fee_bps || costs.slippage_bps) ? `<span class="btv-chip">costs off</span>`
       : costsFrom(costs).assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
     (isNum(costs.fee_bps) || isNum(costs.slippage_bps)) ? `<span class="btv-chip jar" data-tip="${esc(costsFrom(costs).tip)}">fee ${costs.fee_bps} bps${PART_SEP}slippage ${costs.slippage_bps} bps${costsFrom(costs).label && !costsFrom(costs).assumed ? `${PART_SEP}${esc(costsFrom(costs).label)}` : ""}</span>` : "",
+    fundingChip(r),
     openStopOf(r) ? `<span class="btv-chip jar${openStopOf(r).warn ? " warn" : ""}" data-tip="${esc(openStopOf(r).tip)}">${esc(openStopOf(r).text)}</span>` : "",
     `<span class="btv-chip">${esc([srcLabel(r.data_source), tf].filter(Boolean).join(" "))} candles</span>`,
     windowSay ? `<span class="btv-chip">${esc(windowSay)}</span>` : "",
@@ -638,7 +671,7 @@ export function btDetail(r, runs){
   const mk = [...byMk.values()].sort((a, b) => (b.sh ?? -99) - (a.sh ?? -99));
   const shMax = Math.max(1, ...mk.map(x => Math.abs(x.sh || 0)));
   const markets = mk.length ? `<table class="btv-mk"><thead><tr><th>Market</th><th class="num">Return</th><th class="btv-mksh">Sharpe</th></tr></thead><tbody>${mk.slice(0, 8).map(x =>
-    `<tr${x.n === r.n ? ` class="on"` : ""}><td class="btv-mkm">${esc(shortSymSafe(x.sym))}</td><td class="num ${toneOf(x.ret)}">${fmtPct(x.ret, 1)}</td>
+    `<tr${x.n === r.n ? ` class="on"` : ""}><td class="btv-mkm">${assetMark(x.sym)}${esc(shortSymSafe(x.sym))}</td><td class="num ${toneOf(x.ret)}">${fmtPct(x.ret, 1)}</td>
       <td class="btv-mksh"><div class="barbg sm"><i class="${(x.sh || 0) >= (rules.sharpe_min || 1) ? "up" : (x.sh || 0) < 0 ? "down" : "warn"}" style="width:${(Math.abs(x.sh || 0) / shMax * 100).toFixed(0)}%"></i></div><span class="btv-mkshv">${isNum(x.sh) ? x.sh.toFixed(2) : "n/a"}</span></td></tr>`).join("")}</tbody></table>`
     : `<div class="dempty" style="padding:4px 0">Only this market has a saved run.</div>`;
   // parameters + pass/fail rules
@@ -661,7 +694,7 @@ export function btDetail(r, runs){
   return `${crumb(0, "Desk")}
   ${runningBannerFor(r.strategy)}
   <div class="btv-head">
-    <div class="btv-who"><h1><a class="stratlink" href="${stratHref(r.strategy)}" title="Open the ${esc(r.strategy)} strategy page">${esc(r.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>${sym ? ` <span class="btv-sym">${esc(shortSymSafe(sym))}${tf ? PART_SEP + esc(tf) : ""}</span>` : ""}
+    <div class="btv-who"><h1><a class="stratlink" href="${stratHref(r.strategy)}" title="Open the ${esc(r.strategy)} strategy page">${esc(r.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>${sym ? ` <span class="btv-sym">${assetMark(sym)}${esc(shortSymSafe(sym))}${tf ? PART_SEP + esc(tf) : ""}</span>` : ""}
       ${tries > 1 ? `<span class="btv-trypick">${themedSelect("det.try", String(r.n),
         runs.slice().sort((a, b) => b.n - a.n).map(x => [String(x.n), `try #${x.n} of ${tries}, ${x.verdict === "pass" ? "passed" : "failed"}`]),
         "Which backtest run")}</span>` : ""}</h1>
@@ -670,6 +703,7 @@ export function btDetail(r, runs){
   </div>
   <div class="btv-chips">${chips}</div>
   ${tiles}
+  ${costBlock(r)}
   ${variantsCard(r)}
   <div class="dcard"><div class="dhead"><h2>Equity curve &amp; drawdown</h2>
       <span class="dnote">${isNum(endEq) ? `${esc(fmtUsd(startEq, 0))} start → ${esc(fmtUsd(endEq, 0))}` : ""}${isNum(oosFrom) ? `${PART_SEP}shaded = untuned` : ""}, costs included</span></div>
@@ -953,6 +987,7 @@ function fromRow(run){
     esc(run.timeframe || ""),
     costed(run) ? `costs ${+run.costs.fee_bps || 0} + ${+run.costs.slippage_bps || 0} bps`
       : run.costs ? `<b style="color:var(--warn)">no costs charged</b>` : "costs not recorded",
+    fundingOf(run).old ? `<span class="cst-warn">made without funding</span>` : esc(fundingOf(run).text),
     openStopOf(run) ? (openStopOf(run).warn ? `<span style="color:var(--warn)">${esc(openStopOf(run).text)}</span>` : esc(openStopOf(run).text)) : "",
   ].filter(Boolean);
   return `<div class="dcard"><div class="dbody pd-from">
@@ -1037,7 +1072,7 @@ export function paperDetail(t, run, cmp){
     : `<button class="dbtn ${allowLive ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${allowLive ? "" : "disabled"} title="Only you can switch an exchange on">Go live</button>`;
   const head = `<div class="btv-head">
     <div class="btv-who"><h1><a class="stratlink" href="${stratHref(t.strategy, t.symbol)}" title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>
-      <span class="btv-sym">${esc(shortSymSafe(t.symbol))}${t.timeframe ? PART_SEP + esc(t.timeframe) : ""}</span></h1>
+      <span class="btv-sym">${assetMark(t.symbol)}${esc(shortSymSafe(t.symbol))}${t.timeframe ? PART_SEP + esc(t.timeframe) : ""}</span></h1>
       ${stageRow.description ? `<p class="btv-desc">${esc(stageRow.description)}</p>` : ""}</div>
     <div class="btv-verdict ${ans.cls}">
       <span class="btv-vic">${ans.vic}</span>
@@ -1051,6 +1086,7 @@ export function paperDetail(t, run, cmp){
     !on ? `<span class="btv-chip warn">no costs charged</span>`
       : cf.assumed ? `<span class="btv-chip warn">Costs assumed</span>` : `<span class="btv-chip ok">✓ Costs on</span>`,
     on ? `<span class="btv-chip jar" data-tip="${esc(cf.tip)}">fee ${fee} bps${PART_SEP}slippage ${slip} bps${cf.label && !cf.assumed ? `${PART_SEP}${esc(cf.label)}` : ""}</span>` : "",
+    fundingChip(t),
     openStopOf(t) ? `<span class="btv-chip jar${openStopOf(t).warn ? " warn" : ""}" data-tip="${esc(openStopOf(t).tip)}">${esc(openStopOf(t).text)}</span>` : "",
     t.data_source ? `<span class="btv-chip">${esc([srcLabel(t.data_source), t.timeframe].filter(Boolean).join(" "))} candles</span>` : "",
     `<span class="btv-chip">on paper since ${esc(fmtDay(t.since * 1000, true))}, ${esc(String(t.days))} day${t.days === 1 ? "" : "s"}</span>`,

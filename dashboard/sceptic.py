@@ -6,6 +6,7 @@ Two parts:
 * **Facts** (``facts``), plain code and no AI, from the strategy's main recorded run (picked as
   ``mainrun.main_runs`` picks it) plus a few cheap reruns: the result without its best trades and
   its best quarter, costs doubled, each numeric setting moved 20% either way (``nearby.check``),
+  the entry later (``late_entry.check``),
   the untuned part against the tuned part, long and short apart, buy and hold and random entry when
   on record, how many trades and years, how many versions and ideas were tried, the case against
   and its ``Wrong if``, and time in the market shared with strategies already running. Each fact
@@ -261,12 +262,12 @@ def set_rule(change: Dict, source: str, page: bool = False) -> Dict:
 
 # ================================================================== the main run
 
-def main_run(runs: Sequence[Dict], symbol: str, declared: Optional[Sequence[str]] = None,
-             timeframe: Optional[str] = None) -> Tuple[Optional[Dict], str]:
-    """The main run on ``symbol``, picked by ``mainrun.MAIN_RULE``, and why. None when there is none."""
+def main_run(runs: Sequence[Dict], symbol: str, timeframe: Optional[str] = None) -> Tuple[Optional[Dict], str]:
+    """The main run on ``symbol``, picked by ``mainrun.MAIN_RULE``, and why. None when there is none. The market is named here, so
+    it counts whether or not the strategy lists it: a strategy can be tested and traded on a market its own file does not name."""
     from . import mainrun
     want = str(symbol).upper()
-    mine = [m for m in mainrun.main_runs(list(runs), declared) if want in mainrun.market_of(m["run"])[0]]
+    mine = [m for m in mainrun.main_runs(list(runs), [want]) if want in mainrun.market_of(m["run"])[0]]
     if not mine:
         return None, f"no run on {want} with costs charged and results recorded"
     if timeframe:
@@ -378,9 +379,12 @@ def quarters(trades: List[Dict], start: float, from_ts: Optional[int] = None,
 
 
 def _charged(run: Dict, trades: List[Dict]) -> Optional[Tuple[float, float]]:
-    """What the run paid in fees and in slippage, in dollars, worked out from its trades. None when a
-    trade does not record its size and prices."""
+    """What the run paid in fees and in slippage, in dollars: as it recorded them (``charged_usd``, the
+    slippage of its stops included), else worked out from its trades. None when neither is on record."""
     c = run.get("costs") or {}
+    took = c.get("charged_usd") or {}
+    if _num(took.get("fee")) and _num(took.get("slippage")):
+        return took["fee"], took["slippage"]
     if not trades or not all(_num(t.get(k)) for t in trades for k in ("entry", "exit", "qty")):
         return None
     if not (_num(c.get("fee_bps")) and _num(c.get("slippage_bps"))):
@@ -600,11 +604,10 @@ def running_others(name: str, deps: Optional[List[Dict]] = None, all_runs: Optio
             continue
         seen.add(key)
         try:
-            other = spec.get(d["strategy"])
-            declared, tf = other.markets, other.timeframe
-        except Exception:  # noqa: BLE001 - a strategy that cannot be read is compared without its markets
-            declared, tf = None, None
-        r, _ = main_run([x for x in all_runs if x.get("strategy") == d["strategy"]], d["symbol"], declared, tf)
+            tf = spec.get(d["strategy"]).timeframe
+        except Exception:  # noqa: BLE001 - a strategy that cannot be read is compared without its timeframe
+            tf = None
+        r, _ = main_run([x for x in all_runs if x.get("strategy") == d["strategy"]], d["symbol"], tf)
         out.append({"strategy": d["strategy"], "symbol": d["symbol"], "mode": d["mode"], "run": r})
     return out
 
@@ -662,6 +665,18 @@ def rerun_facts(run: Dict, rerun: Callable[[Dict, float], Dict], rules: Dict,
                         "rows": nb.get("rows"), "not_checked": nb.get("not_checked")},
                        "The same past data as the backtest, so steady is reassurance, not proof. A setting that "
                        "breaks at 20% is a question for the reviewer, not a verdict."))
+    late = getattr(rerun, "late", None)
+    if late is not None:
+        try:
+            if clock() > deadline:
+                raise OutOfTime("the time budget for reruns was used up")
+            got = late(deadline - clock())
+            facts.append(_fact("late_entry", "If you enter late", got["says"],
+                               {"verdict": got["verdict"], "enough": got["enough"], "rows": got["rows"]},
+                               "The same trades entered later, on the same past data. A result that needs perfect timing is hard to get live."))
+        except Exception as e:  # noqa: BLE001 - said, never a crash
+            why = "the time budget for reruns was used up" if clock() > deadline else _went_wrong(e)
+            facts.append(_fact("late_entry", "If you enter late", f"Could not run: {why}.", {}))
     out.update(done=True, facts=facts, seconds=round(clock() - started, 1),
                says=("Reruns on the same window, never recorded as runs or counted as tries."
                      + ("" if same else " The rerun at the run's own costs does not match the record (today's "
@@ -670,10 +685,12 @@ def rerun_facts(run: Dict, rerun: Callable[[Dict, float], Dict], rules: Dict,
     return out
 
 
-def make_rerun(s: Any, run: Dict, cfg: Dict) -> Tuple[Optional[Callable[[Dict, float], Dict]], str]:
-    """A rerun of ``run`` on its own data source and window, or None and why not. Loads candles the
-    way a backtest does (a cache first), so it may read the source once; nothing is recorded."""
-    from . import backtest, data, exits as exits_mod
+def rerun_setup(s: Any, run: Dict, cfg: Dict, symbol: Optional[str] = None) -> Tuple[Optional[Dict], str]:
+    """What a rerun of ``run`` needs: its market (``symbol``: one of a run over several), source, candles and the arguments it gave to
+    ``backtest.run``; or None and why not. Loads candles the way a backtest does (a cache first), so it may read the source once.
+    It is charged what the run was: the same slippage of a stop, funding from the same place, and the same loss of a stop at the US
+    open. A run from before a cost existed is not charged it."""
+    from . import data, events, exits as exits_mod, funding as funding_mod, sessions
     if getattr(s, "is_universe", False):
         return None, "a strategy that ranks markets is not rerun here"
     if getattr(s, "inputs", None):
@@ -682,26 +699,53 @@ def make_rerun(s: Any, run: Dict, cfg: Dict) -> Tuple[Optional[Callable[[Dict, f
         return None, "a run with held-back data is not rerun here, so the held-back part stays unseen"
     syms = run.get("symbols") or []
     source = run.get("data_source")
-    if len(syms) > 1:
+    several = len(syms) > 1
+    if several and symbol not in syms:
         return None, "a run over several markets at once is not rerun here"
     bars, since, until = run.get("bars") or 0, run.get("from_ts"), run.get("to_ts")
     if not syms or not syms[0] or not source or not bars or not since or not until:
         return None, "the run does not record its market, data source and dates"
     if source == "-":
         return None, "the run read its prices from standard input, which cannot be read again"
+    sym = symbol if several else syms[0]
     # the very bars of the run: one more in front, and a strategy could take other trades
     newer = max(0, int(time.time() * 1000 - until) // data.timeframe_ms(s.timeframe))
-    loaded = data.load(source, syms[0], s.timeframe, max(bars + min(newer, MAX_NEWER) + 2, 50))
+    loaded = data.load(source, sym, s.timeframe, max(bars + min(newer, MAX_NEWER) + 2, 50))
     candles = [c for c in loaded if since <= c["ts"] <= until]
-    if len(candles) < bars * 0.95:
+    if len(candles) < (data.MIN_BARS if several else bars * 0.95):     # each market of a list has its own first day
         return None, "the prices at hand no longer cover the run's dates; run the backtest again"
     c = run.get("costs") or {}
-    fee, slip, funding = (float(c.get(k) or 0) for k in ("fee_bps", "slippage_bps", "funding_bps"))
+    fee, slip, flat = (float(c.get(k) or 0) for k in ("fee_bps", "slippage_bps", "funding_bps"))
+    stop_slip = float(c["stop_slippage_bps"]) if _num(c.get("stop_slippage_bps")) else None
+    paid = None
+    if isinstance(c.get("funding"), dict) and c["funding"].get("model") in ("history", "proxy", "assumed"):
+        paid = funding_mod.events_for(funding_mod.plan(c.get("venue"), source, None, sym), sym,
+                                      candles[0]["ts"], candles[-1]["ts"] + data.timeframe_ms(s.timeframe))["events"]
+    # a stop at the US open costs what it cost in the run itself: none in a run from before that cost
+    at_open = c["open_stop"].get("extra_r") if isinstance(c.get("open_stop"), dict) else None
     rules = run.get("exits") if isinstance(run.get("exits"), dict) else exits_mod.effective(s, cfg)
+    return {"symbol": sym, "source": source, "candles": candles,
+            "engine": {"params": run.get("params") or {}, "fee_bps": fee, "slippage_bps": slip, "stop_slippage_bps": stop_slip,
+                       "funding_bps": flat, "funding_events": paid, "exits": rules,
+                       "open_stop": sessions.open_stop(cfg, source, sym, s.timeframe, typed=at_open) if _num(at_open) else None,
+                       "entry_gate": events.gate_for(s, sym) if run.get("event_pause") else None}}, ""
+
+
+def make_rerun(s: Any, run: Dict, cfg: Dict) -> Tuple[Optional[Callable[[Dict, float], Dict]], str]:
+    """A rerun of ``run`` on its own data source and window (``rerun_setup``), or None and why not. Nothing is recorded."""
+    from . import backtest, late_entry
+    got, why = rerun_setup(s, run, cfg)
+    if got is None:
+        return None, why
+    engine = got["engine"]
 
     def rerun(params: Dict, factor: float) -> Dict:
-        return backtest.run(s, candles, params=params, fee_bps=fee * factor, slippage_bps=slip * factor,
-                            funding_bps=funding, exits=rules, trials=1, wf_blocks=0)["all"]
+        stop_slip = engine["stop_slippage_bps"]
+        return backtest.run(s, got["candles"], **{**engine, "params": params, "fee_bps": engine["fee_bps"] * factor,
+                                                  "slippage_bps": engine["slippage_bps"] * factor,
+                                                  "stop_slippage_bps": None if stop_slip is None else stop_slip * factor},
+                            trials=1, wf_blocks=0)["all"]
+    rerun.late = lambda seconds: late_entry.check(s, {got["symbol"]: got}, cfg, got["source"], max_seconds=seconds)
     return rerun, ""
 
 
@@ -722,7 +766,7 @@ def facts(s: Any, symbol: str, runs: Optional[List[Dict]] = None, all_runs: Opti
     symbol = str(symbol).upper()
     all_runs = state.read_runs() if all_runs is None else all_runs
     runs = [r for r in all_runs if r.get("strategy") == s.name] if runs is None else runs
-    run, why = main_run(runs, symbol, s.markets, s.timeframe)
+    run, why = main_run(runs, symbol, s.timeframe)
     fp = files_fingerprint(s)
     head = {"strategy": s.name, "symbol": symbol, "at": int(time.time()), "fingerprint": fp,
             "not_luck": NOT_LUCK}
@@ -1062,7 +1106,7 @@ def record(s: Any, symbol: str, verdict: str, reasons: Sequence[str], next_test:
     if wrong_if_met is not None and wrong_if_met not in WRONG_IF:
         raise ValueError(f"--wrong-if-met must be one of: {', '.join(WRONG_IF)}")
     runs = state.read_runs(s.name) if runs is None else runs
-    run, why = main_run(runs, symbol, s.markets, s.timeframe)
+    run, why = main_run(runs, symbol, s.timeframe)
     if run is None:
         raise ValueError(f"there is nothing to review: {why}. Run a backtest with costs on {symbol} first.")
     fp = files_fingerprint(s)
@@ -1264,7 +1308,7 @@ def rows(loaded: Optional[Dict] = None) -> List[Dict]:
         fp = files_fingerprint(s)
         for sym in sorted(syms):
             st = status(name, sym, fp, None, ld, recs)
-            run, _ = main_run(mine, sym, s.markets, s.timeframe)
+            run, _ = main_run(mine, sym, s.timeframe)
             st["run"] = {"n": run.get("n"), "verdict": run.get("verdict")} if run else None
             out.append(st)
     return out
