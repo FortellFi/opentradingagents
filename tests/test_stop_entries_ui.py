@@ -25,15 +25,18 @@ STATIC = ROOT / "dashboard" / "static"
 
 def test_the_two_controls_are_distinct_and_calm():
     tr = (STATIC / "trading.js").read_text()
-    # a secondary (amber) button, left of the red kill button, with a two-line hover about what it keeps
-    assert 'class="topstop secondary" data-tr="stopentries"' in tr
-    assert "Keeps your open positions.&#10;Opens nothing new." in tr
-    # the kill button's hover now contrasts: it closes everything
-    assert "Closes every position now." in tr
+    # both controls are cards in the Trading window: the calm amber "Stop new trades" says what it
+    # keeps, the red "Stop all trading" says what it closes
+    assert 'twCard("hold", pause, "Stop new trades"' in tr
+    assert "Nothing new opens. Open positions keep their stops and exits." in tr
+    assert 'twCard("stop", stopIco, "Stop all trading"' in tr
+    assert "Closes every position this app opened" in tr
+    assert "${cNew}${cAll}" in tr                      # the calmer one comes first
     css = PAGE.read_text()
-    # the strip and the secondary button are amber (warn), never the red kill colour (down)
+    # the strip and the Stop-new-trades card are amber (warn), never the red kill colour (down)
     assert ".banner.hold{background:var(--warn-bg)}" in css
-    assert ".topstop.secondary{border-color:var(--warn)" in css
+    assert ".tw-cico.hold{color:var(--warn);background:var(--warn-bg)}" in css
+    assert ".tw-cico.stop{color:var(--down)" in css
 
 
 def test_the_amber_strip_is_one_plain_sentence():
@@ -57,17 +60,18 @@ def test_the_end_time_on_screen_is_local_with_the_day_named():
 
 def test_when_on_a_filled_button_stays_on_every_page():
     tr = (STATIC / "trading.js").read_text()
-    # the top-bar control turns into a FILLED amber button that opens the Allow dialog, on every page
-    assert 'class="topstop seon" data-tr="allow-entries"' in tr
-    assert ">New trades stopped</span>" in tr
+    # the one top-bar control turns filled amber while new trades are stopped, on every page, and
+    # opens the Trading window, which offers to allow them again
+    assert 'const tKey = kill ? "stopped" : se.on ? "hold" : "on";' in tr
+    assert 'k === "hold" ? "New trades are stopped"' in tr      # its name and hover say the state
+    assert 'data-tr="win-allow"' in tr
     # the phone More menu mirrors it instead of always offering "Stop new trades"
-    assert 'se.on ? "allow-entries" : "stopentries"' in tr
-    assert 'se.on ? "New trades stopped" : "Stop new trades"' in tr
+    assert "moreSe.lastChild.nodeValue = tradeStateWord(tKey);" in tr
+    assert 'moreSe.classList.toggle("on", kill || se.on);' in tr
     css = PAGE.read_text()
-    assert ".topstop.seon{background:var(--warn)" in css        # filled amber
-    # the filled button is NOT hidden on a phone (only the off-state outline button is)
-    seon_rule = re.search(r"\.topstop\.seon \.topstop-lab::after\{content:\"Stopped\"\}", css)
-    assert seon_rule, "the filled button keeps a label on a phone"
+    assert ".tradectl.hold{color:var(--warn);border-color:var(--warn);background:var(--warn-bg)}" in css
+    # the control is never hidden, a phone included
+    assert not re.search(r"\.tradectl[^{}]*\{[^}]*display:\s*none", css)
 
 
 def test_the_grammar_agrees_with_the_count():
@@ -102,10 +106,11 @@ def test_a_blocked_approval_cannot_be_approved():
 
 def test_the_phone_top_bar_does_not_overflow():
     css = "".join(re.findall(r"<style[^>]*>(.*?)</style>", PAGE.read_text(), re.S))
-    m = re.search(r"@media \(max-width:760px\)\{.*?\.topstop\.secondary\{display:none\}", css, re.S)
-    assert m, "the secondary button must leave the top bar on a phone"
-    # and it is reachable from the More menu instead
-    assert 'data-tr="stopentries"' in PAGE.read_text()
+    # the top bar holds one small icon button for both controls, so there is nothing to move away
+    assert ".tradectl{display:inline-flex;align-items:center;justify-content:center;width:32px;height:30px" in css
+    assert "topstop" not in css and "topstop" not in (STATIC / "trading.js").read_text()
+    # and both are also reachable from the More menu, which opens the same window
+    assert 'class="more-stopentries" data-tr="tradewin-open"' in PAGE.read_text()
 
 
 def test_the_route_is_protected_and_flips_the_state():

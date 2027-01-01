@@ -1,5 +1,5 @@
 /** The Library: indicators, concepts, and the repositories worth reading. */
-import {$, copyWithFeedback, esc, setHTML, trim} from "./util.js";
+import {$, copyWithFeedback, esc, PART_SEP, setHTML, trim} from "./util.js";
 import {getJSON, writeHash} from "./app.js";
 import {D} from "./desk.js";
 import {S, paint, qs} from "./state.js";
@@ -87,7 +87,7 @@ export function repoCard(i){
       <h3><span class="repoowner">${esc(i.owner)}/</span>${esc(i.name)}</h3></div>
     <p class="reposays">${esc(i.says || "")}</p>
     <blockquote class="repowhy">${esc(i.why || "")}</blockquote>
-    <div class="repometa">${i.stars ? `<span class="repostars" title="GitHub stars">${STAR}${libStars(i.stars)}</span>·` : ""}<span>${esc(i.language)}</span>·<span>${esc(i.licence)}</span></div>
+    <div class="repometa">${i.stars ? `<span class="repostars" title="GitHub stars">${STAR}${libStars(i.stars)}</span>${PART_SEP}` : ""}<span>${esc(i.language)}</span>${PART_SEP}<span>${esc(i.licence)}</span></div>
     <div class="repofoot">
       <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">Open on ${esc(host)} ${ARROW}</a>
       <button class="addbtn" data-libask="Look at ${esc(full)} and tell me what from it is worth porting into a strategy here."
@@ -103,7 +103,7 @@ export function srcBadge(i){
   if (!i || i.source !== "community") return "";
   const ok = i.status === "verified", label = ok ? "Verified" : "Experimental";
   const who = i.author ? `@${esc(i.author)}` : "community";
-  return `<span class="srcbadge${ok ? " ok" : ""}" title="Community submission, ${esc(label.toLowerCase())}">${esc(who)} · ${label}</span>`;
+  return `<span class="srcbadge${ok ? " ok" : ""}" title="Community submission, ${esc(label.toLowerCase())}">${esc(who)}${PART_SEP}${label}</span>`;
 }
 
 export function libCard(i){
@@ -253,7 +253,7 @@ export function schematic(key){
 function illo(it, cls){
   const k = schematicKey(it);
   return `<figure class="${cls}">${schematic(k)}
-    <figcaption>Illustration · generic ${esc(SCHEM_LABELS[k])} schematic, not real data</figcaption></figure>`;
+    <figcaption>Illustration of a generic ${esc(SCHEM_LABELS[k])} schematic, not real data</figcaption></figure>`;
 }
 
 /* Which icon a section earns, from its own heading only. The icon is a hint; the words

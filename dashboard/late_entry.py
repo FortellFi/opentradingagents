@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import backtest, data, pooled, ratelimit, signals, state
+from .plain_words import per_dollar
 
 FILE = "late_entry.json"
 CANDLE = "candle"
@@ -180,11 +181,6 @@ def entered_late(s: Any, candles: List[dict], engine: Dict, trades: List[Dict], 
 
 
 # ================================================================== the answer
-
-def per_dollar(r: float) -> str:
-    """An average in R in plain words: what comes back for each dollar risked."""
-    return f"{'-' if r < -0.004 else '+'}${abs(r):.2f} for each $1 risked"
-
 
 def mean(xs: Sequence[float]) -> float:
     return sum(xs) / len(xs) if xs else 0.0

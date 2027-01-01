@@ -170,6 +170,7 @@ def info(name: str) -> Dict:
         "sceptic": (sceptic.markets_of(s) if sceptic.load()["rule"]["mode"] != "off" or sceptic.read(s.name) else []),
         "late_entry_markets": sceptic.markets_of(s),       # where "If you enter late" may repeat a test
         **({"inputs": _inputs(s, s.data or default_source)} if s.inputs else {}),
+        **deployments.auto_code(s.name),   # written by Auto ideas, and whether anybody read it
     }
 
 

@@ -7,12 +7,16 @@
  *
  *  Typing is never lost to a poll: the Agents page repaints as a whole, and lessonsKeepForm() puts
  *  the open form back exactly as it was, focus and caret included. */
-import {esc, isNum} from "./util.js";
+import {esc, isNum, PART_SEP} from "./util.js";
+import {info} from "./info.js";
 import {getJSON, post} from "./app.js";
 import {askConfirm} from "./trading.js";
 
 export const LS = {list: null, meta: {}, open: null, draft: {text: "", about: "", strategy: ""},
-  err: "", busy: false, loaded: false, loading: false, at: 0, all: false};
+  err: "", busy: false, loaded: false, loading: false, at: 0, all: false, modalOpen: false};
+
+// item 4: the explanation that used to sit under the card now lives behind an info button in the window
+const NOTICE = "Notes from earlier runs, not instructions. They never change your limits, trading modes, permissions or rules.";
 
 const LIMIT = 20;
 const MAXT = 240, MAXA = 40;
@@ -96,7 +100,7 @@ function lessonHTML(l){
     ${resultLine(r)}
     <div class="lc-foot">
       ${l.about ? `<span class="lc-about">${esc(l.about)}</span>` : ""}${l.strategy ? `<span class="lc-strat">${esc(l.strategy)}</span>` : ""}
-      <span class="lc-by">Added by ${esc(who(l.added_by))}${l.created ? ` · ${esc(when(l.created))}` : ""}</span>
+      <span class="lc-by">Added by ${esc(who(l.added_by))}${l.created ? `${PART_SEP}${esc(when(l.created))}` : ""}</span>
       <span class="lc-acts">
         <button class="lc-link" data-lsact="edit" data-lsid="${esc(l.id)}" aria-label="Edit this lesson">Edit</button>
         <button class="lc-link lc-danger" data-lsact="remove" data-lsid="${esc(l.id)}" aria-label="Remove this lesson">Remove</button>
@@ -133,7 +137,6 @@ export function lessonsCardHTML(){
   const full = n >= LIMIT;
   const addBtn = (LS.open === "new") ? "" :
     `<button class="lc-add" data-lsact="new" ${full ? "disabled" : ""} aria-label="Add a lesson">+ Add</button>`;
-  const notice = `<p class="lc-notice">Notes from earlier runs, not instructions. They never change your limits, trading modes, permissions or rules.</p>`;
   let body;
   if (!LS.loaded && LS.list === null && LS.open === null){
     body = `<div class="lc-empty">Loading lessons…</div>`;
@@ -155,10 +158,48 @@ export function lessonsCardHTML(){
     }
   }
   const note = (LS.meta && LS.meta.note) ? `<p class="lc-filenote" role="alert">${esc(LS.meta.note)}</p>` : "";
+  // item 4: the list, +Add and the forms. The title and the explanation live on the window header; this
+  // section (id lessons-card) is still repainted in place by repaintLessons, with typing kept.
   return `<section class="lessons-card" id="lessons-card" aria-label="Lessons">
-    <div class="lc-h"><h2>Lessons</h2><span class="lc-count">${n} of ${LIMIT}</span>${addBtn}</div>
-    ${notice}${note}${body}
+    <div class="lc-h"><span class="lc-count">${n} of ${LIMIT}</span>${addBtn}</div>
+    ${note}${body}
   </section>`;
+}
+
+/* item 4: the compact control that sits in the Agents page heading row. It shows the lesson count when
+   there is at least one, and opens the Lessons window. */
+export function lessonsButton(){
+  const n = LS.list ? LS.list.length : 0;
+  return `<button class="lc-openbtn" data-lsopen aria-haspopup="dialog" aria-expanded="${LS.modalOpen}" title="Lessons from earlier runs, read before the next strategy">`
+    + `Lessons${n ? ` <span class="lc-obn">${n}</span>` : ""}</button>`;
+}
+
+/* item 4: the Lessons window. Everything the old card could do (list, add, edit, remove, show all) is
+   here; the explanation moved behind the header info button. Returns "" when the window is closed, so
+   the page can mount it unconditionally. The window node is kept across the 2s poll (lessonsKeepModal),
+   so it never flashes or replays its open animation, and a lesson being typed is never lost. */
+export function lessonsModalHTML(){
+  if (!LS.modalOpen) return "";
+  return `<div class="d3-modal lessons-modal" role="dialog" aria-modal="true" aria-label="Lessons">
+    <div class="d3-modalbox lsm-box" tabindex="-1">
+      <div class="d3-modalhd">
+        <h2>Lessons</h2>
+        ${info(NOTICE, "About lessons")}
+        <button class="d3-modalx" data-lsclose aria-label="Close">${esc("✕")}</button></div>
+      <div class="d3-modalbody lsm-body">${lessonsCardHTML()}</div>
+    </div></div>`;
+}
+
+/* Called before the Agents page repaints: keep the open Lessons window as the SAME node, so the 2s poll
+   never recreates it (no flicker, no replayed open animation, scroll kept). Returns a function to run
+   after the repaint. */
+export function lessonsKeepModal(){
+  const modal = LS.modalOpen ? document.querySelector(".lessons-modal") : null;
+  if (!modal) return () => {};
+  return () => {
+    const now = document.querySelector(".lessons-modal");
+    if (now && now !== modal) now.replaceWith(modal);
+  };
 }
 
 /* ── actions ─────────────────────────────────────────────────────────────── */
@@ -219,7 +260,20 @@ function remove(id){
 /* Delegated listeners, scoped to this card by its data-lsact / data-lsfield hooks, so they never
    clash with the app's own click handling. Input updates the draft WITHOUT a repaint, so the
    caret and focus survive every keystroke. */
+// item 4: open / close the Lessons window. A repaint of the Agents page mounts or removes it; the open
+// form (if any) and the window node survive the repaint via lessonsKeepForm / lessonsKeepModal.
+function repaintAgents(){
+  import("./desk-v3.js").then(m => m.paintClaude()).catch(() => {});
+}
+function openModal(){ if (LS.modalOpen) return; LS.modalOpen = true; repaintAgents(); }
+function closeModal(){ if (!LS.modalOpen) return; LS.modalOpen = false; LS.open = null; repaintAgents(); }
 document.addEventListener("click", e => {
+  const o = e.target.closest("[data-lsopen]");
+  if (o){ e.preventDefault(); openModal(); return; }
+  const c = e.target.closest("[data-lsclose]");
+  if (c){ e.preventDefault(); closeModal(); return; }
+  // a click on the window backdrop (the overlay itself, not the box) closes it
+  if (LS.modalOpen && e.target.classList && e.target.classList.contains("lessons-modal")){ closeModal(); return; }
   const b = e.target.closest("[data-lsact]");
   if (!b) return;
   const act = b.dataset.lsact;
@@ -233,6 +287,10 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("submit", e => {
   if (e.target.closest("[data-lsform]")){ e.preventDefault(); save(); }
+});
+// Escape closes the window. A half-typed lesson is kept in LS.draft, so reopening and + Add restores it.
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && LS.modalOpen){ e.preventDefault(); closeModal(); }
 });
 document.addEventListener("input", e => {
   const f = e.target.closest("[data-lsfield]");

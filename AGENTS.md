@@ -7,9 +7,9 @@ using opentradingagents to trade.
 
 opentradingagents is an open library of indicators and techniques Claude composes a trading
 strategy from, plus the `opentradingagents` CLI and live dashboard to backtest it, forward
-test it on pretend money and, optionally, trade it on an exchange through CCXT or a local
-adapter, with hard risk limits. No strategies ship with it: each one is written for the user
-who asked, one at a time, into `~/.opentradingagents/strategies`.
+test it on paper and, optionally, trade it on an exchange through CCXT or a local
+adapter, with hard risk limits. No strategies ship with it but one plain example to watch on paper:
+each one is written for the user who asked, one at a time, into `~/.opentradingagents/strategies`.
 Run the CLI with `python3 bin/opentradingagents ...` (no install needed) or `opentradingagents` after `pip install -e .`.
 Users are often not developers: run commands for them and explain results in plain words.
 
@@ -93,7 +93,12 @@ python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 ```
 
 Code style: Python 3.9+, standard library plus PyYAML only in the core. Strategy
-`signal.py` files must be pure functions (see the new-strategy skill).
+`signal.py` files must be pure functions (see the new-strategy skill). That is a rule for
+whoever writes one, not a limit the tool enforces: a `signal.py` runs as ordinary Python with
+the user's full rights, in the process that holds the exchange keys. Never run one somebody
+else wrote until you have read every line of it. The one exception is code that Auto ideas wrote: nobody has read
+it, so it always runs in a locked process (`dashboard/locked_code.py`). Every caller of a strategy
+goes through `spec._load_generate`, which decides that; never load a `signal.py` another way.
 
 ## Contributing as an agent
 

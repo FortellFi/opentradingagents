@@ -62,6 +62,7 @@ def test_unset_changes_nothing(t):
     assert rejected(t) == []
 
 
+@pytest.mark.no_per_trade_choice
 def test_unset_leaves_limits_are_default_alone():
     """Two new null keys must not make untouched limits look chosen; setting one does."""
     state.config_path().unlink()                  # a fresh install: nobody chose anything

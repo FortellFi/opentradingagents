@@ -75,7 +75,8 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
             positions: Optional[List[Dict]] = None,
             journeys: Optional[List[Dict]] = None,
             paper: Optional[List[Dict]] = None,
-            attention: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+            attention: Optional[Dict[str, Any]] = None,
+            first_ideas: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Where the user is on the one path, what is done, the next action, and who must do it.
 
     Read-only and side-effect free. The return shape is small and plain so the CLI can print it
@@ -94,12 +95,16 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
     ``paper`` are the readiness rows for strategies on paper (from ``paper.readiness``):
     ``{"strategy","symbol","ready","trades","trades_need","days","days_need"}``. ``attention``
     are the live signals that need the user: ``{"approvals": int, "floored": [names], "killed":
-    bool}``. Both are worked out by the caller so this stays pure and never reads a venue.
+    bool}``. ``first_ideas`` is ``first_run.for_next()``: the first ideas that are being tried, or the
+    offer to find some that the user has not answered yet. All are worked out by the caller so this stays pure and never reads a venue.
     """
-    stages = stages or []
+    # The example that came with the app is no step of the user's own: their path goes on as if it were not there.
+    # Taken live it is not marked as one any more (``example.names``).
+    examples = {s["strategy"] for s in stages or [] if s.get("example")}
+    stages = [s for s in stages or [] if s["strategy"] not in examples]
     positions = positions or []
     connections = connections or {}
-    paper = paper or []
+    paper = [p for p in paper or [] if p.get("strategy") not in examples]
     attention = attention or {}
     goal = onboarding.get("goal") or ""
     goal_kind = onboarding.get("goal_kind")
@@ -198,6 +203,11 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
             else:
                 says = "Live and watching for the next signal. Paper keeps running underneath as a control."
 
+    # The first ideas of Auto ideas: being tried now, or offered and not answered yet. Only before anything passed.
+    if first_ideas and (step == "describe" or step == "backtest" and not first_ideas.get("ask")):
+        actor, page, cta = "agent", "desk", None
+        says, command = first_ideas["says"], first_ideas["command"]
+
     # A missing goal is part of Setup; once past it the goal is a quiet hint, never the step.
     hint = "Say what you are aiming for." if step != "setup" and not goal_kind else None
 
@@ -209,6 +219,10 @@ def compute(onboarding: Dict[str, Any], stages: List[Dict],
         st = "done" if i < cur else "now" if i == cur else "next" if i == cur + 1 else "future"
         steps.append({"id": k, "label": _LABELS[k], "state": st})
 
+    # The goal line is made from two numbers, never from words: the amount to make, before any account is connected, and the
+    # total loss limit.
     return {"goal": goal, "goal_kind": goal_kind, "step": step, "actor": actor,
+            "goal_make_usd": (onboarding.get("answers") or {}).get("goal_make_usd"),
+            "floor_usd": (onboarding.get("answers") or {}).get("max_total_loss_usd"),
             "says": says, "hint": hint, "command": command, "page": page, "cta": cta,
             "trading": any_live, "steps": steps, "journeys": journeys or []}

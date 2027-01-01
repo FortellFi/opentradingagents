@@ -1,4 +1,4 @@
-"""Common-mistake checks for a strategy's ``signal.py``.
+"""Common-mistake checks for a strategy's ``signal.py`` and the other files beside it.
 
 A strategy's code runs inside the process that trades: it can read the exchange keys, and a
 wrong one gives a backtest that looks good and loses real money. ``validate`` already checks
@@ -7,7 +7,10 @@ that. It uses the standard library only (``ast`` for reading the code, plus runn
 function on made-up candles).
 
 Honest about what it is: this catches common mistakes. It is NOT a sandbox and does NOT make
-untrusted code safe. A strategy written by someone you do not know still has to be read.
+untrusted code safe. A strategy written by someone you do not know still has to be read. It does not
+follow values through a program either, because there is always another way round. What a strategy
+may import gives out nothing of its own that can be changed (``dashboard.library`` copies), what
+Python shares is refused by name, and only a plain change is looked for in the code (``_writes``).
 
 Two kinds of check:
 
@@ -27,10 +30,12 @@ import ast
 import builtins
 import collections
 import copy
+import dataclasses
 import datetime
 import decimal
 import enum
 import fractions
+import functools
 import importlib
 import io
 import itertools
@@ -46,6 +51,8 @@ import subprocess
 import sys
 import tempfile
 import tokenize
+import types
+import typing
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -87,6 +94,23 @@ ALLOWED_STDLIB = {
 #: Toolkit modules a strategy may import: the indicator helpers and the Library, both pure. Any
 #: other ``dashboard.*`` import reaches into the engine's own secrets, state, trader or adapters.
 ALLOWED_TOOLKIT = {"dashboard.indicators", "dashboard.library"}
+
+#: Names an allowed module offers that belong to Python itself and are plain types. Every other name
+#: taken from a module must be defined in it, or in another module on the two lists above.
+PURE_NAMES = {"EllipsisType", "GeneratorType", "MappingProxyType", "NoDefault", "NoneType",
+              "NotImplementedType", "Text"}
+#: What an allowed module defines itself and a strategy still has no use for, with why.
+_FOR_ALL = "is shared, so a change reaches the app and every other strategy"
+REACHING_NAMES = {("dashboard.library", "image_path"): "downloads a picture and writes it to disk",
+                  ("random", "seed"): _FOR_ALL + " (random.Random(7) is one of your own)",
+                  ("decimal", "getcontext"): _FOR_ALL + " (decimal.Context(prec=9) is one of your own)",
+                  **{k: _FOR_ALL for k in (
+                      ("random", "setstate"), ("calendar", "setfirstweekday"), ("calendar", "c"),
+                      ("zoneinfo", "reset_tzpath"), ("enum", "global_enum"), ("decimal", "setcontext"),
+                      ("decimal", "BasicContext"), ("decimal", "DefaultContext"), ("decimal", "ExtendedContext"))}}
+#: Decorators that change the class they are given: fine on a class written in the file, and nowhere else.
+CLASS_CHANGERS = [dataclasses.dataclass, functools.total_ordering, typing.final, typing.runtime_checkable,
+                  typing.no_type_check]
 
 #: Module roots that reach outside the calculation, with why in plain words.
 DANGEROUS_MODULES = {
@@ -161,6 +185,9 @@ CLOCK_ATTRS = {"now", "utcnow", "today"}
 #: Methods that change a list/dict/set in place -- a way module-level state leaks between calls.
 MUTATORS = {"append", "extend", "insert", "update", "add", "pop", "clear", "setdefault",
             "popitem", "remove", "discard", "sort", "reverse", "__setitem__"}
+#: The same for something imported: every method that changes a container in place.
+CHANGING = MUTATORS | {"appendleft", "extendleft", "popleft", "rotate", "move_to_end", "subtract",
+                       "difference_update", "intersection_update", "symmetric_difference_update"}
 
 
 def _fmt(line: Optional[int], text: str, where: str = "signal.py") -> str:
@@ -187,33 +214,18 @@ def check(strategy, execute: bool = True) -> Dict:
     if not path.exists():
         return _result(errors, warnings)  # an idea with no code yet; nothing to check
 
-    raw = path.read_bytes()
-    try:
-        # Read it the way Python will. A file that declares another encoding can say one thing to
-        # a reader and another to the interpreter, so only UTF-8 is accepted.
-        # Python also ends a line at a lone \r, so that is made a plain newline before looking.
-        lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-        encoding = tokenize.detect_encoding(io.BytesIO(lines).readline)[0]
-        src = raw.decode("utf-8-sig")
-    except (SyntaxError, UnicodeDecodeError):
-        encoding, src = "", ""
-    if encoding not in ("utf-8", "utf-8-sig"):
-        errors.append(_fmt(1, "the file is not plain UTF-8 text, so what is read here may differ from "
-                              "what runs. Save it as UTF-8 and remove any 'coding:' line."))
-        return _result(errors, warnings)
-    try:
-        tree = ast.parse(raw)   # the bytes that will run, not a decoded copy of them
-    except ValueError as e:   # a NUL byte
-        errors.append(_fmt(1, f"the code will not parse ({e}). Save it as plain UTF-8 text."))
-        return _result(errors, warnings)
-    except SyntaxError as e:
-        errors.append(_fmt(e.lineno, f"the code will not parse ({e.msg}). Fix the Python syntax; "
-                                     f"validate cannot run the strategy until it parses."))
+    raw, src, tree, problem = _read(path)
+    if problem:
+        errors.append(problem)
         return _result(errors, warnings)
 
-    static_errors, static_warnings, run_blocks = _static_scan(tree)
+    static_errors, static_warnings, run_blocks = _static_scan(tree, _names_beside(path.parent))
     errors += static_errors
     warnings += static_warnings
+    beside_errors, beside_warnings, beside_blocks = _files_beside(path.parent)
+    errors += beside_errors
+    warnings += beside_warnings
+    run_blocks += beside_blocks
     warnings += _param_warnings(tree, strategy, src)
     warnings += _lookback_warnings(tree, strategy)
 
@@ -233,6 +245,73 @@ def check(strategy, execute: bool = True) -> Dict:
         warnings += beh_warnings
 
     return _result(errors, warnings, not_run)
+
+
+def _read(path: Path) -> Tuple[bytes, str, Optional[ast.AST], Optional[str]]:
+    """One code file as ``(bytes, text, parsed code, what is wrong with it)``."""
+    raw = path.read_bytes()
+    try:
+        # Read it the way Python will. A file that declares another encoding can say one thing to
+        # a reader and another to the interpreter, so only UTF-8 is accepted.
+        # Python also ends a line at a lone \r, so that is made a plain newline before looking.
+        lines = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        encoding = tokenize.detect_encoding(io.BytesIO(lines).readline)[0]
+        src = raw.decode("utf-8-sig")
+    except (SyntaxError, UnicodeDecodeError):
+        encoding, src = "", ""
+    if encoding not in ("utf-8", "utf-8-sig"):
+        return raw, src, None, _fmt(1, "the file is not plain UTF-8 text, so what is read here may differ from "
+                                       "what runs. Save it as UTF-8 and remove any 'coding:' line.", path.name)
+    try:
+        return raw, src, ast.parse(raw), None   # the bytes that will run, not a decoded copy of them
+    except ValueError as e:   # a NUL byte
+        return raw, src, None, _fmt(1, f"the code will not parse ({e}). Save it as plain UTF-8 text.", path.name)
+    except SyntaxError as e:
+        return raw, src, None, _fmt(e.lineno, f"the code will not parse ({e.msg}). Fix the Python syntax; "
+                                              f"validate cannot run the strategy until it parses.", path.name)
+
+
+def _names_beside(folder: Path) -> Set[str]:
+    return set(spec.helper_names(folder)[0])
+
+
+def _files_beside(folder: Path) -> Tuple[List[str], List[str], List[str]]:
+    """The other files in the strategy's folder, as (errors, warnings, run_blocks). signal.py can
+    import a ``.py`` file beside it and the locked version copies it, so each is read with the same
+    rules. What cannot be read that way is an error: a name Python already has, a package, compiled
+    code. The loader (``spec._OwnFiles``) never loads those either."""
+    errors: List[str] = []
+    warnings: List[str] = []
+    blocks: List[str] = []
+    helpers, others = spec.helper_names(folder)
+
+    def refuse(p: Path, text: str) -> None:
+        errors.append(_fmt(1, text, p.name))
+        blocks.append(f"{p.name} cannot be part of a strategy")
+
+    for p in sorted(folder.iterdir()):
+        if p.name in ("signal.py", "__pycache__"):
+            continue
+        if p.is_dir():
+            if any(p.glob("__init__.*")):
+                refuse(p, "is a package, which is not read here, not loaded and not part of the locked "
+                          "version. Put the code in one .py file beside signal.py.")
+        elif p.suffix in (".so", ".pyd", ".pyc", ".pyo"):
+            refuse(p, "is compiled code, which cannot be read. Remove it; use the .py file it came from.")
+        elif p.suffix == ".py" and p.stem in others:
+            refuse(p, f"has the name of the module {p.stem!r} that {others[p.stem]} already has, so "
+                      f"it is not clear which one runs. Rename it.")
+        elif p.suffix == ".py":
+            _, _, tree, problem = _read(p)
+            if problem:
+                errors.append(problem)
+                blocks.append(f"{p.name} could not be read")
+                continue
+            e, w, b = _static_scan(tree, set(helpers))
+            errors += [p.name + m[len("signal.py"):] for m in e]
+            warnings += [p.name + m[len("signal.py"):] for m in w]
+            blocks += [f"{p.name}: {x}" for x in b]
+    return errors, warnings, blocks
 
 
 def _result(errors: List[str], warnings: List[str], not_run: Optional[str] = None) -> Dict:
@@ -280,8 +359,9 @@ def _resolve_module(fullname: str):
         return None
 
 
-def _classify_import(fullname: str) -> Tuple[str, str]:
-    """('ok'|'error'|'warn', reason) for an imported module name."""
+def _classify_import(fullname: str, beside=frozenset()) -> Tuple[str, str]:
+    """('ok'|'error'|'warn', reason) for an imported module name. ``beside``: the names of the
+    other .py files in the strategy's folder."""
     root = _module_root(fullname)
     if root in ("dashboard", "opentradingagents"):
         if fullname in ALLOWED_TOOLKIT:
@@ -294,9 +374,35 @@ def _classify_import(fullname: str) -> Tuple[str, str]:
                          f"is a pure function; remove it and decide only from candles and params.")
     if root in ALLOWED_STDLIB:
         return "ok", ""
+    if root in beside:
+        return ("warn", f"imports {fullname!r}, a file beside it. That file is read with the same rules, but "
+                        f"the behaviour checks run one file only. Write the helper in signal.py to have "
+                        f"everything checked.")
     return ("warn", f"imports {fullname!r}, which this check does not know. If it reaches the network, "
                     f"files or processes, remove it; the core ships with the standard library and "
                     f"PyYAML only.")
+
+
+def _not_its_own(module: str, name: str, obj) -> Optional[str]:
+    """Why ``name`` of an allowed module is not for a strategy, or None when it is fine. A module's
+    public names include what it uses itself: ``dashboard.library`` has ``Path`` and folders."""
+    if (module, name) in REACHING_NAMES:
+        return f"{module}.{name}, which {REACHING_NAMES[(module, name)]}"
+    if type(obj) in (list, dict, set):
+        return f"{module}.{name}, which {_FOR_ALL}"
+    if name in PURE_NAMES or type(obj) in (bool, int, float, complex, str, bytes, type(None), tuple, frozenset,
+                                           types.MappingProxyType):
+        return None
+    if isinstance(obj, type) and issubclass(obj, BaseException):
+        return None
+    home = getattr(obj, "__module__", None)
+    if not isinstance(home, str):   # a value, or a method of one (random.random): where its type is from
+        owner = getattr(obj, "__self__", None)
+        home = type(obj if owner is None else owner).__module__
+    # "_heapq" is the compiled half of heapq
+    if _module_is_safe(home) or _module_is_safe(home.lstrip("_")):
+        return None
+    return f"{module}.{name}, which belongs to {home} and not to {module}"
 
 
 _MISSING = object()
@@ -338,6 +444,9 @@ def _check_from_names(base: str, aliases, lineno: int, add, bindings) -> None:
                 add("error", _fmt(lineno, f"imports the module {name!r} ({full}) through {base}, which "
                                           f"reaches outside the calculation. Remove it."),
                     block=f"imports the module {base}.{name}")
+        elif _not_its_own(base, name, obj):
+            add("error", _fmt(lineno, f"imports {_not_its_own(base, name, obj)}. A strategy decides only from "
+                                      f"candles and params. Remove it."), block=f"imports {base}.{name}")
         # a plain function/class/constant is fine; nothing to bind
 
 
@@ -357,12 +466,82 @@ def _chain_module(expr, bindings: Dict[str, str]):
     return None
 
 
+def _unknown(fullname: str, beside) -> str:
+    return "a file beside it" if _module_root(fullname) in beside else "which this check does not know"
+
+
 def _ismodule(obj) -> bool:
-    import types as _types
-    return isinstance(obj, _types.ModuleType)
+    return isinstance(obj, types.ModuleType)
 
 
-def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
+def _writes(tree: ast.AST, bindings: Dict[str, str], add) -> Set[int]:
+    """Changes to what a strategy did not make itself. One import is the same object for the app and
+    every strategy, so ``statistics.mean = mine`` changes it for all of them.
+
+    A closed rule, with nothing followed. An attribute may be written only on ``self``, in a method of a
+    class in this file. A changing call or an item write may not be made on an imported name. A
+    decorator that changes a class may only decorate one written here. Returns the ids of the nodes it
+    reported. A named limit: a method called through its class on a foreign class (``A.f(NormalDist)``)
+    has that class as ``self``; only the second look (``_watch``) can see it."""
+    modules: Set[str] = set(bindings)
+    taken: Dict[str, object] = {}   # what ``from x import y`` gave each name; _MISSING when not known
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            modules |= {a.asname or _module_root(a.name) for a in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            mod = _resolve_module(n.module) if n.module and _module_is_safe(n.module) else None
+            for a in n.names:
+                taken[a.asname or a.name] = getattr(mod, a.name, _MISSING)
+
+    own: Set[int] = set()        # the ``self`` in ``self.x = ...`` that is surely an object of a class here
+    decorating: Set[int] = set()
+    for c in ast.walk(tree):
+        if isinstance(c, ast.ClassDef):
+            decorating |= {id(d.func if isinstance(d, ast.Call) else d) for d in c.decorator_list}
+        for f in c.body if isinstance(c, ast.ClassDef) else ():
+            params = [*getattr(f.args, "posonlyargs", []), *f.args.args] if isinstance(f, ast.FunctionDef) else []
+            if len(params) > len(f.args.defaults if params else ()) and all(
+                    getattr(d, "id", "") == "property" or getattr(d, "attr", "") == "setter" for d in f.decorator_list):
+                me, inside = params[0], list(ast.walk(f))
+                # not the name of an import, and given nothing else in there: no assignment, inner
+                # parameter, match or except
+                if me.arg not in modules and me.arg not in taken and not any(
+                        me.arg in (getattr(x, "arg", 0), getattr(x, "name", 0), getattr(x, "rest", 0),
+                                   getattr(x, "asname", 0), x.id if isinstance(x, ast.Name)
+                                   and not isinstance(x.ctx, ast.Load) else 0)
+                        for x in inside if x is not me and not isinstance(x, ast.keyword)):
+                    own |= {id(x) for x in inside if isinstance(x, ast.Name) and x.id == me.arg}
+
+    reported: Set[int] = set()
+
+    def change(node, why="which is not this strategy's own, so the app and every other strategy could get "
+                         "the change too. Keep it in a list, dict or name of your own.") -> None:
+        reported.add(id(node))
+        text = ast.unparse(node)[:60]
+        add("error", _fmt(node.lineno, f"changes {text}, {why}"), block=f"changes {text}")
+
+    for n in ast.walk(tree):
+        written = not isinstance(getattr(n, "ctx", ast.Load()), ast.Load)
+        if isinstance(n, ast.Attribute) and written:
+            if id(n.value) not in own:
+                change(n)
+        elif isinstance(n, ast.Subscript) and written or isinstance(n, ast.Attribute) and n.attr in CHANGING:
+            base = n.value   # library.X.clear(), CACHE["a"]["b"] = 1: down to the imported name
+            while isinstance(base, (ast.Attribute, ast.Subscript)) \
+                    and not (isinstance(base.value, ast.Name) and base.value.id in modules):
+                base = base.value
+            # operator.add is a function of a module; ``highs = {}`` may have the name of an imported one
+            if isinstance(base, ast.Attribute) or isinstance(base, ast.Name) and not callable(taken.get(base.id, len)):
+                change(n)
+        if isinstance(n, (ast.Name, ast.Attribute)) and id(n) not in decorating:
+            obj = taken.get(n.id) if isinstance(n, ast.Name) else getattr(_chain_module(n.value, bindings), n.attr, None)
+            if any(obj is c for c in CLASS_CHANGERS):
+                change(n, "when it is not a decorator: it changes the class it is given. Write it as @ above a "
+                          "class of your own.")
+    return reported
+
+
+def _static_scan(tree: ast.AST, beside=frozenset()) -> Tuple[List[str], List[str], List[str]]:
     """Return (errors, warnings, run_blocks). ``run_blocks`` are short reasons the behaviour
     checks must not run. Every error also blocks; some warnings block too (fail closed)."""
     errors: List[str] = []
@@ -384,12 +563,12 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                kind, reason = _classify_import(alias.name)
+                kind, reason = _classify_import(alias.name, beside)
                 if kind == "error":
                     add("error", _fmt(node.lineno, reason), block=f"imports {alias.name!r}")
                 elif kind == "warn":
                     add("warn", _fmt(node.lineno, reason),
-                        block=f"imports {alias.name!r}, which this check does not know")
+                        block=f"imports {alias.name!r}, {_unknown(alias.name, beside)}")
                 else:  # ok: bind for attribute resolution (asname -> full, else top -> top)
                     bindings[alias.asname or _module_root(alias.name)] = (
                         alias.name if alias.asname else _module_root(alias.name))
@@ -417,12 +596,12 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
                                                        f"and dashboard.library."),
                             block=f"imports {alias.name!r} from the toolkit")
                 continue
-            kind, reason = _classify_import(base)
+            kind, reason = _classify_import(base, beside)
             if kind == "error":
                 add("error", _fmt(node.lineno, reason), block=f"imports from {base!r}")
             elif kind == "warn":
                 add("warn", _fmt(node.lineno, reason),
-                    block=f"imports from {base!r}, which this check does not know")
+                    block=f"imports from {base!r}, {_unknown(base, beside)}")
             else:  # base is allowed: verify each imported name against the real module
                 _check_from_names(base, node.names, node.lineno, add, bindings)
 
@@ -439,9 +618,12 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
                 elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
                     own_attrs.add(n.target.id)
     own_attrs -= BUILTIN_ATTRS   # declaring a field ``obj`` does not make an error's ``.obj`` plain data
+    written = _writes(tree, bindings, add)
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
-            if node.attr in CLOCK_ATTRS:
+            if id(node) in written:
+                pass   # a change, reported by _writes: not to be judged as a read of that name
+            elif node.attr in CLOCK_ATTRS:
                 add("error", _fmt(node.lineno, f"reads the wall clock with .{node.attr}(), so the decision "
                                                f"depends on when it runs, not on the candles. Use the "
                                                f"candle timestamps (candles[-1]['ts']) instead."),
@@ -476,6 +658,10 @@ def _static_scan(tree: ast.AST) -> Tuple[List[str], List[str], List[str]]:
                 elif _ismodule(obj) and id(node) not in owners:
                     add("warn", _fmt(node.lineno, HANDED_ON.format(name=f"{full}.{node.attr}")),
                         block=f"hands on the module {full}.{node.attr}")
+                elif not _ismodule(obj) and _not_its_own(full, node.attr, obj):
+                    add("error", _fmt(node.lineno, f"uses {_not_its_own(full, node.attr, obj)}. A strategy "
+                                                   f"decides only from candles and params. Remove it."),
+                        block=f"uses {full}.{node.attr}")
             elif node.attr.startswith("_") and not (isinstance(node.value, ast.Name) and node.value.id in ("self", "cls")):
                 add("warn", _fmt(node.lineno, f"reads the private attribute {node.attr!r}, which this check "
                                               f"cannot follow. Use the public value instead."),
@@ -911,30 +1097,41 @@ def _fn_line(strategy) -> int:
 # ---------------------------------------------------------------- behavioural checks --------
 
 #: Driver run in the child process. It puts the toolkit on the path, loads the strategy from its
-#: folder and runs the behaviour checks, writing the result as JSON to the file it is given. It
-#: never reads the real home folder (OPENTRADINGAGENTS_HOME is a throwaway) and never imports
+#: folder and runs the behaviour checks, writing the result as text to the file it is given. What
+#: writes the result, and what looks for a changed module, is taken hold of before the strategy loads
+#: and kept in local names, so nothing the strategy replaces can change what is reported. It never reads the real home folder (OPENTRADINGAGENTS_HOME is a throwaway) and never imports
 #: anything from the current directory (started with -I).
 _CHILD_DRIVER = r"""
-import sys, json
-parent, folder, outpath = sys.argv[1], sys.argv[2], sys.argv[3]
-sys.path.insert(0, parent)
-result = {"errors": [], "warnings": []}
-try:
-    from pathlib import Path
-    from dashboard import spec, codecheck
-    s = spec.load_strategy(Path(folder))
-    result["errors"], result["warnings"] = codecheck._behavioural(s)
-except BaseException as exc:  # noqa: BLE001 - reported back to the parent, never swallowed
-    result["fatal"] = "%s: %s" % (type(exc).__name__, exc)
-with open(outpath, "w") as _f:
-    json.dump(result, _f)
+def main():
+    import os, sys
+    parent, folder, outpath = sys.argv[1], sys.argv[2], sys.argv[3]
+    sys.path.insert(0, parent)
+    write, text, kind = os.write, repr, type
+    out = os.open(outpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    errors, warnings, fatal, changed = [], [], None, None
+    try:
+        from pathlib import Path
+        from dashboard import spec, codecheck
+        s, run, changed = spec.load_strategy(Path(folder)), codecheck._behavioural, codecheck._watch()
+        write(out, b"began\n")   # from here on, no result is the strategy's doing
+        run(s, errors, warnings)
+    except BaseException as exc:  # noqa: BLE001 - reported back to the parent, never swallowed
+        fatal = kind(exc).__name__
+    try:
+        errors += changed() if changed else []
+    except BaseException:  # noqa: BLE001 - what was found so far is still written
+        errors += ["signal.py line 1: the shared modules could not be compared after it ran. Change nothing you import."]
+    left = text({"errors": errors, "warnings": warnings, "fatal": fatal}).encode("utf-8")
+    while left:
+        left = left[write(out, left):]
+main()
 """
 
 
 def _run_behaviour_sandboxed(strategy, raw: bytes) -> Tuple[List[str], List[str], Optional[str]]:
     """Run the behaviour checks in a separate, isolated Python process: a cleared environment, a
     throwaway folder as home and working directory, and a time limit so a strategy that loops for
-    ever fails with a plain message instead of hanging validate. The result comes back as JSON.
+    ever fails with a plain message instead of hanging validate. The result comes back as text.
     What runs is ``raw``, the very bytes that were scanned, written to a fresh folder: not the
     file again (it may have changed) and never a cached ``.pyc`` beside it. The third value says
     why nothing was checked, when nothing was.
@@ -963,6 +1160,10 @@ def _run_behaviour_sandboxed(strategy, raw: bytes) -> Tuple[List[str], List[str]
         run_dir = Path(home) / "strategy" / Path(strategy.path).name
         run_dir.mkdir(parents=True)
         (run_dir / "signal.py").write_bytes(raw)
+        from . import locked_code
+        got, files = locked_code.judge(strategy.path / "signal.py", strategy.name)
+        if got != locked_code.UNLOCKED or files.get("signal.py") != raw:
+            locked_code.mark(run_dir)   # code of Auto ideas runs locked there too
         shutil.copyfile(strategy.path / "strategy.md", run_dir / "strategy.md")
         folder = str(run_dir)
         try:
@@ -982,16 +1183,21 @@ def _run_behaviour_sandboxed(strategy, raw: bytes) -> Tuple[List[str], List[str]
                                 f"was stopped. generate must return quickly; look for an unbounded loop "
                                 f"or something it waits on.")], [], None)
         try:
-            with open(outpath) as f:
-                data = json.load(f)
+            began, _, found = Path(outpath).read_text(encoding="utf-8").partition("\n")
         except (OSError, ValueError):
-            return ([], [_fmt(line, "the behaviour checks were skipped: the check process returned no "
-                                    "result. The static checks still ran.")],
-                    "the check process returned no result")
-        if data.get("fatal"):
-            return ([], [_fmt(line, f"the behaviour checks were skipped: {data['fatal']}. The static "
-                                    f"checks still ran.")], "the check process stopped early")
-        return list(data.get("errors") or []), list(data.get("warnings") or []), None
+            began, found = "", ""
+        try:
+            data = ast.literal_eval(found)
+            errors, warnings, fatal = list(data["errors"]), list(data["warnings"]), data["fatal"]
+        except (ValueError, SyntaxError, TypeError, KeyError, MemoryError, RecursionError):
+            errors, warnings, fatal = [], [], "no result that can be read"
+        if began != "began":   # it stopped before the strategy was loaded: not the strategy's doing
+            return ([], [_fmt(line, "the behaviour checks were skipped: the check process did not start "
+                                    "them. The static checks still ran.")], "the check process did not start them")
+        if fatal:
+            errors.append(_fmt(line, f"the strategy ended the check before it was finished ({fatal}). generate "
+                                     f"must return a decision; it may not exit or stop the program."))
+        return errors, warnings, "the strategy ended the check" if fatal else None
     finally:
         shutil.rmtree(home, ignore_errors=True)
 
@@ -1010,23 +1216,59 @@ def _kill_process_group(proc) -> None:
             pass
 
 
-def _behavioural(strategy) -> Tuple[List[str], List[str]]:
-    if strategy.is_universe:
-        return _behavioural_universe(strategy)
-    return _behavioural_single(strategy)
+def _watch():
+    """Remember every public name of the modules a strategy shares with the app, what their lists, dicts
+    and sets hold and what their classes have, and return a function that says which changed since. A
+    second look behind ``_writes``: it compares by identity, so no code of the strategy runs in it, and
+    calls nothing by a name that could be replaced."""
+    items, size, pairs, kind = list, len, zip, type
+
+    def content(v):
+        t = kind(v)
+        if t is dict:
+            return items(v.items())
+        if t is list or t is set:
+            return [(x, None) for x in v]
+        return items(held_vars(v).items()) if t is type_ else None
+
+    def same(a, b) -> bool:
+        if a is None or b is None or size(a) != size(b):
+            return a is b
+        for (k1, v1), (k2, v2) in pairs(a, b):
+            if k1 is not k2 or v1 is not v2:
+                return False
+        return True
+
+    held_vars, type_, gone = vars, type, object()
+    for name in ALLOWED_STDLIB | ALLOWED_TOOLKIT:
+        _resolve_module(name)   # now, not when the strategy first imports it
+    held = [(f"{name}.{k}", vars(m), k, v, content(v)) for name, m in list(sys.modules.items())
+            if _ismodule(m) and (_module_root(name) in ALLOWED_STDLIB or _module_root(name) in ("builtins", "dashboard"))
+            for k, v in list(vars(m).items()) if not k.startswith("_")]
+
+    def changed() -> List[str]:
+        return [f"signal.py line 1: changes {what} while it runs, which the app and every other strategy share. "
+                f"Keep it in a name of your own."
+                for what, names, k, v, was in held if names.get(k, gone) is not v or not same(content(v), was)]
+    return changed
 
 
-def _behavioural_single(strategy) -> Tuple[List[str], List[str]]:
-    errors: List[str] = []
-    warnings: List[str] = []
+def _behavioural(strategy, errors: List[str], warnings: List[str]) -> None:
+    """Run the checks. What they find goes into the two lists as it is found, so a strategy that ends
+    them early loses nothing of it."""
+    (_behavioural_universe if strategy.is_universe else _behavioural_single)(strategy, errors, warnings)
+
+
+def _behavioural_single(strategy, errors: List[str], warnings: List[str]) -> None:
     line = _fn_line(strategy)
     n = min(max(strategy.lookback, 50), CHECK_MAX_BARS)
     minw = min(strategy.lookback, 50)
     try:
         fn = spec._load_generate(strategy.path / "signal.py", strategy.name, "generate")
     except Exception as e:  # noqa: BLE001
-        return [_fmt(line, f"signal.py could not be loaded to test it: {e}. Fix the import or "
-                           f"top-level error so the function can run.")], warnings
+        errors.append(_fmt(line, f"signal.py could not be loaded to test it: {e}. Fix the import or "
+                                 f"top-level error so the function can run."))
+        return
     params = dict(strategy.params)
 
     def call(candles, position):
@@ -1175,15 +1417,11 @@ def _behavioural_single(strategy) -> Tuple[List[str], List[str]]:
     except (spec.SpecError, Exception):  # noqa: BLE001
         pass
 
-    return errors, warnings
 
-
-def _behavioural_universe(strategy) -> Tuple[List[str], List[str]]:
+def _behavioural_universe(strategy, errors: List[str], warnings: List[str]) -> None:
     """Ranking strategies implement generate_universe and return target weights, not a stop, so
     the checks are: same input twice gives the same weights, the call does not change its inputs,
     weights are finite, and it does not crash on a short or degenerate history."""
-    errors: List[str] = []
-    warnings: List[str] = []
     line = _fn_line(strategy)
     # The engine never calls generate_universe with fewer than max(lookback, 50) bars, so the
     # check gives it the full declared lookback (capped only to bound runtime). A ranking strategy
@@ -1194,8 +1432,9 @@ def _behavioural_universe(strategy) -> Tuple[List[str], List[str]]:
     try:
         fn = spec._load_generate(strategy.path / "signal.py", strategy.name, "generate_universe")
     except Exception as e:  # noqa: BLE001
-        return [_fmt(line, f"signal.py could not be loaded to test it: {e}. Fix the import or "
-                           f"top-level error so the function can run.")], warnings
+        errors.append(_fmt(line, f"signal.py could not be loaded to test it: {e}. Fix the import or "
+                                 f"top-level error so the function can run."))
+        return
     params = dict(strategy.params)
 
     def basket(length):
@@ -1254,5 +1493,3 @@ def _behavioural_universe(strategy) -> Tuple[List[str], List[str]]:
         except Exception as e:  # noqa: BLE001
             add(errors, _fmt(line, f"crashes with {length} bars of history: {type(e).__name__}: {e}. "
                                    f"Return an empty dict until there is enough history."))
-
-    return errors, warnings

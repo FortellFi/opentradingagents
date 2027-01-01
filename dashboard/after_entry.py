@@ -39,7 +39,8 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import backtest, data, effective_bets, pooled, ratelimit, state
-from .late_entry import MIN_SEPARATE, Z_FIRST, mean, per_dollar, spread, sure
+from .late_entry import MIN_SEPARATE, Z_FIRST, mean, spread, sure
+from .plain_words import per_dollar
 
 FILE = "after_entry.json"
 DAY_MS = 86_400_000
