@@ -496,6 +496,7 @@ class Trader:
             accounts.on_added(name, result, conn)
         except Exception as e:  # noqa: BLE001 - the connection is saved; the next good read fixes the record
             _journal("failed", connection=name, action="accounts", error=str(e))
+        self._take_over_goal(name)
         _journal("connection_added", connection=name, exchange=conn["exchange"] or conn["adapter"],
                  testnet=conn["testnet"], **({"source": source} if source else {}))
         try:
@@ -503,6 +504,16 @@ class Trader:
         except Exception:  # noqa: BLE001 - done again on the next reconcile round
             pass
         return {"ok": True, "connection": name, **result}
+
+    @staticmethod
+    def _take_over_goal(connection: str) -> None:
+        """How much to make, asked before there was an account, goes to the first one connected (goals.py). It touches no limit,
+        and never the connecting or the read it comes with."""
+        try:
+            from . import goals
+            goals.take_over(connection, "onboarding")
+        except Exception:  # noqa: BLE001 - it waits, and is tried again after the next good read
+            pass
 
     def remove_connection(self, name: str, source: Optional[str] = None) -> None:
         # an unknown name touches nothing: it may never reach the key store, which builds a path from it
@@ -3294,6 +3305,7 @@ class Trader:
         accounts.observe(connection, ident, equity if _finite(equity) else None, quiet=quiet,
                          conn=self.connections().get(connection))
         self.apply_account_changes()
+        self._take_over_goal(connection)
         for key, pos in list(self.positions().items()):
             if pos.get("connection") == connection and pos.get("account_unsure"):
                 self._confirm_account(key, pos, ident if isinstance(ident, dict) else None)

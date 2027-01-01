@@ -193,6 +193,7 @@ def test_cli_auto_requires_confirmation(capsys, built):
     assert dashboard.watched()[0]["trade"]["mode"] == "auto"
 
 
+@pytest.mark.no_per_trade_choice
 def test_untouched_limits_are_reported_as_nobodys_decision(strat_home):
     """$100 a trade and $300 a day ship as defaults; an agent must be able to see that
     nobody ever chose them."""
@@ -204,6 +205,7 @@ def test_untouched_limits_are_reported_as_nobodys_decision(strat_home):
     assert state.limits_are_default() is False
 
 
+@pytest.mark.no_per_trade_choice
 def test_answering_a_limit_with_its_shipped_value_is_a_decision(strat_home):
     (strat_home / "config.yaml").write_text("{}\n")
     assert state.limits_are_default() is True
@@ -211,6 +213,7 @@ def test_answering_a_limit_with_its_shipped_value_is_a_decision(strat_home):
     assert state.limits_are_default() is False
 
 
+@pytest.mark.no_per_trade_choice
 def test_the_profile_is_remembered_so_nobody_is_interviewed_twice(strat_home):
     assert state.profile() == {"onboarded": False}
     p = state.set_profile(experience="some", trader_type="swing")

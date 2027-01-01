@@ -109,66 +109,63 @@ missing:
 $CLI profile --set goal="grow my small account slowly" --set goal_kind=trade
 ```
 
-## Onboarding: ask once, remember, then set them up
+## Onboarding: short now, two questions, then offer the ideas
 
-**Read `$CLI profile` after the goal.** It gives you the questions, the answers so far, and
-`missing` - the only list worth asking about, already narrowed to what *this goal* needs. If
-`missing` is empty they are set up; do not interview them again.
+Setup is deliberately short. **Only the goal blocks setup.** Everything else was moved to where
+it belongs, so a beginner is set up in two taps, not six:
 
-The same questions appear on the dashboard, and the user may answer them in either place.
-You are one of two doors onto one interview - so always read before asking, and record an
-answer the moment you get it.
+- **Trading experience, trader type and the pass rules are answered under Your profile** now. They are not asked
+  in onboarding; they have safe defaults (trader type is "let your agent decide", the pass rules
+  are the shipped numbers) and the user can change them there any time.
+- **The per-trade loss is asked while connecting**, before anything goes live, never invented.
+- **The total-loss floor is offered on screen one and is optional there**; it is confirmed when
+  the account is connected and is always needed before live.
+
+**Read `$CLI profile` after the goal.** `missing` holds only the questions that still block
+setup - now just the goal. If `missing` is empty they are set up; do not interview them again.
+`profile --questions` lists the questions with their options; the answers still land in one place
+whether set here or on the dashboard.
 
 ```
-$CLI profile                 # answers so far, and what is missing for this goal
+$CLI profile                 # the goal, the answers so far, and what still blocks setup (missing)
 $CLI profile --questions     # the questions with their exact options
 ```
 
-Ask **one question per message**, as a short multiple choice, and wait for each answer. In
-order (the goal is step 1, above):
+After the goal, ask **one short question per message** and wait for each answer:
 
-1. **How much trading have you done?** Never traded · some experience · experienced
-2. **What kind of trader are you, or want to be?** Scalper · day trader · swing trader ·
-   position trader · algo-curious · **let your agent decide**
-3. **Where would you like to trade?** *(trade goals only)* Binance · Fortell Finance ·
-   decide later *(several are fine)*
-4. **How strict should the pass rules be before an idea moves to paper?** The four
-   pass rules. Offer the shipped numbers and say what each one means in plain words.
-5. **How much are you willing to lose on a single trade?** *(trade goals only)*
-6. **And if you lose how much in total, stop everything?** *(trade goals only)* This is the
-   floor, and **trading cannot be switched on until it is set.**
+1. **Where will you trade?** Binance · Bybit · OKX · Fortell · more · **decide later**. The venue
+   sets the costs you test with; picking one is not connecting it, and no key is asked here.
+2. **Want me to find ideas now?** Say what it uses (`$CLI auto-ideas first-run start` prints it and starts nothing).
+   "Yes, start": `$CLI auto-ideas first-run start --yes`. "Not now": `$CLI auto-ideas first-run not-now`.
 
-**Beginners must not be stuck on a question they cannot answer.** For the trader type, "let
-your agent decide" is a real, recorded choice - take it and pick the style from the goal
-yourself. For the pass rules, offer the recommended numbers and record those if they say
-"you choose". **Never invent a number for question 4, 5 or 6**, and **never set the floor
-yourself** - the floor is always the user's, set in the dashboard while connecting.
+That is the whole chat interview. If the goal and venue are already set on the dashboard, skip
+straight to the Auto ideas offer. Record each answer as it arrives, so no later session or
+dashboard visit asks again:
 
-Keep it light. These are not a form - if they answer two of them in one sentence, take it
-and move on.
+```
+$CLI profile --set venues=binance            # or venues=later for "decide later"
+$CLI profile --set goal_make_usd=500         # how much to make, when they name an amount and no account is connected yet
+```
 
-**Record each answer as it arrives**, so no future session and no dashboard visit asks
-again:
+The moved questions are still fully answerable, under Your profile or from the CLI, with the same effect:
 
 ```
 $CLI profile --set experience=some
-$CLI profile --set trader_type=swing      # or trader_type=agent to let your agent decide
-$CLI profile --set venues=binance,fortell
-$CLI profile --set rules=sharpe_min:1.2,trades_min:40
-$CLI profile --set risk_per_trade_usd=10
+$CLI profile --set trader_type=swing         # or trader_type=agent to let your agent decide
+$CLI rules --set sharpe_min=1.2 --set trades_min=40
+$CLI limits --set max_risk_per_trade_usd=10  # the per-trade loss, asked while connecting
 ```
 
-The floor (`max_total_loss_usd`, question 6) is set in the dashboard while connecting, which
-is the moment the account's size is known; do not set it from the CLI. `limits --set` can
-only hold a limit the same or make it stricter, so a smaller per-trade number like the one
-above goes through; raising a cap, or setting the floor the first time, is refused and
-pointed back to the dashboard (Connections, Limits). `profile --set` follows the same rule
-for its two money answers (risk per trade and the floor): it can only tighten them, it
-refuses a first floor with the same sentence as `limits --set`, and each change is
-journalled. `init --force` keeps the limits already in the config.
-
-Answers 4, 5 and 6 are not notes about the person - they are what the software will do with
-their money. Writing them down is the point of asking.
+**Never invent the money numbers, and never go live on one you tightened from here.** The
+per-trade loss and the floor are what the software does with real money, so they are the user's to
+choose. **Choose your loss per trade on the dashboard while connecting** - a tighten from
+`limits --set` or `profile --set` still holds the number lower, but it does NOT switch live
+trading on, and going live is refused until the user has chosen the per-trade loss on the page
+(the floor works the same way). `limits --set` and `profile --set` can only hold a money limit the
+same or make it stricter, a first floor is refused and pointed back to the dashboard (Connections,
+Limits) where the account's size is known, and every change is journalled. `init --force` keeps
+the limits already in the config. A strategy that is live already is never asked again, and closing it
+never asks either.
 
 ### Turn the purpose into ideas
 
@@ -267,7 +264,7 @@ $CLI library --kind concepts --slug value-area   # the full article: what it is,
 $CLI library --kind repos                     # open-source projects worth knowing about
 ```
 
-**Nothing ships prebuilt.** There is no catalog of ready strategies to pick from: the
+**Nothing ships prebuilt**, but one plain example that a first run puts on paper (below). There is no catalog of ready strategies to pick from: the
 Library is ingredients, and a strategy exists once you have written one from them. `$CLI
 list` shows what has been written on this machine, which on a first run is nothing.
 
@@ -568,6 +565,8 @@ only: it gets no tools, no files and no keys. It uses the person's own AI plan.
 ```
 $CLI auto-ideas                                   # is it on, what runs now, the goal, the last idea and why it ended
 $CLI auto-ideas settings --every 4 --markets crypto,stocks,commodities --max-per-day 8 [--model ID]
+$CLI auto-ideas first-run                         # the first 5 ideas: how far, what passed, whether it can run here
+$CLI auto-ideas first-run start [--yes] | stop | more [--over-limit] | not-now
 $CLI auto-ideas on | off | pause | resume | run   # run: one now (--seed N: draw like an earlier idea)
 $CLI auto-ideas list [--limit 20]                 # every idea with its state, one cause and what it taught
 $CLI auto-ideas show 48 [--prompt]                # one idea in full, and the exact question it was asked with
@@ -586,6 +585,15 @@ need no answer: `--account`, `--mix new|mix|improve`, `--blocks-max`, `--side`, 
 
 - Turn it on, resume it, run one or change a setting only after the person's yes in the chat. Say first that it
   uses their AI plan and how many ideas a day at most.
+- **The first run** tries 5 ideas one after the other. Without `--yes`, `start` only prints what it uses of the person's AI
+  plan: tell them, and add `--yes` only after their yes. It switches Auto ideas on, lets a pass start on paper for somebody
+  new to it (say so), and needs the dashboard open.
+  Report `says` and each idea's reason when it is done; none passed is normal. `stop` ends it at any moment.
+- Somebody with no strategy yet also gets **`example-ma-cross`** on paper once, a plain moving average cross to watch. It is real,
+  but no find: never count it, tune it, call it passed or suggest it for real money. `example` in the answer says whether it
+  runs. Remove it like any strategy (`$CLI discard example-ma-cross --symbol BTCUSDT`); it does not come back.
+- `more` tries 5 further ideas. When it says it would go over today's limit, ask, and add `--over-limit` only after a yes:
+  it holds for that run, and the setting stays. A `stopped` run goes on with `start --yes`; its `says` names what to do first.
 - "Put a pass on paper by itself" is switched on, the bar made looser, and each idea tested on fewer markets, only by the
   person on the dashboard page (Desk, Describe). You may switch paper off, make the bar stricter and test on more.
 - What the program is sent: the building blocks and lessons, the markets to choose from, the name and first line of

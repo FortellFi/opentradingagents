@@ -16,6 +16,7 @@ import {mpTrigger, mpRegister} from "./modelpick.js";
 // notice updates. These are function-declaration exports, so the import cycles resolve safely.
 import {loadState} from "./live.js";
 import {stratLoad} from "./strategy.js";
+import {D, deskLoad, loadPaper} from "./desk.js";
 
 export const AI = {
   data: null, loading: false, err: null, busy: "", msg: null,
@@ -64,6 +65,7 @@ const AI_IC = {
 };
 const AI_TICK = CHECK_ICON;
 const AI_CROSS = SV('<path d="M6 6l12 12M18 6L6 18"/>');
+const AI_DASH = SV('<path d="M6 12h12"/>');   // a neutral mark for an idea that gave no result
 
 const AI_MARKETS = [["crypto", "Crypto"], ["stocks", "Stocks and ETFs"], ["commodities", "Commodities"]];
 const aiMkt = k => (AI_MARKETS.find(m => m[0] === k) || [k, k])[1];
@@ -138,16 +140,24 @@ export async function aiLoad(force){
   AI.loading = true;
   try {
     const d = await getJSON("/api/auto-ideas");
-    AI.data = d; AI.err = null;
+    AI.data = d; AI.err = null; aiDeskFollows(d);
     if (AI.overlay && AI.overlay.kind === "settings" && (force || !AI.form)) AI.form = aiFormFrom(d.settings);
   } catch (e){ AI.err = e.message; }
   AI.loading = false;
   render();
 }
+// A new idea, one that went on paper or the example changes what the steps of the Desk hold: read those again,
+// or Paper says "none" until the page is loaded anew.
+let aiDeskKey = null;
+function aiDeskFollows(d){
+  const key = JSON.stringify([(d.example || {}).name, (d.tally || {}).listed, (d.recent || []).map(i => [i.id, !!i.on_paper])]);
+  const was = aiDeskKey; aiDeskKey = key;
+  if (was !== null && was !== key && D.stages !== null) deskLoad().then(() => loadPaper(true)).catch(() => {});
+}
 /* The live "auto_ideas" event and the tab coming back both land here. */
 export function aiOnEvent(d){
   if (!d || typeof d !== "object") return;
-  AI.data = d;
+  AI.data = d; aiDeskFollows(d);
   if (AI.list && AI.overlay && AI.overlay.kind === "list"){ /* keep the open list as the user paged it */ }
   render();
   aiPaintOverlay();
@@ -181,8 +191,138 @@ export function aiCard(){
   if (!d){ if (!AI.loading) aiLoad(); return aiShell('<div class="ai-empty">Loading</div>'); }
   const st = d.state;
   if (st === "off") return aiOffCard();
-  const body = d.now ? aiRunning(d.now) : aiBetween();
-  return aiShell(body, aiHead());
+  // The first run of five sits at the very top of the card while first_run is set and not closed.
+  // During that run the card's own step line (Idea, Plan locked, Testing, Result) moves up INTO the
+  // strip, under "First ideas N of 5", so it is shown once, not as a second running part below it.
+  // Below the strip the usual between view (tally, today, recent) stays exactly as it is.
+  // The strip hosts the running step line only while the first run is going AND the idea that runs is
+  // one of its own. When the run has ended and a scheduled idea runs, that idea shows below as usual.
+  const fr = d.first_run, frEnded = fr && (fr.state === "done" || fr.state === "stopped");
+  const strip = aiFrActive() && !frEnded && d.now && (fr.ids || []).indexOf(d.now.id) >= 0;
+  const body = (d.now && !strip) ? aiRunning(d.now) : aiBetween();
+  return aiShell(aiFirstRunStrip() + body, aiHead());
+}
+// Whether the first-run strip is showing. A close is remembered across reloads by the run's
+// started_at (localStorage), and an end state is never shown more than 24 h after it ended.
+function aiFrClosedStart(){ try { return Number(localStorage.getItem("ota-fr-closed")); } catch (e){ return NaN; } }
+function aiFrActive(){
+  const fr = AI.data && AI.data.first_run;
+  if (!fr) return false;
+  const ended = fr.state === "done" || fr.state === "stopped";
+  if (ended && isNum(fr.ended_at) && Date.now() - fr.ended_at * 1000 > 864e5) return false;
+  return aiFrClosedStart() !== fr.started_at;
+}
+
+/* ── First run of five: the "First ideas N of 5" strip (new fr- classes only) ──────
+   Shown at the top of the card while d.first_run is set and the user has not closed the end state.
+   Where an idea would appear here and in the card below, the strip stays compact (mark + name +
+   one word) and the card carries the detail. */
+function aiIdeaIndex(d){
+  const by = {};
+  (d.recent || []).forEach(i => { if (i && i.id != null) by[i.id] = i; });
+  if (d.last && d.last.id != null) by[d.last.id] = d.last;
+  if (d.now && d.now.id != null) by[d.now.id] = d.now;
+  return by;
+}
+function aiIdeaPassed(i){
+  return !!i && (i.result === "pass" || aiOnPaper(i) || ["proven", "candidate", "trial"].indexOf(i.state) >= 0);
+}
+// an idea that ran but gave no result: neither a pass nor a drop, so a neutral mark, never a red cross
+function aiIdeaUnfinished(i){ return !!i && i.result === "unfinished"; }
+function aiFrMark(i, isNow){
+  if (isNow) return `<span class="fr-mk now"><span class="ai-spin" aria-hidden="true"></span></span>`;
+  if (!i) return `<span class="fr-mk"></span>`;
+  if (aiIdeaUnfinished(i)) return `<span class="fr-mk none">${AI_DASH}</span>`;
+  return aiIdeaPassed(i) ? `<span class="fr-mk pass">${AI_TICK}</span>` : `<span class="fr-mk drop">${AI_CROSS}</span>`;
+}
+// the example strategy that sits on paper during the first run, labelled so nobody mistakes it for a
+// real find (d.example, engine-provided; left out when there is none)
+function aiFrExample(ex){
+  if (!ex) return "";
+  const mkt = ex.market || aiMkt(ex.asset) || "";
+  const onPaper = ex.state !== "dropped" && ex.state !== "retired";
+  return `<div class="fr-idea ex"><span class="dtag warn">Example, not a find</span>
+    <span class="fr-inm">${esc(ex.name || "")}</span>${mkt ? `<span class="fr-imkt">${esc(mkt)}</span>` : ""}
+    ${onPaper ? `<span class="dtag good">On paper</span>` : ""}</div>`;
+}
+// one word for an idea in the "This run" list: On paper only when it really is (aiOnPaper), else
+// Passed when the result passed, else the drop cause.
+function aiFrRunWord(i, isNow){
+  if (isNow) return "In progress";
+  if (aiIdeaUnfinished(i)) return "No result";
+  if (aiOnPaper(i)) return "On paper";
+  if (i.result === "pass" || aiIdeaPassed(i)) return "Passed";
+  return aiCauseLabel(i) || "Dropped";
+}
+// what the app answered when a press here was refused (no agent program, the limit reached): said in place
+function aiFrMsg(){ return AI.msg && AI.msg.bad && !AI.overlay ? `<p class="ai-msg bad" role="alert">${esc(AI.msg.text)}</p>` : ""; }
+function aiFirstRunStrip(){
+  if (!aiFrActive()) return "";
+  const d = AI.data, fr = d.first_run, ro = !remoteCan("here");      // over the link it is only read
+  const wanted = isNum(fr.wanted) ? fr.wanted : 5;
+  const done = isNum(fr.done) ? fr.done : 0;
+  const running = fr.now != null;
+  const ended = fr.state === "done" || fr.state === "stopped";
+  // Count the idea in progress: the design says "2 of 5" while idea 2 is being tested.
+  const cur = Math.min(wanted, done + (running ? 1 : 0));
+  const by = aiIdeaIndex(d), ids = fr.ids || [];
+  let marks = "";
+  for (let i = 0; i < wanted; i++){
+    const id = ids[i], isNow = id != null && running && id === fr.now;
+    marks += aiFrMark(id != null ? by[id] : null, isNow);
+  }
+  const top = `<div class="fr-top"><span class="fr-t">First ideas <b>${cur} of ${wanted}</b></span>
+    <div class="fr-marks">${marks}</div></div>`;
+  // the card's own step line (Idea, Plan locked, Testing, Result) sits here during the run
+  const step = (!ended && d.now && ids.indexOf(d.now.id) >= 0) ? aiRunning(d.now) : "";
+  const runRows = ids.map(id => by[id]).filter(Boolean).map(i => {
+    const isNow = running && i.id === fr.now;
+    const mkt = i.market || aiMkt(i.asset) || "";
+    // the one-line idea: a fresh row carries it in i.idea, a recent one in i.text (see aiLrow)
+    const words = i.idea || i.text || "";
+    const line = !isNow && words ? `<span class="fr-ridea">${esc(words)}</span>` : "";
+    const wc = isNow ? "now" : aiIdeaUnfinished(i) ? "none" : aiIdeaPassed(i) ? "pass" : "drop";
+    return `<div class="fr-run"><span class="fr-rmk">${aiFrMark(i, isNow)}</span>
+      <span class="fr-rmid"><span class="fr-rtop"><span class="fr-rnm">${esc(i.name || "New idea")}</span>${mkt ? `<span class="fr-rmkt">${esc(mkt)}</span>` : ""}</span>${line}</span>
+      <span class="fr-rword ${wc}">${esc(aiFrRunWord(i, isNow))}</span></div>`;
+  }).join("");
+  const list = runRows ? `<div class="fr-list"><div class="fr-listh">This run</div>${runRows}</div>` : "";
+  const example = aiFrExample(d.example);
+  if (!ended){
+    // the step line already carries the count, so a "says" that only repeats it is left out; a held
+    // run (no idea in progress) keeps its says, which tells why it waits and until when.
+    const says = (fr.says && !running) ? `<div class="fr-says">${esc(fr.says)}</div>` : "";
+    const stop = ro ? "" : `<div class="fr-act"><button type="button" class="dbtn sm" data-ai="frstop"${AI.busy ? " disabled" : ""}>Stop</button></div>`;
+    return `<div class="fr-strip">${top}${step}${says}${list}${example}${aiFrMsg()}${stop}</div>`;
+  }
+  const passed = isNum(fr.passed) ? fr.passed : 0;
+  const unfinished = isNum(fr.unfinished) ? fr.unfinished : 0;
+  const failed = isNum(fr.failed) ? fr.failed : Math.max(0, done - passed - unfinished);
+  // "to paper" only when every idea that passed really is on paper (aiOnPaper), never from the count alone
+  const passedRows = ids.map(id => by[id]).filter(i => i && aiIdeaPassed(i) && !aiIdeaUnfinished(i));
+  const allPaper = passed > 0 && passedRows.length >= passed && passedRows.every(aiOnPaper);
+  const parts = [];
+  if (done) parts.push(`${passed} passed${allPaper ? " to paper" : ""}`);
+  if (failed) parts.push(`${failed} did not`);
+  if (unfinished) parts.push(`${unfinished} had no result`);
+  const sum = (parts.length ? parts.join(", ") : "No ideas ran") + ".";
+  // A stopped run still has ideas left: Start goes on with them (first_run.left). A done run offers 5 more.
+  const left = isNum(fr.left) ? fr.left : 0;
+  const more = fr.more || {};
+  const goOn = fr.state === "stopped" && left > 0;
+  const mainBtn = ro ? "" : goOn
+    ? `<button type="button" class="dbtn sm" data-ai="frgoon"${AI.busy ? " disabled" : ""}>Go on with ${left}</button>`
+    : `<button type="button" class="dbtn sm" data-ai="frmore"${AI.busy ? " disabled" : ""}${more.asks ? ` data-fr-asks="${esc(more.asks)}"` : ""}>Try 5 more</button>`;
+  const close = ro ? "" : `<button type="button" class="fr-x" data-ai="frclose" aria-label="Close this">${AI_IC.close}</button>`;
+  // over the daily limit: ask inline (never a native dialog), with the engine's own sentence
+  const foot = AI.frAsk
+    ? `<div class="fr-ask" role="alertdialog"><span class="fr-asktx">${esc(AI.frAsk)}</span>
+        <span class="fr-askact"><button type="button" class="dbtn sm" data-ai="frmoreno">No</button><button type="button" class="dbtn sm primary" data-ai="frmoreyes">Yes, go on</button></span></div>`
+    : `<div class="fr-act">${mainBtn}${close}</div>`;
+  return `<div class="fr-strip done">${top}
+    <div class="fr-sum ${passed > 0 ? "good" : "none"}">${esc(sum)}</div>
+    ${fr.state === "stopped" && fr.says ? `<div class="fr-says">${esc(fr.says)}</div>` : ""}
+    ${list}${example}${aiFrMsg()}${foot}</div>`;
 }
 function aiShell(body, head){
   return `<section class="ai-card" aria-label="Auto ideas">${head || aiHeadPlain()}<div class="ai-body">${body}</div></section>`;
@@ -239,7 +379,7 @@ function aiHead(){
   // the state word is the state only (On, Paused, ...). A run shows the idea number. The last result
   // belongs to the strip below, never here, so "Passed" is not said twice.
   let word = AI_WORD[st] || "On", wc = st === "waiting" ? "up" : st === "cap" || st === "no_agent" ? "mut" : "";
-  if (d.now){ word = d.now.step === "result" ? "Result" : `Testing idea ${d.now.number}`; wc = "accent"; }
+  if (d.now){ word = d.now.step === "result" ? "Result" : (isNum(d.now.number) ? `Testing idea ${d.now.number}` : "Testing"); wc = "accent"; }
   const running = !!d.now;
   const paused = st === "paused" || st === "failed";
   const acts = [
@@ -254,6 +394,18 @@ function aiHead(){
 }
 
 function aiOffCard(){
+  // The slim later prompt (first_offer): shown once when a goal or venue is set after "Not now".
+  // Only one appears at a time, so it replaces the usual small offer below.
+  const of = AI.data && AI.data.first_offer;
+  if (of && of.show){
+    const because = of.because === "goal" ? "You set a goal." : of.because === "venue" ? "You picked a venue." : "";
+    const ready = of.ready !== false;
+    const prob = !ready && of.problem ? `<span class="fr-pprob">${esc(of.problem)}</span>` : "";
+    return `<section class="ai-card accent" aria-label="Auto ideas">
+      <div class="fr-prompt"><span class="fr-pic">${AI_IC.bolt}</span>
+        <span class="fr-ptx"><b>Find ideas for you?</b> ${esc([because, of.cost].filter(Boolean).join(" "))} ${prob}</span>
+        ${hereOnly(`<span class="fr-pact"><button type="button" class="dbtn sm" data-ai="frnotnow">Not now</button><button type="button" class="dbtn sm primary" data-ai="frstart"${ready && !AI.busy ? "" : " disabled"}>Start</button></span>`)}</div>${aiFrMsg()}</section>`;
+  }
   return `<section class="ai-card ai-off accent" aria-label="Auto ideas">
     <div class="ai-top"><span class="ai-ico">${AI_IC.bolt}</span>
       <div class="ai-lead"><span class="ai-name lg">Auto ideas</span>
@@ -322,7 +474,12 @@ function aiBetween(){
   const d = AI.data;
   if (d.nothing_fits) return aiNothingFits();
   const prob = d.problem ? `<div class="ai-banner ${d.state === "cap" ? "mut" : "warn"}" role="status">${esc(d.problem.says)}</div>` : "";
-  const nextKv = d.next_at && d.state !== "paused" && d.state !== "off"
+  // while the first run is going, the schedule is on hold: the next idea comes after these five, so
+  // a countdown to a scheduled time would mislead.
+  const frRunning = d.first_run && d.first_run.state !== "done" && d.first_run.state !== "stopped";
+  const nextKv = frRunning
+    ? `<div class="ai-kv"><span class="ai-kvl">Next idea</span><span class="ai-kvv mut">After these 5</span></div>`
+    : d.next_at && d.state !== "paused" && d.state !== "off"
     ? `<div class="ai-kv"><span class="ai-kvl">Next idea in</span><span class="ai-kvv" id="ai-countdown" data-ai-next="${d.next_at}">${esc(aiCountdown(d.next_at))}${d.next_asset ? `<small>${esc(aiMkt(d.next_asset))}</small>` : ""}</span></div>`
     : `<div class="ai-kv"><span class="ai-kvl">Next idea</span><span class="ai-kvv mut">${d.state === "paused" ? "Paused" : "Off"}</span></div>`;
   const tally = `<div class="ai-kv"><span class="ai-kvl">Passed</span><span class="ai-kvv">${d.tally.passed.toLocaleString()} of ${d.tally.tried.toLocaleString()}</span></div>`;
@@ -1218,6 +1375,24 @@ if (typeof document !== "undefined" && document.addEventListener){
     if (act === "turnoff"){ aiDo("/api/auto-ideas/on", {on: false}, "save"); return; }
     if (act === "start"){ post("/api/auto-ideas/settings", AI.form).then(() => aiDo("/api/auto-ideas/on", {on: true}, "start")).catch(e => { AI.busy = ""; AI.msg = {text: e.message, bad: true}; render(); aiPaintOverlay(); }); return; }
     if (act === "save"){ aiDo("/api/auto-ideas/settings", AI.form, "save"); return; }
+    // the first run of five ideas: POST /api/auto-ideas/first-run
+    if (act === "frstop"){ aiDo("/api/auto-ideas/first-run", {action: "stop"}, "busy"); return; }
+    if (act === "frstart" || act === "frgoon"){ aiDo("/api/auto-ideas/first-run", {action: "start"}, "start"); return; }
+    if (act === "frnotnow"){ aiDo("/api/auto-ideas/first-run", {action: "not_now"}, "busy"); return; }
+    if (act === "frmore"){
+      // over the daily limit, the engine gives the sentence to ask; show it inline, do not post yet
+      const asks = b.dataset.frAsks;
+      if (asks){ AI.frAsk = asks; render(); }
+      else aiDo("/api/auto-ideas/first-run", {action: "more", over_limit_ok: false}, "busy");
+      return;
+    }
+    if (act === "frmoreyes"){ AI.frAsk = null; aiDo("/api/auto-ideas/first-run", {action: "more", over_limit_ok: true}, "busy"); return; }
+    if (act === "frmoreno"){ AI.frAsk = null; render(); return; }
+    if (act === "frclose"){
+      const fr = AI.data && AI.data.first_run;
+      try { if (fr && isNum(fr.started_at)) localStorage.setItem("ota-fr-closed", String(fr.started_at)); } catch (e){ /* ignore */ }
+      render(); return;
+    }
     if (act === "learned"){ aiOpenLearned(); return; }
     if (act === "goal"){   // the amount is part of the goal on Your profile, so there is one place for it
       if (AI.overlay && AI.overlay.kind === "settings" && aiDirty()){ AI.msg = {text: "Save these settings first, then set the amount.", bad: true}; aiPaintOverlay(); return; }

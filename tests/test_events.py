@@ -818,6 +818,11 @@ def held_market(strategy_factory, monkeypatch):
     c = hourly(utc_ms(2024, 3, 5))
     monkeypatch.setattr("dashboard.data.load", lambda *a, **k: c)
     monkeypatch.setattr(events, "calendar", lambda: fake_cal([utc_ms(2024, 3, 12, 12, 30)]))
+    # The cost model asks Phoenix whether a lately-listed market is a stock (phoenix.learn_stocks).
+    # Offline that call fails and changes nothing (the market then has no hours); stand in with the
+    # same no-op so the backtest's cost path never reaches the network.
+    from dashboard.providers import phoenix
+    monkeypatch.setattr(phoenix, "learn_stocks", lambda *a, **k: None)
     return strategy_factory(name="sample-trend", body=ALTERNATE)
 
 

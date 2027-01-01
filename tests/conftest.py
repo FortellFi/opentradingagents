@@ -1,5 +1,6 @@
 import math
 import os
+import socket
 import tempfile
 
 import textwrap
@@ -10,6 +11,45 @@ import pytest
 # Before the app is imported: whatever a test undoes, it falls back to this empty folder and never to
 # the real ~/.opentradingagents of the person who runs the tests.
 os.environ["OPENTRADINGAGENTS_HOME"] = tempfile.mkdtemp(prefix="opentradingagents-tests-")
+
+
+# No test reaches a computer other than this one. The suite talks to its own dashboard server over
+# loopback (the ``api`` fixture binds 127.0.0.1), so loopback is allowed; every other address is
+# refused at ``socket.connect``, the one choke point every HTTP client (urllib, ccxt's requests,
+# the providers) passes through. A test that reaches Phoenix, Binance or Fortell therefore fails
+# loudly, with a message that says to give it a stand-in, instead of quietly hitting the real
+# service, pacing on its rate limit or flaking when the network is down. Installed once, at import,
+# so it covers every test and every thread they start.
+#
+# This guards THIS process only. A test that shells out (``subprocess``) starts a new process the
+# patch does not reach; none in this suite fetches over the network that way, but a future one
+# would not be caught here.
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::"}
+
+
+def _is_on_this_computer(address) -> bool:
+    """True when ``address`` is loopback (or not an IP address at all, e.g. an AF_UNIX path, which
+    is already on this computer). Only AF_INET/AF_INET6 destinations are ever refused."""
+    host = address[0] if isinstance(address, tuple) and address else address
+    if not isinstance(host, str):
+        return True
+    host = host.strip("[]")
+    return host in _LOOPBACK_HOSTS or host.startswith("127.")
+
+
+def _network_guard(real):
+    def guarded(self, address, *args, **kwargs):
+        if self.family in (socket.AF_INET, socket.AF_INET6) and not _is_on_this_computer(address):
+            raise AssertionError(
+                f"a test tried to reach the network at {address!r}. Off-computer addresses are "
+                f"refused in the test process (tests/conftest.py); give the test a stand-in for "
+                f"the fetch instead.")
+        return real(self, address, *args, **kwargs)
+    return guarded
+
+
+socket.socket.connect = _network_guard(socket.socket.connect)      # type: ignore[assignment]
+socket.socket.connect_ex = _network_guard(socket.socket.connect_ex)  # type: ignore[assignment]
 
 from dashboard import state  # noqa: E402
 
@@ -85,6 +125,9 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_secrets: run the real secrets functions (with a fake "
                                        "`security` tool of the test's own); every other test gets an "
                                        "in-memory key store")
+    config.addinivalue_line("markers", "no_per_trade_choice: start with the per-trade loss NOT yet "
+                                       "chosen, to exercise the go-live gate; by default a test acts "
+                                       "as an account that already chose it (see per_trade_chosen).")
 
 
 @pytest.fixture(autouse=True)
@@ -110,6 +153,24 @@ def strat_home(tmp_path, monkeypatch):
     # trading is blocked until a total loss limit is chosen; tests choose one
     (home / "config.yaml").write_text("limits:\n  max_total_loss_usd: 1000.0\n")
     return home
+
+
+@pytest.fixture(autouse=True)
+def per_trade_already_chosen(request, strat_home):
+    """Live cannot start until the user has chosen their per-trade loss on the dashboard
+    (deployments.go_live / state.per_trade_chosen), the same way the floor must be chosen. Just as
+    strat_home writes a default floor so most tests are not blocked by it, record the per-trade
+    choice by default so most tests act as an account that is already set up to trade. A test that
+    exercises the gate itself is marked ``no_per_trade_choice`` and starts without it."""
+    if request.node.get_closest_marker("no_per_trade_choice"):
+        return
+    from dashboard import state
+    prof = state.read_json("profile.json", {})
+    answered = list(prof.get("answered", []))
+    if "risk_per_trade_usd" not in answered:
+        answered.append("risk_per_trade_usd")
+    prof["answered"] = answered
+    state.write_json("profile.json", prof)
 
 
 @pytest.fixture(autouse=True)

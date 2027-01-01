@@ -271,18 +271,32 @@ def test_a_bad_receiver_never_slows_the_engine(receiver, mode, words, retried, m
     _start_cursors()
     receiver["mode"] = mode
     monkeypatch.setattr(alerts, "TICK", 0.05)
+    sending, go_on, connect = threading.Event(), threading.Event(), alerts._connection
+
+    def held(*args):      # the worker stays in the middle of its request until the engine is done
+        sending.set()
+        go_on.wait(30)
+        return connect(*args)
+    monkeypatch.setattr(alerts, "_connection", held)
+
+    def engine():
+        for i in range(30):
+            trader._journal("skipped", reason="busy", symbol="ZEPH")
+            alerts.beat("reconcile")
     w = alerts.Worker()
     th = threading.Thread(target=w.run, daemon=True)
     th.start()
     try:
         trader._journal("close_failed", symbol="ZEPH", connection="demo-exchange")
-        # the engine goes on while the worker waits on the receiver: its writes and beats are instant
-        t0 = time.time()
-        for i in range(30):
-            trader._journal("skipped", reason="busy", symbol="ZEPH")
-            alerts.beat("reconcile")
-        assert time.time() - t0 < 0.5
-        deadline = time.time() + 5
+        assert sending.wait(20)
+        # the engine writes and beats while the worker waits. No time limit in seconds: a slow computer is
+        # not a fault. An engine that waited for the worker would still be waiting, for the worker goes on after it
+        eng = threading.Thread(target=engine, daemon=True)
+        eng.start()
+        eng.join(20)
+        assert not eng.is_alive() and not go_on.is_set()
+        go_on.set()
+        deadline = time.time() + 20
         while time.time() < deadline and not (w.st["channels"].get("phone") or {}).get("last_failure"):
             time.sleep(0.05)
         st = w.st["channels"]["phone"]
@@ -291,6 +305,7 @@ def test_a_bad_receiver_never_slows_the_engine(receiver, mode, words, retried, m
         assert receiver["redirect_hit"] == 0            # a redirect is never followed
     finally:
         w.stop.set()
+        go_on.set()
         receiver["release"].set()
         th.join(3)
     trader._journal("failed", action="close", symbol="ZEPH")

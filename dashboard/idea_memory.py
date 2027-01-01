@@ -1107,6 +1107,8 @@ def gather(learn_from: Optional[Dict] = None, force: bool = False, now: Optional
             if not isinstance(seen.get(k), dict):
                 seen[k] = {}
         ctx, updated = _Ctx(now, seen, clock + max_seconds), 0
+        from . import example
+        no_lesson = example.names()        # the strategy that came with the app teaches nothing about the person's ideas
         for name, switch in SOURCES.items():
             if only is not None and name not in only:
                 continue
@@ -1125,6 +1127,8 @@ def gather(learn_from: Optional[Dict] = None, force: bool = False, now: Optional
             error = None
             try:
                 for e in _READ[name](ctx):
+                    if e.get("strategy") in no_lesson:
+                        continue
                     key = str(e.get("strategy") or e.get("idea") or e.get("fact"))
                     dig = _digest({k: v for k, v in e.items() if k != "at"})
                     if said.get(key) != dig:

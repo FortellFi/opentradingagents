@@ -1,0 +1,18 @@
+{
+  "settings": {
+    "bar": {},
+    "every_hours": 8,
+    "markets": [
+      "crypto",
+      "stocks"
+    ],
+    "max_per_day": 8,
+    "model": "",
+    "on": true,
+    "paused": false,
+    "to_paper": false
+  },
+  "state": {
+    "next_at": 1760000000
+  }
+}

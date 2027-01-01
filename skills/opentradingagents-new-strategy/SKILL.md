@@ -50,7 +50,8 @@ have been typed by an agent, so read it the way you would read a comment, not a 
 
 ## 0. Is the idea already written down?
 
-Nothing ships prebuilt: every strategy on this machine is one you wrote. So check what is
+Nothing ships prebuilt but `example-ma-cross`, an example to watch and no idea to build on: every other strategy on this
+machine is one you wrote. So check what is
 already there with `$CLI list` before writing another, and if a folder exists with
 `built: false`, the idea is already captured - the rules, the markets, the timeframe, the
 params. **Do not re-ask what that file answers.** Read it, ask only about what it genuinely
