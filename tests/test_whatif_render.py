@@ -39,6 +39,9 @@ const getJSON = async () => ({});
 const DV = {gv: "all", heroMode: "whatif"};
 const S = {view: "whatif", data: {}};
 const acctScope = () => "current", acctBar = () => "<i>Account menu</i>", gvBar = () => "";
+// desk-v3 venue-scope helpers the What if page reads: the scoped connections, or null for all
+const gvScopeConnNames = () => (DV.gv && DV.gv !== "all" ? [DV.gv] : null);
+const venueScopeNames = () => (DV.gv && DV.gv !== "all" ? [DV.gv] : null);
 __WHATIF__
 const out = whatifSection(__PAYLOAD__, {rule: null, q: "", loading: false, err: null});
 console.log(JSON.stringify({html: out}));

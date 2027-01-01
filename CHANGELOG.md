@@ -798,6 +798,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   last, lowest and highest) in place of the full one, so each card's sparkline looks the same and draws from
   the list with no extra request. It is built once and read again only when the file changed. A strategy's
   own runs and a single run by number are unchanged: the full curve and the trades are still there.
+- The Venue menu now lists each venue once. Two accounts of the same venue used to make two rows that both read the same venue name. There is now one row per venue, with a
+  quiet "2 accounts" when it holds more than one, and choosing it scopes the Desk to all of that venue's
+  accounts. The accounts are told apart in the Account menu beside it, each with its connection and size
+  on a second line, and picking one narrows the Desk (and the What if line, which reads one account) to
+  that one account. The Account menu lists the venue's accounts, so picking one no longer empties it, and
+  a scope you saved before this change still leads to its venue. Following this, three spots that still
+  read the venue name twice for two accounts of one venue now tell them apart by the account (its label,
+  and its connection when two accounts share a label): the Overview card, which shows the named single
+  account when one is picked under "All venues" instead of the "All accounts" title; the equity chart
+  legend; and the Limits per-venue columns, whose corner reads "Per account" when the columns are one
+  venue. The narrow legend and headings clip a long name with an ellipsis and keep the whole name in the
+  hover.
 - **An overloaded computer could stop the position check.** Every page request worked out the whole state on its
   own, part of it while holding a lock the trading loops need, and read the whole backtest history each time.
   With a dozen requests at once the open positions went unchecked for 16 minutes. Now the state and the other
