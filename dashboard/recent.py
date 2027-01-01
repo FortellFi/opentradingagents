@@ -176,7 +176,7 @@ def window_result(clean: Sequence[Dict], days: int, kind: str, run_days: float,
         out["says"] = _says_real(days, n, wins, net, avg_r) + cover
     else:
         out["return_pct"] = round(net / PAPER_BALANCE * 100, 2)
-        out["basis"] = f"as a percent of the {int(PAPER_BALANCE):,} paper balance, net of fees, slippage and funding"
+        out["basis"] = f"as a percent of the {int(PAPER_BALANCE):,} paper balance, net of the costs this record is charged"
         out["says"] = _says_paper(days, n, wins, out["return_pct"]) + cover
     out["says"] += _judged_says(out, net, len((tested or {}).get("rs") or ()))
     return out
@@ -312,6 +312,8 @@ def _tested_says(tested: Dict, period_days: Optional[float]) -> str:
     if _is_num(n):
         bits.append(f"{n} trades")
     head = "Tested on past prices: " + ", ".join(bits) + "." if bits else "Tested on past prices."
+    if tested.get("without_funding"):   # a paper record that started since pays it, and so does live
+        head += " That test was made without funding."
     return head + " Compare by the average per trade: this percent covers its whole period, not 7 or 30 days."
 
 
@@ -335,13 +337,16 @@ def _tested_for(runs: List[Dict], symbol: str) -> Optional[Dict]:
     """The tested reference for one market from this strategy's recorded runs, picked the same
     way the paper detail picks it (``paper._pick_run``)."""
     from . import paper as paper_mod
+    from .backtest import COSTS_MODEL
     run = paper_mod._pick_run(runs, symbol)
     if not run:
         return None
     m = run.get("metrics") or {}
+    c = run.get("costs")
+    old = isinstance(c, dict) and (c.get("model") or 0) < COSTS_MODEL and not c.get("funding_bps")
     return {"win_rate": m.get("win_rate"), "avg_r": m.get("avg_r"), "return_pct": m.get("return_pct"),
             "trades": m.get("trades"), "n": run.get("n"),
-            "from_ts": run.get("from_ts"), "to_ts": run.get("to_ts"),
+            "from_ts": run.get("from_ts"), "to_ts": run.get("to_ts"), **({"without_funding": True} if old else {}),
             "rs": [float(t["r"]) for t in run.get("trades") or []
                    if isinstance(t, dict) and t.get("exit_reason") != "end" and _is_num(t.get("r"))]}
 

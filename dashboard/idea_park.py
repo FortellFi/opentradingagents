@@ -231,7 +231,7 @@ def _open(source: Optional[str]) -> bool:
 
 def _forward(item: Dict, symbol: str, venue: Optional[str]) -> Dict:
     """One market of one idea since it was parked, in the child: the same engine and costs as a backtest."""
-    from . import backtest, costs, data, events, exits, inputs, sessions, spec  # only the child needs them all
+    from . import backtest, costs, data, events, exits, funding, inputs, sessions, spec  # only the child needs them all
     cfg = state.load_config()
     s = spec.get(item["name"])
     source = item.get("source") or s.data or ""
@@ -249,8 +249,10 @@ def _forward(item: Dict, symbol: str, venue: Optional[str]) -> Dict:
         return {"trades": 0, "r": 0.0, "open": False, "trips": [], "to": None, "costs": ""}
     inputs.require(s, source)
     candles, _ = inputs.attach(s, source, symbol, candles)
-    c = costs.charge(cfg, item["name"], symbol, venue=venue)
+    c = costs.charge(cfg, item["name"], symbol, venue=venue, measured=True, source=source)
+    fund = funding.events_for(c["funding"], symbol, candles[0]["ts"], candles[-1]["ts"] + tf)
     res = backtest.run(s, candles, fee_bps=c["fee_bps"], slippage_bps=c["slippage_bps"], oos_fraction=0.0,
+                       stop_slippage_bps=c["stop_slippage_bps"], funding_events=fund["events"],
                        trade_from_ts=start, exits=exits.effective(s, cfg), open_stop=sessions.open_stop(cfg, source, symbol, s.timeframe),
                        entry_gate=events.gate_for(s, symbol), wf_blocks=0)
     done = [t for t in res["trades"] if t.get("exit_reason") != "end" and idea_brief._num(t.get("r")) is not None]

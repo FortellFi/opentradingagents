@@ -11,6 +11,62 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Paper accounts under a rule set**: several strategies on one paper account with a profit target, total
+  and daily loss limits, leverage caps and fees. `opentradingagents paper-account replay` starts it on many
+  past dates and says how often it passes, beside the same trades with no edge; `paper-account start` runs
+  it forward. A rule set is a YAML file: one made-up example ships, your own go in your data folder.
+  `opentradingagents paper-group` runs a large forward test of solo accounts, with a promotion rule fixed at
+  the start and a count of how many would pass by luck. The What if page and the Desk's Paper step show
+  them. None of it can send an order. See `docs/paper-accounts.md`. For its rule files, a quoted key that
+  holds a colon (`"xyz:GOLD": 2`) now also reads without PyYAML.
+- **Pages for the long lists.** Past positions, Order history, the Activity page and the Agents
+  page's actions now page the whole record, newest first, rather than a cramped recent window. A
+  page bar sits under each list (Previous, numbered pages, Next, and a per-page size of 25, 50 or
+  100); it only appears when a list runs longer than one page, so a short list looks exactly as
+  before. The page number is in the address (`#activity/2`, `#positions/past/3`), so Back and a
+  reload land on it. Filters and search still work over the whole list, and a later page holds its
+  rows still while new events arrive (counted as "3 new"). The whole record is read once from
+  `GET /api/activity` while one of these pages is open; if that read fails, the newest rows still
+  page and a note says the older ones could not be loaded. Works down to 390px.
+- **Market alerts ("tell me when")**: plain-word price watches that never trade. The user tells
+  their agent "tell me when SPY hits $800" or "tell me if BTC drops 5% in a day" and
+  `opentradingagents market-alert add` turns it into one watch for a level (`--above`/`--below`) or a
+  move over a window (`--up`/`--down --window`). The dashboard watches public candles (never the
+  user's exchange key, never the Fortell source) in one light background thread, shows a notice when
+  a watch is reached and, if the user turned a channel's switch on, sends the same away message.
+  A watch tells once by default, can repeat with a quiet gap or carry an end date, and never carries
+  an order button. Over a remote link the list is read only and the live price preview is off. The
+  card is on Settings, Alerts. Symbols are also cleaned before they reach a cache file name
+  (`state.safe_name`), so a watch cannot shape a cache path.
+- **After the entry** (`after-entry [strategy] [--symbol X] [--live|--paper]`, `GET /api/after-entry`): where was the price one
+  candle and one day after each entry, in dollars for each $1 risked? Compared with entering at any moment of the same market,
+  side and period, it tells a weak entry from a bad exit, or says that it cannot tell yet. Live and paper trades apart. Read in
+  the background, never by a trading loop.
+- **If you enter late** (`late-entry <strategy> --symbol X`, `GET` and `POST /api/late-entry`): the strategy's own test again with
+  the entry 5 and 15 minutes and one full candle late, over the very same trades and with the price limits a live entry has. It
+  says how much of the result is left. Also a fact in the sceptic check. Never recorded, never counted as a try. Both only
+  measure: no verdict, trade, size or setting changes. How often each answer is right on made-up markets is in
+  `tools/entry_check.json` (`tools/entry_check.py` makes it again).
+- **Asset logos beside tickers.** A small round brand logo now sits beside a market's ticker wherever
+  the dashboard names an asset: the positions table and its phone cards, past positions, open orders
+  and order history, the top strip, the bell and alerts, the Desk and strategy pages, the screener, and
+  the activity timeline and Overview rows. The logo is aria-hidden decoration over a letter fallback, so
+  a reader still hears the ticker and a missing file just shows the letter. Logos are served from
+  `dashboard/static/assets/<class>/` and listed in `assets/manifest.js`; `assets/SOURCES.md` records
+  where each came from and that one manifest line removes any of them. The files are cached; the page's
+  code is not.
+- **An agent's own logo wherever an agent is shown.** The agent badge on the Agents page, the small
+  agent icon, and the agent rows in the activity timeline now show each agent's own brand logo, from one
+  shared module (`dashboard/static/agentmarks.js`), so an agent is recognised at a glance and an
+  unrecorded actor keeps a neutral mark.
+- **A details page for every activity row (item 4).** Each row on the Activity timeline and in the
+  Overview feed is now a button that opens its own details page: the full sentence, the figures it
+  recorded (result, return, why a trade closed, how long it was held, a fill's size, price, stop, target
+  and slippage, a signal's levels, a refusal's full reason), its strategy, market, venue, who ran it
+  where recorded, and the time in local and UTC. The timeline line is kept short and whole; the figures
+  that used to crowd it inline now live on the page. An agent action opens the agent action page with
+  its real title and a Back to Activity crumb. The page survives reload and the Back button
+  (`#activity/row/<key>`).
 - The **What if page** now asks one plain question at a time (a different trade size, fewer or other
   strategies, the trades you did not take, a different limit, if everything went wrong now) and answers
   in one sentence with dollars, a few figures and a chart, with the full working behind Details. The
@@ -168,6 +224,28 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   or skip it (nothing sent, and noted). Only new entries on Auto; exits and stops are never held back, and
   every limit still applies. In Your profile, or `opentradingagents late-signals [--set ask]`; your agent
   can only make it stricter. A signal that a slow price source brings late while the app is awake is not one.
+- **Ask your agent**: write to your own agent from the dashboard. The message is saved on your
+  computer with the page it was about, your open agent session picks it up with
+  `opentradingagents chat wait`, and the answer shows in the panel. No AI runs in the dashboard and
+  no key is needed. With no session listening the message waits, and the panel says how to get the
+  agent back. An action the agent proposes (`chat do`: start or stop a paper run, switch trading off,
+  tighten or raise a limit, turn on Ask first or Auto, take a strategy live) follows your own setting
+  for that kind of action: Always allow, Ask each time or Never. An action that can use money has no
+  Always allow for all accounts: it asks, or you allow it on one account by name. What runs is what
+  the box showed; a changed account, strategy version or limit cancels it. Only your page on this
+  computer can write as you, change a setting or answer a box. Over the remote link the chat is not
+  there at any level: it cannot be read, written in or answered.
+  The panel shows the logo and the name of the agent that listens (`dashboard/static/agentmarks.js`).
+- **Trade size while losing**, off by default (Connections, Your limits; `opentradingagents size-rule`;
+  `GET` and `POST /api/size-rule`). `smaller` risks less per trade once part of the total loss limit is
+  used: from 50% of it, half the usual risk, or up to 3 steps of your own, and the usual size again
+  when the loss is under the first mark. `bigger` does the opposite, warns, needs a confirm and stops
+  at every hard limit. It counts for new entries only, in auto, ask and the practice run, and the
+  approval card, the position and the journal say why a size changed. The account is read at each
+  entry; a loss that cannot be read means the smallest size, never the bigger one. A size under the
+  venue's minimum is refused, never rounded up. With strategy weights on, the weight applies first and
+  this on what it left; `bigger` never lifts a trade over its weight. Your agent may make it stricter;
+  anything that risks more is your step on the page. Off adds nothing to an order and reads nothing.
 - Stocks that trade around the clock (`sessions.py`, `docs/stock-hours.md`). A price source may state
   the hours of the real market behind a symbol (`calendar(symbol)`: Phoenix, Fortell and trade.xyz do;
   US holidays and early closes from 2025 to 2029). (1) The optional input `market_open` and
@@ -581,6 +659,25 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- The Overview activity feed shows the short form of a signal, skip and refusal as well as a fill and a
+  close, so each reads as one whole sentence; the figures are on the row's details page. The Agents card
+  grows with its content instead of scrolling inside a fixed height. A backtest run made only to look
+  (`backtest --no-record`) now reads as a sentence, "Quick test &lt;strategy> &lt;pass or fail>, not saved".
+- **Backtests and new paper records charge every cost of the venue they stand for.** Funding is charged
+  at every settlement a position was held through: the venue's own settled history (Phoenix, Binance
+  USD-M, Hyperliquid and its dexes, and Phoenix for Fortell), else the Binance perpetual of the same coin
+  as a named stand-in, else a stated typical rate that is marked assumed. Slippage is the mean of your own
+  fills on the venue once there are 30 real entries, and stops get their own number from 30 stop fills
+  (`--stop-slippage-bps` replaces it). The result has what fee, slippage and funding each took in dollars
+  (`cost_usd`, `costs.charged_usd`), and on a stock that trades 24/7 what its stops at the US open took,
+  and the results page shows it. Those stops are left out of your measured stop slippage, so they are
+  charged once. Random entries, nearby settings and the sceptic check's reruns pay what the run paid, and
+  the tests of Auto ideas, the sealed part and the parked ideas included, charge the same costs.
+  **A new run of an old strategy can show
+  a different return.** Saved runs and paper records already running keep their numbers and are marked
+  "made without funding". `--funding-bps 0` runs without funding, as before. With `--holdout`, both parts
+  now pay `--funding-bps`; it was dropped before. A flat `--funding-bps` is paid for the time held, also
+  across a hole in the candles. A shared report leaves out your fill counts.
 - **A signal that is checked too long after its candle closed no longer opens a trade.** It opened before, at
   whatever the price was by then. Now that one entry is skipped, on Auto and on Ask me, and the journal says "this
   signal was checked N min after its candle closed, so it may be old". The limit is 5 minutes on candles of 1h and
@@ -667,6 +764,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **An overloaded computer could stop the position check.** Every page request worked out the whole state on its
+  own, part of it while holding a lock the trading loops need, and read the whole backtest history each time.
+  With a dozen requests at once the open positions went unchecked for 16 minutes. Now the state and the other
+  heavy answers are worked out once for all who ask, never under that lock, and the loops only ask for the state
+  to be sent. When too many requests work at once the page is told "busy" and asks again by itself; Stop all
+  trading, Stop new trades and approvals always go first. A state that could not be renewed in time shows its age.
+  The app also says itself when the position check is late (three times its pace): a line on the page, an item
+  under Alerts, a message to your alert channels when positions are open and it lasts two minutes, and
+  `position_check` in `opentradingagents trading` (`dashboard/busy.py`). No trading rule is changed.
+- **A test on a market the strategy does not list is found again.** The sceptic check said "no run on this market" for a strategy
+  tested on a market that its own file does not name, although the test was on record. It now uses that market's own main run.
+  Its reruns are also charged the stop at the US open and the event pause of the run they repeat.
 - A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
 - The activity log check no longer says "edited" when nobody edited anything. When a program was paused while
   it held the log and others wrote more than 50 entries meanwhile, the check took its entry for a changed one.

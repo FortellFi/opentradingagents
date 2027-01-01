@@ -52,3 +52,31 @@ def candle_close(signal: Dict) -> Optional[float]:
     except (KeyError, TypeError, ValueError):
         return None
     return (bar_ts / 1000.0 + expires_at) / 2.0
+
+
+def setup_invalid(sig: Dict, price: float, execution: Dict, max_chase: Optional[float] = None) -> Optional[str]:
+    """Why ``sig`` can no longer be entered at ``price`` (None = fine). One function for the trader, before every
+    entry (``Trader._setup_invalid``, which says what each limit is for), and for the check of a late entry
+    (late_entry.py), so the two never disagree. ``execution`` is that part of the config."""
+    d = 1 if side(sig) == "long" else -1
+    ref, stop, target = sig["ref_price"], sig.get("stop"), sig.get("target")
+    if stop is not None and (price - stop) * d <= 0:
+        return f"price {price:,.2f} is already past the stop {stop:,.2f}"
+    if target is not None and (target - price) * d <= 0:
+        return f"price {price:,.2f} already reached the target {target:,.2f}"
+    dist = abs(ref - stop) if stop is not None else 0.0
+    favour = (price - ref) * d  # >0 our way, <0 toward the stop, since the signal
+    if dist > 0:
+        adverse = float(execution.get("max_adverse_drift", 0.5))
+        if -favour > adverse * dist:
+            return (f"price has moved most of the way to the stop since the signal: "
+                    f"{-favour / ref * 100:.2f}% ({-favour / dist:.0%} of the stop distance, "
+                    f"limit {adverse:.0%})")
+        chase = float(execution.get("max_favourable_drift", 1.0))
+        if max_chase is not None:
+            chase = min(chase, max_chase)
+        if favour > chase * dist:
+            return (f"price moved {favour / ref * 100:.2f}% our way since the signal "
+                    f"({favour / dist:.0%} of the stop distance, limit {chase:.0%}); "
+                    f"entering now would be chasing")
+    return None

@@ -74,7 +74,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "account_seen": (), "account_started": (), "account_reopened": (), "account_kept": (), "account_position_kept": (),
     "account_other_trade_left": (),
     # journal.jsonl
-    "limits_set": (), "event_pause_set": (), "trade_settings": (), "deployment": (), "backtest": (),
+    "limits_set": (), "event_pause_set": (), "size_rule_set": (), "trade_settings": (), "deployment": (), "backtest": (),
     # the order book check and recorder (book_check.py, book_record.py): a setting changed
     "book_check_set": (), "book_record_set": (),
     "test_plan_locked": (), "test_plan_answer": (), "test_plan_setting": (), "test_not_saved": (),
@@ -85,7 +85,9 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "auto_idea_trial": (), "goal_set": (),   # a paper trial of an idea ended, or how much to make was set (goals.py)
     "auto_idea": (), "auto_ideas_set": (), "auto_idea_read": (),   # one idea ended, its settings changed, or its code was read
     "data_source": (),   # a data source switched on or off: a setting, not a problem
+    "market_alert": (),  # a "tell me when" price watch added, removed or fired (market_alerts.py)
     "agent_model_set": (),   # a preferred model for a kind of work: a setting, grants no right
+    "chat_action": (),   # an action the dashboard chat ran or was refused: the chat shows it
 }
 #: What a refused order says when a loss limit is the reason (dashboard/risk.py wording).
 LOSS_LIMIT_PHRASES = ("reached your daily max", "reached your limit")

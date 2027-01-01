@@ -3,12 +3,13 @@
 // the headline, the by-rule table, the signal list, a running-R curve against the real
 // account, and the honest "if you had taken every one" block. Every string put in HTML is
 // escaped. Top-level names are unique (wi*/WI) so the render test can inline this in one scope.
-import {esc, isNum, numHTML, joinParts, PART_SEP} from "./util.js";
+import {esc, isNum, numHTML, joinParts, PART_SEP, setHTML} from "./util.js";
 import {S, fmtUsd, fmtUsdS, info, now, render} from "./state.js";
 import {getJSON, writeHash} from "./app.js";
 import {DV, gvBar, positionOpenPnl} from "./desk-v3.js";
 import {trading} from "./trading.js";
 import {D, loadPaper} from "./desk.js";
+import {PA, ensurePaperAccounts, paperAccountsSection} from "./paperaccounts.js";
 import {acctBar, acctScope} from "./accounts.js";
 
 // module state: the last payload, the load flag, the active rule filter and the list filters.
@@ -720,7 +721,8 @@ export function whatifPage(data, state){
     inner = wiQuestions(data, state) + wiPanel(data, state) + wiParked(data.parked_ideas);
   }
   return `<div class="pagepad wi-page">${top}
-    <div id="wi-root" class="wi wi-v3" aria-label="What if">${inner}</div></div>`;
+    <div id="wi-root" class="wi wi-v3" aria-label="What if">${inner}</div>${
+    typeof paperAccountsSection === "function" ? paperAccountsSection(PA.data) : ""}</div>`;
 }
 
 // The five questions as one compact row of icon tabs at the top (not five full-width bars), then the
@@ -1254,7 +1256,8 @@ export function paintWhatif(){
   // loss-limit chance, which come from the size scenario; load it on first paint so they are not
   // left at zero until a choice is clicked.
   if (["size", "strategies", "limit"].includes(WI.choice)) ensureSize();
+  ensurePaperAccounts();
   const el = typeof document !== "undefined" ? document.getElementById("v-whatif") : null;
-  if (el) el.innerHTML = whatifPage(WI.data, WI);
+  if (el) setHTML(el, whatifPage(WI.data, WI));   // only when it changed: an open list or a pointer on a chart stays
   wiPaintHow();   // keep the How it works window in step (it is a body-level overlay)
 }

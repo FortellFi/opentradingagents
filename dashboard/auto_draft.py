@@ -301,7 +301,7 @@ def _question(asset: str, bar: Dict, known: List[Dict], recent: List[Dict], goal
     few = "two or three" if blocks in (None, 3) else "one or two" if blocks == 2 else "one"
     return f"""Write ONE new trading strategy for {a['label'].lower()}, on {timeframe} candles.
 
-The app will lock a test plan, then test it once on {f"{bars}" if many > 1 else f"the last {bars}"} candles{f" of each of about {many} markets" if many > 1 else ""} with real fees and slippage.
+The app will lock a test plan, then test it once on {f"{bars}" if many > 1 else f"the last {bars}"} candles{f" of each of about {many} markets" if many > 1 else ""} with real fees, slippage and funding.
 There is no second try and no tuning, so choose sensible round numbers. It passes with at least {n} trades,
 a Sharpe of {bar.get('sharpe_min')} or more, a profit factor of {bar.get('profit_factor_min')} or more, a worst drop of \
 {bar.get('max_drawdown_pct')}% or less, and a

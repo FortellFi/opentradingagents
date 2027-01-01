@@ -5,11 +5,14 @@
  *  "where it runs" reuses the paper and deployment data the Desk already loaded and the live
  *  state the page already holds, so this page never calls a venue either. */
 import {$, DASH, esc, fmtPct, friendlyError, isNum, orderWords, PART_SEP, pct1, setHTML} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {getJSON, post} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
 import {newsDetailCard} from "./newscheck.js";
 import {svCard} from "./sceptrev.js";
+import {aeCard} from "./afterentry.js";
+import {leCard} from "./lateentry.js";
 import {ago, fmtDay, fmtUsdS, remoteCan, remoteWhy} from "./state.js";
 import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 import {aiCodeNotice} from "./autoideas.js";
@@ -142,7 +145,7 @@ function marketRow(name, sym, dep, paper){
   }
   const live = (dep && dep.live) || [];
   const liveHTML = live.map(l => liveLine(name, sym, l)).join("");
-  return `<div class="wrunrow${hl}"><div class="wsym">${esc(sym)}</div>
+  return `<div class="wrunrow${hl}"><div class="wsym">${assetMark(sym)}${esc(sym)}</div>
     <div class="wbody">${paperHTML}${liveHTML}</div></div>`;
 }
 function liveLine(name, sym, l){
@@ -192,7 +195,7 @@ function backtestCard(it){
 function recentStrat(it){
   const rc = it.last_days;
   if (!rc) return "";
-  const sym = rc.symbol ? ` <span class="rc-hsym">${esc(rc.symbol)}</span>` : "";
+  const sym = rc.symbol ? ` <span class="rc-hsym">${assetMark(rc.symbol)}${esc(rc.symbol)}</span>` : "";
   if (rc.kind_available !== "real"){
     if (!rc.paper_on_detail || !rc.symbol) return "";
     return `<div class="rc-strat"><div class="rc-head">Last 7 and 30 days${sym}</div>
@@ -274,6 +277,7 @@ function planTerms(p){
     isNum(t.bars) ? `${t.bars.toLocaleString("en-US")} bars` : "",
     t.data_source ? `prices from ${String(t.data_source).split(":")[0]}` : "",
     isNum(c.fee_bps) ? `fee ${c.fee_bps} and slippage ${c.slippage_bps} bps` : "",
+    !("funding_bps" in c) ? "" : isNum(c.funding_bps) ? `funding ${c.funding_bps} bps per 8 h` : "the venue's own funding",
     t.holdout_pct ? `last ${t.holdout_pct}% held back` : "nothing held back",
     grid.length ? `trying ${grid.join("; ")}` : "the settings as they are"].filter(Boolean).join("; ");
 }
@@ -491,9 +495,10 @@ function realMoneyAutoBanner(it){
 /* The market the sceptic card speaks about: the one asked for, else one that trades live, else one on
    paper, else the market of the recorded run, else the first the strategy has. Only a market the server
    lists: the address may hold anything, and the card puts it into a message the user copies. */
-function scepticSymbol(it){
+function scepticSymbol(it){ return runMarket(it, it.sceptic || []); }
+/* The market a card about one market opens on: the one in the address, else where it runs, else that of its test. */
+function runMarket(it, known = it.late_entry_markets || []){
   const deps = it.deployments || [], dep = deps.find(d => (d.live || []).length) || deps[0];
-  const known = it.sceptic || [];
   return [STRAT.symbol, dep && dep.symbol, ((it.run && it.run.symbols) || [])[0]].map(x => String(x || "").toUpperCase())
     .find(x => known.includes(x)) || known[0] || "";
 }
@@ -508,6 +513,8 @@ export function strategyHTML(it){
     ${whereItRuns(it)}
     ${leadTimeCard(it)}
     ${backtestCard(it)}
+    ${aeCard(it)}
+    ${leCard(it, runMarket(it))}
     ${caseAgainstCard(it)}
     ${planCard(it)}
     ${svCard(it, scepticSymbol(it))}

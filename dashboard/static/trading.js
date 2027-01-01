@@ -2,6 +2,7 @@
 import {$, DASH, PART_SEP, cls, esc, friendlyError, isNum, marketHoursLine, setHTML, stillRetrying} from "./util.js";
 import {detailsButton, detailsNotice} from "./details.js";
 import {acWaiting} from "./accounts.js";
+import {assetMark} from "./assetmark.js";
 /** A raw venue reason, shown as one plain sentence with the raw text behind a hover. Item 6: when the
  *  server sends a longer original in `detail`, a Details button opens the shared window with it. */
 function whySpan(parts, detail, plain){
@@ -17,6 +18,7 @@ function whySpan(parts, detail, plain){
 export const faultWords = raw => friendlyError(raw).replace(/, (will retry|waiting)$/, "");
 import {alertOnce} from "./alerts.js";
 import {paintAway} from "./away.js";
+import {paintSizeRule} from "./sizerule.js";
 import {TOKEN, deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
@@ -69,7 +71,7 @@ export function exList(){
 export async function loadExchanges(force){
   if (T.exBusy || (!force && Date.now() - T.exAt < 5000)) return;
   T.exBusy = true; T.exAt = Date.now();
-  try { const r = await fetch("/api/exchanges", {cache: "no-store", headers: {"X-Opentradingagents-Token": TOKEN}}); if (r.ok) T.ex = await r.json(); } catch (e){ /* shown as "not loaded" in the form */ }
+  try { const r = await fetch("/api/exchanges", {cache: "no-store", headers: {"X-Opentradingagents-Token": TOKEN}}); if (r.ok) T.ex = await r.json(); else if (r.status === 503) setTimeout(() => loadExchanges(true), 4000); } catch (e){ /* shown as "not loaded" in the form */ }
   T.exBusy = false; render();
 }
 export function notice(text, kind){
@@ -159,7 +161,7 @@ export function paintBar(){
   // is not an emergency, so it is not forced onto every page the way the red kill banner is).
   const onDeskOrPos = S.view === "desk" || S.view === "overview" || S.view === "positions";
   const unsaved = tr.not_saved ? `<div class="banner bad" role="alert"><div class="grow"><b>Nothing can be saved.</b> ${esc(tr.not_saved.says)}</div></div>` : "";
-  setHTML($("#bar"), unsaved + stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
+  setHTML($("#bar"), unsaved + engineLateHTML(tr) + stopBannerHTML() + (se.on && onDeskOrPos ? stopEntriesStripHTML() : "") + pendingApprovals().map(approvalHTML).join(""));
   // passing notices are toasts at the bottom right; the kill banner and approvals stay on top,
   // because they ask for something and must not slide away
   const tz = $("#toasts");
@@ -462,6 +464,12 @@ function seEndsText(until){
   if (diff === 1) return ` Ends tomorrow ${clk}.`;
   return ` Ends ${MON[d.getMonth()]} ${d.getDate()} ${clk}.`;
 }
+/* The app says itself when it is behind: the check of the open positions, or the numbers on this page. */
+export function engineLateHTML(tr){
+  const pc = tr.position_check, on = positions().length;
+  return (pc && pc.late && pc.says ? `<div class="banner ${on ? "bad" : "hold"}" role="status"><div class="grow"><b>Position check late.</b> ${esc(pc.says.replace(/^The position check is late: p/, "P"))}</div></div>` : "")
+    + (S.behind ? `<div class="banner hold" role="status"><div class="grow"><b>This computer is busy.</b> These numbers are from ${esc(String(S.behind))} s ago. The page updates by itself.</div></div>` : "");
+}
 export function stopEntriesStripHTML(){
   const n = positions().length, se = stopEntries();
   const running = n ? `${n} position${n === 1 ? " keeps" : "s keep"} running` : "No open positions";
@@ -589,6 +597,7 @@ export function journalHTML(e, timeOnly){
     case "kill_switch": t = e.on === false ? "Kill switch turned off. Trading resumed." : "Kill switch turned on. All trading stopped."; break;
     case "stop_entries": t = e.on === false ? "New trades allowed again" : `New trades stopped${e.until ? ` until ${fmtClock(tsMs(e.until))}` : ""}. Open positions keep running`; break;
     case "event_pause_set": t = `No new trades around big news: ${esc(e.says || "changed")}`; break;
+    case "size_rule_set": t = `Trade size while losing: ${esc(e.says || "changed")}`; break;
     case "foreign_positions": t = `<span class="down">Positions opened elsewhere</span> on ${esc(e.connection || "")}: ${(Array.isArray(e.positions) ? e.positions : []).map(f => `${esc(f.symbol || "")} ${esc(f.side || "")}`).join(", ")}`; break;
     case "switched_off": t = `<span class="down">Switched off by your rule</span>: ${esc(e.strategy || "")} on ${sym}${on}`; break;
     case "switch_off_rule": t = `Switch-off rule ${e.cleared ? "cleared" : "set"} for ${esc(e.strategy || "")} on ${sym}${on}`; break;
@@ -926,7 +935,7 @@ export function dayLabel(ms){
 }
 export function positionsTableHTML(ps){
   return `<div class="tw twlab"><table><thead><tr><th>Market</th><th>Side</th><th class="num">Quantity</th><th class="num">Entry</th><th class="num">Unrealized P/L</th><th class="num">Liquidation${itip(`If the price reaches this level the exchange closes the position and its margin is lost.`)}</th><th class="num">Stop</th><th class="num">Target</th><th>Exchange</th><th>Opened</th></tr></thead><tbody>${
-    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td data-label="Market"><button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span>${stopRowTag(p)}${marketHoursLine(p.market_hours)}</td><td data-label="Side">${sideHTML(p.side)}</td><td class="num" data-label="Quantity">${fmtQty(p.qty)}</td><td class="num" data-label="Entry">${fmtP(p.entry)}</td>
+    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td data-label="Market">${assetMark(p.symbol)}<button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span>${stopRowTag(p)}${marketHoursLine(p.market_hours)}</td><td data-label="Side">${sideHTML(p.side)}</td><td class="num" data-label="Quantity">${fmtQty(p.qty)}</td><td class="num" data-label="Entry">${fmtP(p.entry)}</td>
       <td class="num" data-label="Unrealized P/L"><span data-pl="${k}" data-f="pnl"></span></td><td class="num" data-label="Liquidation"><span data-pl="${k}" data-f="liq"></span></td><td class="num" data-label="Stop">${fmtP(p.stop)}</td><td class="num" data-label="Target">${fmtP(p.target)}</td><td data-label="Exchange">${esc(p.connection || "")} ${netTag(c)}</td><td class="mut" data-label="Opened">${isNum(p.opened_at) ? fmtDT(tsMs(p.opened_at)) : DASH}</td></tr>`; }).join("")
   }</tbody></table></div>`;
 }
@@ -1596,7 +1605,7 @@ export function connectionsHTML(cs, tr){
 }
 /* The user's own size settings under "Your limits": one slot each, in the order they apply to a new
    trade (Trader.SIZE_STEPS). Each module fills its slot and keeps its unsaved choice between polls. */
-const limitSlots = () => [["tr-weights", paintWeights]];
+const limitSlots = () => [["tr-weights", paintWeights], ["tr-sizerule", paintSizeRule]];
 function paintLimitSlots(){
   const el = $("#tr-own-size"); if (!el) return;
   setHTML(el, limitSlots().map(([id]) => `<div id="${id}"></div>`).join(""));
