@@ -679,6 +679,18 @@ def test_two_accounts_of_one_name_are_told_apart_and_picked_blocks_have_their_na
     assert ai._picked_names({"reasons": ["calm-pays", "gone"], "tools": [], "data": []}) == {"calm-pays": "Calm rises are held"}
 
 
+@walled
+def test_an_account_near_its_limit_still_gets_ideas_judged_on_its_first_day(parts, agent, engine):  # noqa: F811
+    parts.goal.update(lose_usd=60.0, made_usd=-59.0, left_to_lose=1.0, make_usd=100.0, left_to_make=159.0)
+    on()
+    go(engine)
+    assert data_of(agent.calls()[0])["account"]["trades_it_can_lose_in_a_row"] == 12.0      # 60 at 5 a trade, not 1
+    used = [a["goal"] for a in parts.asked if a["goal"]]
+    assert used and all((g["left_to_lose"], g["left_to_make"], g["left_now"]) == (60.0, 100.0, 1.0) for g in used)
+    ai.make_view()
+    assert ai.goal_of()["left_to_lose"] == 1.0          # the page shows what is really left
+
+
 # ------------------------------------------------------------------ the page and the command line
 
 def test_the_new_routes(parts, api):
