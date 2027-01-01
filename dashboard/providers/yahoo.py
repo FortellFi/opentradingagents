@@ -23,8 +23,8 @@ Symbols (``symbol`` -> Yahoo ticker):
   ``spy`` -> ``SPY``. A ``USD``/``USDT``/``USDC`` quote suffix is stripped (``AAPLUSD`` ->
   ``AAPL``) so a strategy written for a perp symbol still resolves.
 * Commodities (continuous futures): friendly aliases map to Yahoo's ``=F`` tickers --
-  ``GOLD``/``XAU`` -> ``GC=F``, ``SILVER``/``XAG`` -> ``SI=F``, ``OIL``/``WTI``/``CRUDE`` ->
-  ``CL=F``, ``BRENT`` -> ``BZ=F``, ``NATGAS``/``GAS`` -> ``NG=F``, ``COPPER`` -> ``HG=F``.
+  ``GOLD``/``XAU`` -> ``GC=F``, ``SILVER``/``XAG`` -> ``SI=F``, ``OIL``/``WTI``/``CRUDE``/``WTIOIL`` ->
+  ``CL=F``, ``BRENT``/``BRENTOIL`` -> ``BZ=F``, ``NATGAS``/``GAS`` -> ``NG=F``, ``COPPER`` -> ``HG=F``.
 * FX: a six-letter pair maps to Yahoo's ``=X`` ticker, e.g. ``EURUSD`` -> ``EURUSD=X``,
   ``USDJPY`` -> ``USDJPY=X``.
 * Indices and anything already in Yahoo's own notation: a symbol that starts with ``^`` or
@@ -54,8 +54,8 @@ USER_AGENT = "opentradingagents/0.1 (+research; daily history)"
 _COMMODITIES = {
     "GOLD": "GC=F", "XAU": "GC=F", "XAUUSD": "GC=F",
     "SILVER": "SI=F", "XAG": "SI=F", "XAGUSD": "SI=F",
-    "OIL": "CL=F", "WTI": "CL=F", "CRUDE": "CL=F",
-    "BRENT": "BZ=F", "NATGAS": "NG=F", "GAS": "NG=F", "COPPER": "HG=F",
+    "OIL": "CL=F", "WTI": "CL=F", "CRUDE": "CL=F", "WTIOIL": "CL=F",
+    "BRENT": "BZ=F", "BRENTOIL": "BZ=F", "NATGAS": "NG=F", "GAS": "NG=F", "COPPER": "HG=F",
 }
 _FX_CODES = {"USD", "EUR", "JPY", "GBP", "AUD", "NZD", "CAD", "CHF", "CNY", "HKD",
              "SEK", "NOK", "MXN", "SGD", "ZAR"}

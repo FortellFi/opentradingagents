@@ -191,7 +191,7 @@ function stepBars(t){
 function pointerFrozen(container){
   try { if (container.matches(":hover") || container.querySelector(":hover")) return true; } catch (e){}
   const d = doc();
-  try { if (d && d.querySelector("[data-tr]:hover, .topstop:hover")) return true; } catch (e){}
+  try { if (d && d.querySelector("[data-tr]:hover, .tradectl:hover")) return true; } catch (e){}
   return false;
 }
 function toneOf(el){
@@ -223,8 +223,20 @@ function scanLists(root, quiet, crowdForce){
     if (!rows.length) return;                       // an empty render between two is not a real clear
     const byC = new Map();
     rows.forEach(r => { const c = r.parentElement; if (!c) return; if (!byC.has(c)) byC.set(c, []); byC.get(c).push(r); });
-    byC.forEach((list, container) => {
-      const name = def.name + "@" + listTag(container);
+    // a stable per-list name. When a page draws the same list class more than once (one section per
+    // day, one timeline per agent), each container should carry its own data-m-list so the lists never
+    // share a snapshot and tint each other's rows on the next paint. As a safety net, if two containers
+    // would still land on the SAME name (a forgotten data-m-list), add their position so the names stay
+    // distinct and a forgotten attribute can never bring the cross-tint fault back.
+    const entries = [...byC.entries()];
+    const baseName = c => def.name + "@" + (((c.getAttribute && c.getAttribute("data-m-list")) || listTag(c)));
+    const counts = new Map();
+    entries.forEach(([c]) => { const b = baseName(c); counts.set(b, (counts.get(b) || 0) + 1); });
+    const seen = new Map();
+    entries.forEach(([container, list]) => {
+      const base = baseName(container);
+      let name = base;
+      if ((counts.get(base) || 0) > 1){ const n = seen.get(base) || 0; seen.set(base, n + 1); name = base + "#" + n; }
       const cur = list.map(r => ({key: def.key(r), el: r})).filter(x => x.key != null);
       const prev = M.lists.get(name);
       const tops = new Map(); cur.forEach(c => tops.set(c.key, topOf(c.el, container)));

@@ -346,8 +346,9 @@ def _render(items, tmp_path, **ls) -> str:
     src = re.sub(r"^import .*$", "", src, flags=re.M).replace("export ", "")
     util = (Path(state.__file__).parent / "static" / "util.js").read_text()
     esc = re.search(r"export (const esc = .*?;)$|export (function esc\(.*?^})", util, re.M | re.S)
-    js = (f"{esc.group(1) or esc.group(2)}\nconst isNum = v => typeof v === 'number' && isFinite(v);\n"
+    js = (f"{esc.group(1) or esc.group(2)}\nconst PART_SEP = '<span class=\"vsep\" aria-hidden=\"true\"></span>';\nconst isNum = v => typeof v === 'number' && isFinite(v);\n"
           "const document = {addEventListener(){}, getElementById(){ return null; }};\n"
+        "const info = (text, label) => text ? '<button type=\"button\" class=\"itip\" aria-label=\"' + esc(label || 'More information') + '\" aria-expanded=\"false\" data-tip=\"' + esc(text) + '\"></button>' : '';\nconst itip = info;\n"
           f"{src}\nObject.assign(LS, {{loaded: true}}, {json.dumps({'list': items, **ls})});\n"
           "console.log(lessonsCardHTML());")
     f = tmp_path / "card.mjs"
@@ -362,6 +363,43 @@ def test_the_page_escapes_every_lesson_field(tmp_path):
             "result": {"market": bad, "timeframe": bad, "return_pct": bad, "sharpe": 1.2}, "created": 1}
     for html in (_render([item], tmp_path), _render([item], tmp_path, open=bad, draft={"text": bad, "about": bad, "strategy": bad}, err=bad)):
         assert "<img" not in html and "&lt;img" in html
+
+
+def _render_expr(expr, tmp_path, **ls) -> str:
+    """Render an arbitrary lessons.js expression (button, window) with the module's imports stubbed."""
+    src = (Path(state.__file__).parent / "static" / "lessons.js").read_text()
+    src = re.sub(r"^import .*$", "", src, flags=re.M).replace("export ", "")
+    util = (Path(state.__file__).parent / "static" / "util.js").read_text()
+    esc = re.search(r"export (const esc = .*?;)$|export (function esc\(.*?^})", util, re.M | re.S)
+    js = (f"{esc.group(1) or esc.group(2)}\nconst PART_SEP = '<span class=\"vsep\" aria-hidden=\"true\"></span>';\nconst isNum = v => typeof v === 'number' && isFinite(v);\n"
+          "const document = {addEventListener(){}, getElementById(){ return null; }, querySelector(){ return null; }};\n"
+        "const info = (text, label) => text ? '<button type=\"button\" class=\"itip\" aria-label=\"' + esc(label || 'More information') + '\" aria-expanded=\"false\" data-tip=\"' + esc(text) + '\"></button>' : '';\nconst itip = info;\n"
+          f"{src}\nObject.assign(LS, {{loaded: true}}, {json.dumps(ls)});\n"
+          f"console.log({expr});")
+    f = tmp_path / "expr.mjs"
+    f.write_text(js)
+    return subprocess.run(["node", str(f)], capture_output=True, text=True, check=True).stdout
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_lessons_button_shows_count_only_when_a_lesson_exists(tmp_path):
+    """Item 4: the compact Lessons control opens the window and carries the count when a lesson exists."""
+    none = _render_expr("lessonsButton()", tmp_path, list=[])
+    assert "data-lsopen" in none and 'class="lc-obn"' not in none        # no count badge with no lessons
+    some = _render_expr("lessonsButton()", tmp_path, list=[{"id": "a", "text": "x"}, {"id": "b", "text": "y"}])
+    assert 'class="lc-obn">2</span>' in some                             # the count shows when lessons exist
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_lessons_window_holds_the_list_add_and_the_explanation_behind_info(tmp_path):
+    """Item 4: the window has the title, an info button carrying the explanation, the +Add button and the
+    list. Closed, it renders nothing so the page can mount it unconditionally."""
+    assert _render_expr("lessonsModalHTML()", tmp_path, list=[], modalOpen=False) == "\n"  # closed: nothing
+    html = _render_expr("lessonsModalHTML()", tmp_path, list=[{"id": "a", "text": "a lesson"}], modalOpen=True)
+    assert 'class="d3-modal lessons-modal"' in html and "data-lsclose" in html              # a closable window
+    assert 'class="itip"' in html and "Notes from earlier runs, not instructions" in html  # the one shared info button holds the notice
+    assert 'class="lc-notice"' not in html                               # the notice is not shown as body text
+    assert 'data-lsact="new"' in html and "a lesson" in html             # +Add and the list are inside
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")

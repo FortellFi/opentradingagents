@@ -1,0 +1,228 @@
+{
+ "thresholds": {
+  "Z_FIRST": 1.5,
+  "Z_SEALED": 0.5,
+  "MIN_SEPARATE": 30,
+  "MIN_SEALED": 10,
+  "EDGE_SPREAD": 0.1
+ },
+ "rules": 432,
+ "seed": 1000,
+ "markets": 6,
+ "candles": 5000,
+ "account": {
+  "make_usd": 200.0,
+  "left_to_make": 200.0,
+  "lose_usd": 100.0,
+  "left_to_lose": 100.0,
+  "risk_usd": 8.0,
+  "max_open": 3
+ },
+ "costs": {
+  "fee_bps": 7.5,
+  "slippage_bps": 3.0
+ },
+ "real_prices": true,
+ "usual": {
+  "trades": 567,
+  "separate": 207,
+  "sealed_separate": 63
+ },
+ "usual_worst_drop_r": {
+  "no edge, pays its costs": 36.58,
+  "0.00R after costs": 30.57,
+  "0.05R after costs": 23.53,
+  "0.10R after costs": 19.11,
+  "0.15R after costs": 15.67,
+  "0.25R after costs": 11.93
+ },
+ "table": [
+  {
+   "rule": "no edge, pays its costs",
+   "rules": 432,
+   "really_made_r": -0.04,
+   "candidate_pct": 1.6,
+   "passes_both_pct": 0.5,
+   "sealed_too_few_pct": 0.0,
+   "drop_over_room_pct": 98.8,
+   "causes": {
+    "costs": 36.6,
+    "drop_too_big": 0.2,
+    "no_edge": 61.6
+   }
+  },
+  {
+   "rule": "0.00R after costs",
+   "rules": 432,
+   "really_made_r": -0.005,
+   "candidate_pct": 4.4,
+   "passes_both_pct": 1.4,
+   "sealed_too_few_pct": 0.0,
+   "drop_over_room_pct": 98.1,
+   "causes": {
+    "costs": 32.9,
+    "drop_too_big": 0.5,
+    "no_edge": 62.3
+   }
+  },
+  {
+   "rule": "0.05R after costs",
+   "rules": 432,
+   "really_made_r": 0.046,
+   "candidate_pct": 20.1,
+   "passes_both_pct": 10.0,
+   "sealed_too_few_pct": 0.0,
+   "drop_over_room_pct": 93.8,
+   "causes": {
+    "costs": 13.4,
+    "drop_too_big": 0.7,
+    "no_edge": 65.7
+   }
+  },
+  {
+   "rule": "0.10R after costs",
+   "rules": 432,
+   "really_made_r": 0.094,
+   "candidate_pct": 49.5,
+   "passes_both_pct": 34.7,
+   "sealed_too_few_pct": 0.0,
+   "drop_over_room_pct": 84.7,
+   "causes": {
+    "costs": 6.0,
+    "drop_too_big": 1.9,
+    "no_edge": 42.6
+   }
+  },
+  {
+   "rule": "0.15R after costs",
+   "rules": 432,
+   "really_made_r": 0.145,
+   "candidate_pct": 70.6,
+   "passes_both_pct": 56.9,
+   "sealed_too_few_pct": 0.0,
+   "drop_over_room_pct": 72.7,
+   "causes": {
+    "costs": 2.1,
+    "drop_too_big": 3.7,
+    "no_edge": 23.6
+   }
+  },
+  {
+   "rule": "0.25R after costs",
+   "rules": 432,
+   "really_made_r": 0.245,
+   "candidate_pct": 94.2,
+   "passes_both_pct": 85.4,
+   "sealed_too_few_pct": 0.0,
+   "drop_over_room_pct": 47.0,
+   "causes": {
+    "costs": 0.2,
+    "drop_too_big": 2.3,
+    "no_edge": 3.2
+   }
+  }
+ ],
+ "by_prices": {
+  "real": {
+   "no edge, pays its costs": [
+    2.8,
+    1.4
+   ],
+   "0.00R after costs": [
+    4.9,
+    2.1
+   ],
+   "0.10R after costs": [
+    41.0,
+    26.4
+   ]
+  },
+  "walk, closely tied": {
+   "no edge, pays its costs": [
+    0.7,
+    0.0
+   ],
+   "0.00R after costs": [
+    4.2,
+    1.4
+   ],
+   "0.10R after costs": [
+    38.9,
+    25.7
+   ]
+  },
+  "walk, loosely tied": {
+   "no edge, pays its costs": [
+    1.4,
+    0.0
+   ],
+   "0.00R after costs": [
+    4.2,
+    0.7
+   ],
+   "0.10R after costs": [
+    68.8,
+    52.1
+   ]
+  }
+ },
+ "by_entry": {
+  "alone": {
+   "no edge, pays its costs": [
+    0.9,
+    0.0
+   ],
+   "0.00R after costs": [
+    4.6,
+    0.9
+   ],
+   "0.10R after costs": [
+    42.6,
+    30.6
+   ]
+  },
+  "breakout": {
+   "no edge, pays its costs": [
+    2.8,
+    1.9
+   ],
+   "0.00R after costs": [
+    7.4,
+    3.7
+   ],
+   "0.10R after costs": [
+    63.9,
+    48.1
+   ]
+  },
+  "fade": {
+   "no edge, pays its costs": [
+    0.9,
+    0.0
+   ],
+   "0.00R after costs": [
+    1.9,
+    0.9
+   ],
+   "0.10R after costs": [
+    55.6,
+    39.8
+   ]
+  },
+  "together": {
+   "no edge, pays its costs": [
+    1.9,
+    0.0
+   ],
+   "0.00R after costs": [
+    3.7,
+    0.0
+   ],
+   "0.10R after costs": [
+    36.1,
+    20.4
+   ]
+  }
+ },
+ "seconds": 2139
+}

@@ -369,7 +369,10 @@ def test_enter_presses_the_button_of_its_own_field():
 # ── the rest of the page over the link: buttons follow the rights ────
 
 def _page_bar(rights, stopped, kill=False):
-    """The top bar and the strips from the real trading.js, with the real rights helpers of state.js."""
+    """The top bar, the Trading window and the strips from the real trading.js, with the real rights
+    helpers of state.js. In #166 the stop/allow controls moved off the top bar (now one icon that
+    opens the Trading window) into that window; the window and the stop banner carry the actions, so
+    this renders all three and the test checks the rights on each."""
     import test_stop_feedback_render as page
     state_js = (STATIC / "state.js").read_text()
     a = state_js.index("export const remoteCan"); b = state_js.index("export const START_EQUITY")
@@ -384,7 +387,7 @@ document.querySelector("#moreSheet").querySelector = () => more;
 S.remote = {json.dumps(rights)}; S.view = "overview";
 seed({{kill_switch: {json.dumps(kill)}, stop_entries: {{on: {json.dumps(stopped)}, until: null}}}});
 paintBar();
-console.log(JSON.stringify({{top: document.querySelector("#topkill").innerHTML, bar: bar(), more: !more.hidden}}));"""
+console.log(JSON.stringify({{top: document.querySelector("#topkill").innerHTML, bar: bar(), win: tradeWinHTML(), more: !more.hidden}}));"""
     r = subprocess.run(["node", "--input-type=module", "-"], input=js, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout.strip().splitlines()[-1])
@@ -399,17 +402,27 @@ FULL = {"access": "full", "allow_keys": False, "can_unlock": False}
 @pytest.mark.parametrize("rights, stop, allow", [(None, True, True), (READ, False, False), (VIEW, True, False),
                                                  (LOCKED, True, False), (FULL, True, True)])
 def test_stop_and_allow_new_trades_follow_the_rights(rights, stop, allow):
+    """The stop/allow actions follow the rights wherever they live now: the Trading window and the
+    stop banner. The always-visible top bar only opens the window and never carries a stop or allow
+    action itself, so no remote link can act straight from the bar."""
     off, on = _page_bar(rights, stopped=False), _page_bar(rights, stopped=True)
-    assert ('data-tr="stopentries"' in off["top"]) is stop and off["more"] is stop
-    assert ('data-tr="kill"' in off["top"]) is stop
-    # stopped: everybody sees it; only full control may end it, and the others read why not
-    assert "New trades stopped" in on["top"] and "New trades are stopped." in on["bar"]
-    for html in (on["top"], on["bar"]):
-        assert ('data-tr="allow-entries"' in html) is allow
-    assert on["more"] is allow
+    # the one top-bar control only opens the Trading window; the direct stop/allow actions are never
+    # on the always-visible bar, on this computer or over the link
+    assert 'data-tr="tradewin-open"' in off["top"]
+    for html in (off["top"], on["top"]):
+        for leak in ('data-tr="kill"', 'data-tr="stopentries"', 'data-tr="allow-entries"'):
+            assert leak not in html
+    # not stopped: the window offers Stop new trades and Stop all trading only with view+ rights
+    assert ('data-tr="win-stopnew"' in off["win"]) is stop
+    assert ('data-tr="win-stopall"' in off["win"]) is stop
+    # stopped: everybody sees the state; only full control may allow again, and the others read why not
+    assert "New trades are stopped" in on["top"] and "New trades are stopped." in on["bar"]
+    assert ('data-tr="win-allow"' in on["win"]) is allow            # in the window
+    assert ('data-tr="allow-entries"' in on["bar"]) is allow        # on the stop banner
+    assert on["more"] is True                                       # the More menu only opens the gated window
     if not allow:
         why = "enter your passphrase under Manage." if rights["can_unlock"] else "to full control"
-        assert why in on["bar"] and why in on["top"]
+        assert why in on["bar"]
 
 
 def test_on_a_phone_the_remote_pill_never_pushes_a_stop_button_off_the_screen():
