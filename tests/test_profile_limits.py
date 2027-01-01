@@ -74,7 +74,8 @@ def test_a_first_floor_is_refused_from_the_cli_like_limits_refuses_it(capsys, st
     assert code == 2 and code_l == 2 and out["error"] == out_l["error"]
     assert "dashboard" in out["error"]
     assert limits()["max_total_loss_usd"] is None                       # nothing written
-    assert "max_total_loss_usd" in state.onboarding()["missing"]       # nor marked answered
+    answered = state.read_json("profile.json", {}).get("answered", [])
+    assert "max_total_loss_usd" not in answered                         # nor marked answered
     assert limit_events() == []
 
 
@@ -94,12 +95,14 @@ def test_the_dashboard_can_still_set_a_first_floor(api, strat_home):
     assert limits()["max_total_loss_usd"] == 50.0 and "max_total_loss_usd" not in body["missing"]
 
 
+@pytest.mark.no_per_trade_choice
 def test_a_refused_answer_is_not_marked_answered(capsys):
-    state.set_profile(goal_kind="trade")   # so both money questions apply and can read as missing
-    run(capsys, "profile", "--set", "max_total_loss_usd=5000")
-    run(capsys, "profile", "--set", "risk_per_trade_usd=500")
-    missing = state.onboarding()["missing"]
-    assert "max_total_loss_usd" in missing and "risk_per_trade_usd" in missing
+    state.set_profile(goal_kind="trade")
+    run(capsys, "profile", "--set", "max_total_loss_usd=5000")   # a first floor from the CLI: refused
+    run(capsys, "profile", "--set", "risk_per_trade_usd=500")    # a loosen from the CLI: refused
+    answered = state.read_json("profile.json", {}).get("answered", [])
+    assert "max_total_loss_usd" not in answered and "risk_per_trade_usd" not in answered
+    assert state.per_trade_chosen() is False   # a refused per-trade answer is not a choice
 
 
 def test_state_answer_is_strict_by_default():

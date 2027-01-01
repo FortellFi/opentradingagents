@@ -1,23 +1,22 @@
 /** Your profile: the chat's interview, on screen. */
-import {$, esc, setHTML} from "./util.js";
+import {$, esc, PART_SEP, setHTML} from "./util.js";
 import {getJSON, post} from "./app.js";
 import {RULE_ROWS} from "./desk.js";
 import {epPaint} from "./eventpause.js";
 import {connect} from "./live.js";
-import {S, fmtUsd, hereOnly, now, remoteCan, remoteWhy} from "./state.js";
+import {S, fmtUsd, hereOnly, info, now, remoteCan, remoteWhy} from "./state.js";
 import {bcPaint} from "./bookcheck.js";
-import {motionSetting, setMotion} from "./motion.js";
 import {askConfirm, conns} from "./trading.js";
+import {amMount} from "./agentmodels.js";
 
 /* ── your profile ───────────────────────────────────────────────────────────
    The same six questions the chat asks, defined once in the backend and served
    to both. A user who answered in the chat sees their own answers here; a user
    who answers here has told Claude, and it will not ask again.
 
-   Not a wizard. The first run is a wizard because there is an order to it; this
-   is where somebody comes back to change one thing, and making them click
-   through six steps to do that would be the wrong shape.                     */
-export const P = {data: null, plan: null, late: null, news: null, scept: null, loading: false, err: null, msg: ""};
+   The first run asks only the goal and the venue; everything else is answered
+   here, or where it takes effect.                                            */
+export const P = {data: null, plan: null, late: null, news: null, scept: null, loading: false, err: null, msg: "", goalAcct: null, goalText: null};
 // An answered question shows as one row; "Change" opens its control in place. OPEN holds the keys
 // the user has opened to change. Unanswered applicable questions are always open.
 const OPEN = new Set();
@@ -31,12 +30,16 @@ export async function profLoad(){
   catch (e){ P.err = e.message; }
   P.loading = false; paintProfile(true);
 }
-export async function profAnswer(key, value){
+export async function profAnswer(key, value, opts){
+  // quiet: the first screens save these same answers and show the result in their own window, so
+  // nothing is said here, and an error goes back to them so they stay open with what was typed.
+  const quiet = opts && opts.quiet;
   try {
     // the answer comes back as the whole interview, so there is nothing to re-fetch
     P.data = await post("/api/profile", {answers: {[key]: value}});
-    P.msg = "Saved. Your agent sees this on its next turn.";
-  } catch (e){ P.msg = `Not saved: ${e.message}`; }
+    if (key === "goal" && P.goalText === value.text) P.goalText = null;   // saved, unless more was typed meanwhile
+    if (!quiet) P.msg = "Saved. Your agent sees this on its next turn.";
+  } catch (e){ if (quiet) throw e; P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
   // the first-run screen asks these same questions and listens for this
   document.dispatchEvent(new CustomEvent("profile-saved"));
@@ -139,8 +142,45 @@ async function scepticSave(change){
 // data, never markup and never an instruction), capped to match state.GOAL_MAX_LEN, and the
 // example chips fill the box. A kind must be picked for the goal to count as answered.
 export const GOAL_MAX = 280;
+// How much to make on each account, under the words of the goal. The accounts and their numbers come from
+// the server ({connection, label, make_usd, lose_usd}); the loss shown is that account's own limit and is
+// never typed here. Without an account there is nothing to show.
+export function goalTargets(){
+  const list = (P.data || {}).goal_targets;
+  return Array.isArray(list) ? list : [];
+}
+// How much to make, said before there is an account (goal_make_usd): the first account connected takes it over.
+export function goalAmountBlock(){
+  const a = (P.data || {}).answers || {}, kind = (a.goal || {}).kind;
+  if (conns().length || (kind !== "trade" && a.goal_make_usd == null)) return "";
+  return `<div class="goaltgt"><div class="profgrp2">How much to make</div>
+    ${hereOnly(`<div class="goaltgt-row"><label class="goaltgt-make"><span class="goaltgt-l">Make $</span>
+      <input class="goaltgt-num" type="number" min="0" step="any" inputmode="decimal" data-goalamount
+        value="${a.goal_make_usd == null ? "" : esc(String(a.goal_make_usd))}" aria-label="How much to make"></label></div>`)}
+    <p class="dnote" style="margin-top:7px">Auto ideas aims at this. The first account you connect takes it over. Press Enter to save; empty means just grow.</p></div>`;
+}
+export function goalTargetBlock(){
+  const list = goalTargets();
+  if (!list.length) return goalAmountBlock();
+  const sel = list.find(a => a.connection === P.goalAcct) || list[0];
+  const seg = list.length > 1
+    ? `<div class="goaltgt-seg" role="group">${list.map(a => `<button type="button" class="goaltgt-segb${a.connection === sel.connection ? " on" : ""}" data-look data-goalacct="${esc(a.connection)}" aria-pressed="${a.connection === sel.connection}">${esc(a.label || a.connection)}</button>`).join("")}</div>`
+    : `<span class="goaltgt-seg"><span class="goaltgt-segb on">${esc(sel.label || sel.connection)}</span></span>`;
+  const loss = sel.lose_usd == null ? "" : `<div class="goaltgt-limit">
+    <span>Most I can lose: <b>$${esc(String(sel.lose_usd))}</b>, from your limits</span>
+    <a class="goaltgt-link" data-view="connections" data-at="your-limits" role="button" tabindex="0">See your limits</a></div>`;
+  return `<div class="goaltgt"><div class="profgrp2">Target per account</div>
+    ${hereOnly(`<div class="goaltgt-row"><span class="goaltgt-l">Account</span>${seg}
+      <label class="goaltgt-make"><span class="goaltgt-l">Make $</span>
+      <input class="goaltgt-num" type="number" min="0" step="any" inputmode="decimal"
+        data-goalmake data-goalconn="${esc(sel.connection)}" value="${sel.make_usd == null ? "" : esc(String(sel.make_usd))}"
+        aria-label="Target for ${esc(sel.label || sel.connection)}"></label></div>`)}
+    ${loss}
+    <p class="dnote" style="margin-top:7px">Auto ideas aims at this. Press Enter to save; empty means just grow.</p></div>`;
+}
 export function goalControl(q, answer){
-  const a = answer || {}, kind = a.kind || "", text = a.text || "";
+  // P.goalText: what is typed and not saved yet, so a repaint keeps it
+  const a = answer || {}, kind = a.kind || "", text = P.goalText == null ? a.text || "" : P.goalText;
   const kinds = (q.kinds || []).map(([v, label, note]) => `
     <button class="opt goalkind" data-goalkind="${esc(v)}" aria-pressed="${kind === v}">
       <b>${esc(label)}</b><small>${esc(note)}</small></button>`).join("");
@@ -161,6 +201,7 @@ export function goalControl(q, answer){
       ${chips || venueChips ? `<div class="goalchips">${chips}${venueChips}</div>` : ""}
       <div class="opts goalkinds">${kinds}</div>
       <p class="dnote" style="margin-top:7px">Pick the closest fit to save. Your agent reads your goal before it builds anything.</p>
+      ${goalTargetBlock()}
     </div>`;
 }
 export function profControl(q, answer){
@@ -196,12 +237,6 @@ export function profControl(q, answer){
         Desk and watch a strategy stop qualifying as you do.</p>`;
   }
   return "";
-}
-
-// safe in the node render harness, where document has no documentElement
-function themeIsLight(){
-  const el = typeof document !== "undefined" && document.documentElement;
-  return !!(el && el.getAttribute && el.getAttribute("data-theme") === "light");
 }
 
 export function paintProfile(force){
@@ -243,7 +278,7 @@ export function paintProfile(force){
     const applies = q => q.applies !== false;
     const byKey = {}; d.questions.forEach(q => { byKey[q.key] = q; });
     const tagFor = q => !applies(q) ? `<span class="dnote profwhen">asked when you trade</span>`
-      : missing.includes(q.key) ? `<span class="unset">not answered</span>` : "";
+      : (d.unanswered || missing).includes(q.key) ? `<span class="unset">not answered</span>` : "";
     // Whether a question has an answer at all (independent of whether it currently applies).
     const answered = (q, a) => q.kind === "goal" ? !!(a && a.kind)
       : q.kind === "many" ? Array.isArray(a) && a.length > 0
@@ -251,34 +286,39 @@ export function paintProfile(force){
       : a != null && a !== "";
     // One escaped line for a collapsed, answered row.
     const shownAnswer = (q, a) => q.kind === "goal"
-        ? `${esc(a.text || GOAL_WORD[a.kind] || "")}${a.kind ? ` <span class="goalkindtag">${esc(GOAL_WORD[a.kind] || a.kind)}</span>` : ""}`
+        ? `${esc(a.text || GOAL_WORD[a.kind] || "")}${a.kind && a.text && a.text !== GOAL_WORD[a.kind] ? ` <span class="goalkindtag">${esc(GOAL_WORD[a.kind] || a.kind)}</span>` : ""}`
         : q.kind === "one" ? optLabel(q, a)
         : q.kind === "money" ? `$${esc(String(a))}` : esc(String(a));
-    const why = q => `<button type="button" class="qwhy" title="${esc(q.why)}" aria-label="Why this is asked: ${esc(q.why)}">i</button>`;
+    // Each item reads as a short label with the answer as the main thing; the full question lives in
+    // the info button. While a question is open for editing, the full question shows as the heading.
+    const SHORT = {goal: "Goal", experience: "Experience", trader_type: "Trading style",
+      venues: "Venue", risk_per_trade_usd: "Loss per trade", max_total_loss_usd: "Stop everything at"};
+    const why = q => info(q.ask + (q.why ? "  " + q.why : ""), q.ask);
     const canAnswer = remoteCan("full");   // over the remote link an answer needs full control
     const renderQ = q => {
       const answer = d.answers[q.key];
       const has = answered(q, answer);
+      const lab = SHORT[q.key] || q.ask;
+      // over the remote link below full control the profile is read only: the answer, no control
       if (!canAnswer)
-        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span>
+        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(lab)}${why(q)}</span>
           ${has ? `<span class="profrow-ans">${["goal", "one"].includes(q.kind) ? shownAnswer(q, answer) : summary(q, answer)}</span>` : ""}</div>${tagFor(q)}</div>`;
       // a question that does not apply yet and has no answer is one quiet row, not a form
       if (!has && !applies(q))
-        return `<div class="profrow muted"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span></div>
+        return `<div class="profrow muted"><div class="profrow-l"><span class="profrow-lab">${esc(lab)}${why(q)}</span></div>
           ${tagFor(q)}</div>`;
-      // the limits, pass rules and venues are edited where they take effect, so they keep a single
-      // row with the value and a link out. The limits editor only exists once an account is
-      // connected; until then the amount stays editable here.
+      // venues (and, once an account exists, the money limits) are edited where they take effect, so
+      // they keep a single row with the value and a link out.
       const dest = q.kind === "money" && !conns().length ? null : EDIT_AT[q.key];
-      if (dest) return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span>
+      if (dest) return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(lab)}${why(q)}</span>
           <span class="profrow-ans">${summary(q, answer)}</span></div>
           <a class="dbtn profrow-chg" data-view="${esc(dest.view)}" role="button" tabindex="0">${esc(dest.lab)} →</a></div>`;
       // answered and not opened for a change: one row with the answer and "Change"
       if (has && !OPEN.has(q.key))
-        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(q.ask)}${why(q)}</span>
+        return `<div class="profrow"><div class="profrow-l"><span class="profrow-lab">${esc(lab)}${why(q)}</span>
             <span class="profrow-ans">${shownAnswer(q, answer)}</span></div>
             <button type="button" class="dbtn profrow-chg" data-profopen="${esc(q.key)}">Change</button></div>`;
-      // unanswered (or opened to change): the control, open in place
+      // unanswered (or opened to change): the control, open in place, with the full question
       const head = `<div class="qh"><h3>${esc(q.ask)}</h3>${why(q)}${tagFor(q)}</div>`;
       // the goal text is only saved when a kind is chosen, so an open goal gets an explicit Save
       const save = q.kind === "goal" ? `<button type="button" class="dbtn profgoalsave" data-goalsavebtn style="margin-top:9px">Save goal</button>` : "";
@@ -290,45 +330,93 @@ export function paintProfile(force){
       return `<div class="dcard"><div class="profgrp">${esc(title)}</div>
         ${note ? `<p class="help">${esc(note)}</p>` : ""}${qs.map(renderQ).join("")}</div>`;
     };
-    html = `<p class="lsay">Your goal shapes everything your agent does; the rest shapes how it
-        talks to you and how careful it is with your money. Change any of it here, or just tell
-        your agent.</p>
-      ${canAnswer ? "" : `<div class="guard"><div><b>You can read your answers here, not change them.</b> To change them: ${esc(remoteWhy())}</div></div>`}
-      ${missing.length ? `<div class="guard"><div><b>${missing.length} still unanswered.</b>
-          Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else -
-          it never re-asks something you have already told it.</div></div>` : ""}
-      ${P.msg ? `<div class="guard" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
-          <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div>` : ""}
+    // Limits and rules as figure tiles, in the style of the Data page summary tiles: four pass-rule
+    // tiles and two money tiles, each group with one small coloured icon and one link. The money
+    // group stays editable here until an account exists (the one place a first loss floor is set),
+    // then links to Connections like everything else.
+    const PASS_IC = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z"/><path d="M6 8l1.4 1.4L10.4 6"/></svg>';
+    const MONEY_IC = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8v6.4M6.6 6.3h2.1a1.1 1.1 0 010 2.2H6.7a1.1 1.1 0 000 2.2h2.2"/></svg>';
+    const tile = (k, v, s, set) => `<div class="prof-tile${set ? "" : " prof-tile-ns"}"><span class="prof-tk">${k}</span>
+      <span class="prof-tv">${v}</span>${s ? `<span class="prof-ts">${s}</span>` : ""}</div>`;
+    const ruleTile = ([k, label, pre, , , unit], r) => {
+      const set = !!(r && r[k] != null);
+      return tile(esc(label), set ? esc(`${r[k]}${unit}`) : "not set", set ? esc(pre) : "add on the Desk", set);
+    };
+    const moneyTile = q => {
+      const a = d.answers[q.key], has = a != null && a !== "";
+      const s = applies(q) ? (has ? "" : "not answered") : "asked when you trade";
+      return tile(esc(SHORT[q.key]) + why(q), has ? `$${esc(String(a))}` : "not set", s, has);
+    };
+    const rulesAns = d.answers.rules;
+    const moneyQs = ["risk_per_trade_usd", "max_total_loss_usd"].map(k => byKey[k]).filter(Boolean);
+    const hasAccount = conns().length > 0;
+    const moneyBody = (!hasAccount && moneyQs.some(applies))
+      ? `<div class="prof-moneyedit">${moneyQs.map(renderQ).join("")}</div>`
+      : `<div class="prof-tiles">${moneyQs.map(moneyTile).join("")}</div>`;
+    const moneyLink = hasAccount
+      ? `<a class="dbtn profrow-chg" data-view="connections" role="button" tabindex="0">Set your limits on Connections →</a>` : "";
+    const limitsCard = byKey.rules || moneyQs.length ? `<div class="dcard prof-full"><div class="profgrp">Limits and rules</div>
+      ${byKey.rules ? `<div class="prof-limgrp">
+        <div class="prof-limhd"><span class="prof-ic prof-ic-pass">${PASS_IC}</span>
+          <div class="prof-limlab"><b>Pass rules</b>${why(byKey.rules)}<small>what an idea must clear before paper</small></div>
+          <a class="dbtn profrow-chg" data-view="desk" role="button" tabindex="0">Set the pass rules on the Desk →</a></div>
+        <div class="prof-tiles">${RULE_ROWS.map(r => ruleTile(r, rulesAns)).join("")}</div></div>` : ""}
+      ${moneyQs.length ? `<div class="prof-limgrp">
+        <div class="prof-limhd"><span class="prof-ic prof-ic-money">${MONEY_IC}</span>
+          <div class="prof-limlab"><b>Your money limits</b><small>how much one trade, and the account, may lose</small></div>
+          ${moneyLink}</div>
+        ${moneyBody}</div>` : ""}
+    </div>` : "";
+    // Appearance (theme, motion) moved to Settings -> Appearance. Profile keeps one quiet link row.
+    const appearanceCard = `<div class="dcard prof-full"><div class="profrow"><div class="profrow-l">
+        <span class="profrow-lab">Appearance</span><span class="profrow-ans">Theme and motion</span></div>
+      <a class="dbtn profrow-chg" href="#settings/appearance" role="button">Open appearance in Settings →</a></div></div>`;
+    const ver = (typeof S !== "undefined" && S.data && S.data.version) ? `Open Trading Agents v${esc(S.data.version)}${PART_SEP}runs on this computer` : "";
+    const introWhy = "Your goal shapes everything your agent does; the rest shapes how it talks to "
+      + "you and how careful it is with your money. Change any of it here, or just tell your agent.";
+    html = `<p class="lsay prof-full prof-intro">What your agent knows about you and how careful it is
+        with your money. ${info(introWhy, "More about your profile")}</p>
+      ${canAnswer ? "" : `<div class="prof-full"><div class="guard"><div><b>You can read your answers here, not change them.</b> To change them: ${esc(remoteWhy())}</div></div></div>`}
+      ${missing.length ? `<div class="prof-full"><div class="guard" style="border-color:var(--warn)">
+          <div><b>${missing.length} still unanswered.</b>
+          Your agent will ask about ${missing.length === 1 ? "it" : "those"} and nothing else,
+          it never re-asks something you have already told it.</div></div></div>` : ""}
+      ${P.msg ? `<div class="prof-full"><div class="guard" ${P.msg.startsWith("Not saved") ? 'style="border-color:var(--down)"' : ""}>
+          <div>${esc(P.msg)}</div><button class="dbtn" data-profmsg="x">Dismiss</button></div></div>` : ""}
       ${group("Your goal", ["goal"])}
       ${group("About you", ["experience", "trader_type"])}
       ${group("Where you trade", ["venues"])}
-      ${group("Limits and rules", ["rules", "risk_per_trade_usd", "max_total_loss_usd"])}
-      <div id="bookcheck"></div>
-      <div id="eventpause"></div>
-      ${planSetting(P.plan)}
-      ${lateSetting(P.late)}
-      ${newsSetting(P.news)}
-      ${scepticSetting(P.scept)}
-      <div class="dcard"><div class="profq">
-        <div class="qh"><h3>Appearance</h3></div>
-        <p class="help">Dark is the design; light is here for anyone who prefers it, and is
-          remembered on this computer.</p>
-        <button class="opt" data-themetoggle style="max-width:260px">
-          <b>${themeIsLight() ? "Switch to dark" : "Switch to light"}</b>
-          <small>Theme is currently ${themeIsLight() ? "light" : "dark"}</small></button>
-        <p class="help" style="margin-top:12px">Numbers, new rows and charts move when something changes. Also off when your system asks for reduced motion.</p>
-        <button class="opt" data-motiontoggle style="max-width:260px">
-          <b>${motionSetting() === "off" ? "Turn motion on" : "Turn motion off"}</b>
-          <small>Motion is currently ${motionSetting() === "off" ? "off" : "on"}</small></button>
-        ${(typeof S !== "undefined" && S.data && S.data.version) ? `<p class="help prof-ver">Open Trading Agents v${esc(S.data.version)} · runs on this computer</p>` : ""}
-      </div></div>
-      <p class="dnote">Nothing here is sent anywhere. It lives on this computer, next to your
-        strategies, and only your agent running on this machine can read it.</p>`;
+      ${limitsCard}
+      <div class="prof-full" id="bookcheck"></div>
+      <div class="prof-full" id="eventpause"></div>
+      ${P.plan ? `<div class="prof-full">${planSetting(P.plan)}</div>` : ""}
+      <div class="prof-full">${lateSetting(P.late)}</div>
+      <div class="prof-full">${newsSetting(P.news)}</div>
+      <div class="prof-full">${scepticSetting(P.scept)}</div>
+      ${preferredModelsCard()}
+      ${appearanceCard}
+      <div class="prof-full prof-foot">${ver ? `<span>${ver}</span>` : ""}
+        <span>Nothing here is sent anywhere; it lives on this computer, and only your agent on this machine can read it.</span></div>`;
   }
   if (force) el._h = null;
   setHTML(el, html);
   bcPaint();   // the order book check paints its own card into its holder
   epPaint();   // the event pause paints its own card into its holder
+  // The preferred-model card paints itself (agentmodels.js) into #set-models, after the profile
+  // markup above is in the DOM. Mounting after setHTML keeps it a clean add: nothing else on the
+  // profile moves, and the shared picker's body-level panel is unaffected by this repaint.
+  const mm = document.getElementById("set-models");
+  if (mm) amMount(mm);
+}
+
+/* Preferred model per kind of work (agentmodels.js), a card on the profile beside Test plan: both
+   are preferences your agent reads, not the app doing the work. The card's own body is painted into
+   #set-models; this is only its frame and the one-line "what it is". */
+function preferredModelsCard(){
+  return `<div class="dcard prof-full"><div class="profgrp">Preferred models</div>
+    <div class="profq"><p class="help">Which model your agent uses for which kind of work, if it can
+      choose. This app runs no model itself; your agent does.</p>
+    <div id="set-models"><p class="help">Loading your model preferences…</p></div></div></div>`;
 }
 
 document.addEventListener("click", e => {
@@ -359,7 +447,7 @@ export function readRuleInputs(scope){
 document.addEventListener("click", e => {
   const chip = e.target.closest("[data-goalex]");
   if (chip){ const box = chip.closest(".goalbox"), ta = box && box.querySelector("[data-goaltext]");
-    if (ta){ ta.value = chip.dataset.goalex; ta.focus(); }
+    if (ta){ P.goalText = ta.value = chip.dataset.goalex; ta.focus(); }
     const k = chip.dataset.goalexkind;
     if (k){ OPEN.delete("goal"); goalSave(box, k); }   // a chip carries its kind: fill the box and pick the kind in one tap
     return; }
@@ -374,6 +462,7 @@ document.addEventListener("click", e => {
   const rr = e.target.closest("[data-rulesrecommend]");
   if (rr){ profAnswer("rules", readRuleInputs(rr.closest(".profq") || document)); return; }
 });
+document.addEventListener("input", e => { if (e.target.matches && e.target.matches("[data-goaltext]")) P.goalText = e.target.value; });
 document.addEventListener("change", e => {
   const ta = e.target.closest && e.target.closest("[data-goaltext]");
   if (!ta) return;
@@ -410,34 +499,8 @@ document.addEventListener("change", e => {
   const m = e.target.closest && e.target.closest("input[data-profmoney]");
   if (m) saveMoney(m.dataset.profmoney, m.value);
 });
-
-/* Dark is the design; light is there for anyone who wants it, and is remembered. */
-(function theme(){
-  const KEY = "opentradingagents-theme";
-  let t = null;
-  try { t = localStorage.getItem(KEY); } catch (e){ /* private window */ }
-  if (t) document.documentElement.setAttribute("data-theme", t);
-  document.addEventListener("click", e => {
-    // the top-bar button (#themeBtn, hidden on phones) and the Profile-page control both toggle;
-    // the Profile one is why the theme stays reachable at every width once the top bar gives its
-    // slot to the kill switch
-    if (!e.target.closest("#themeBtn") && !e.target.closest("[data-themetoggle]")) return;
-    const now = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
-    document.documentElement.setAttribute("data-theme", now);
-    try { localStorage.setItem(KEY, now); } catch (e2){ /* not remembered */ }
-    const prof = document.getElementById("profile");
-    if (prof && !prof.hidden) paintProfile(true);   // refresh the control's label
-  });
-})();
-
-/* The Motion switch: live animation on or off, remembered on this computer (default on), and read
-   as body[data-motion] so automated screenshots can turn it off too. */
-document.addEventListener("click", e => {
-  if (!e.target.closest("[data-motiontoggle]")) return;
-  setMotion(motionSetting() === "off");               // off -> on, on -> off
-  const prof = document.getElementById("profile");
-  if (prof && !prof.hidden) paintProfile(true);        // refresh the control's label
-});
+/* The theme and Motion controls moved to Settings -> Appearance (settings.js), which also applies
+   the saved theme on load and owns the toggle handlers. */
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-latechoice]");
   // the same choice again only matters while it is the default (it then becomes yours) or cannot be read
@@ -483,4 +546,41 @@ document.addEventListener("click", e => {
   if (mode ? at(mode) > at(P.scept.mode) : change.before.length > 1) return scepticSave(change);
   askConfirm({title: "Hold less than now?", ok: mode ? `Set to ${SCEPT_MODES[at(mode)][1]}` : "Hold only before going live",
     body: `<p>From the next start on, a strategy can ${mode ? "start" : "go on paper"} without a pass from a different reviewer.</p>`, onOk: () => scepticSave(change)});
+});
+/* The target per account: saved on its own as soon as it is entered (POST /api/goal), like the money fields above. */
+export async function saveTarget(connection, raw){
+  const make = String(raw == null ? "" : raw).trim() === "" ? null : Number(raw);
+  try {
+    if (make != null && !isFinite(make)) throw new Error("the target must be an amount, or empty to just grow");
+    const got = await post("/api/goal", {connection, make_usd: make});
+    const a = goalTargets().find(x => x.connection === connection); if (a) a.make_usd = got.make_usd;
+    P.msg = make == null ? "Saved. The goal is to grow." : "Saved. Auto ideas aims at it from the next idea on.";
+  } catch (e){ P.msg = `Not saved: ${e.message}`; }
+  paintProfile(true);
+}
+// "See your limits" leaves the page. A goal typed without a kind is not saved by itself, so ask first.
+let goalLeave = false;
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest(".goaltgt-link");
+  const saved = ((P.data || {}).answers || {}).goal || {};
+  if (!a || goalLeave || saved.kind || P.goalText == null || P.goalText === (saved.text || "")) return;
+  e.stopPropagation(); e.preventDefault();
+  askConfirm({title: "Leave without saving?", ok: "Leave", body: `<p>Your goal is not saved yet. Pick the closest fit to save it.</p>`,
+    onOk: () => { const l = document.querySelector(".goaltgt-link"); goalLeave = true; if (l) l.click(); goalLeave = false; }});
+}, true);
+document.addEventListener("click", e => {
+  const acc = e.target.closest && e.target.closest("[data-goalacct]");
+  if (acc){ P.goalAcct = acc.dataset.goalacct; paintProfile(true); }
+});
+document.addEventListener("change", e => {
+  const m = e.target.closest && e.target.closest("input[data-goalmake]");
+  if (m) saveTarget(m.dataset.goalconn, m.value);
+  const amt = e.target.closest && e.target.closest("input[data-goalamount]");
+  if (amt) profAnswer("goal_make_usd", amt.value.trim() === "" ? null : amt.value.trim());
+});
+// "Set an amount" in the settings of Auto ideas: this page, with the goal open
+document.addEventListener("ai-open-goal", () => {
+  OPEN.add("goal");
+  if (S.view !== "profile") location.hash = "#profile";
+  paintProfile(true);
 });

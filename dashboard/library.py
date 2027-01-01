@@ -18,12 +18,14 @@ URL and ``image_path`` caches one on first view, outside the repository.
 See ``library/LICENSE`` -- that directory is LuxAlgo's work under different terms from the
 rest of this repository.
 """
+import copy
 import json
 import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Dict, List, Optional
+from types import MappingProxyType
+from typing import Dict, List, Optional, Set
 
 from . import state
 
@@ -47,10 +49,10 @@ KINDS = ("indicators", "concepts", "repos")
 _community_errors: List[str] = []
 #: What a listed repository is for. Four groups, because "useful" on its own is not a
 #: reason to click: a user is looking for an engine, or data, or a method, or an agent.
-REPO_TAGS = {"agents": "Agents", "engines": "Engines", "data": "Data", "research": "Research"}
+REPO_TAGS = MappingProxyType({"agents": "Agents", "engines": "Engines", "data": "Data", "research": "Research"})
 #: The families, as people read them. The snapshot stores slugs; nobody reads
 #: "volume-orderflow", and the order here is the order they are offered in.
-FAMILY_NAMES = {
+FAMILY_NAMES = MappingProxyType({
     "trend": "Trend", "momentum": "Momentum", "volatility": "Volatility",
     "volume-orderflow": "Volume & Flow", "market-structure": "Structure",
     "smc-ict": "SMC / ICT", "wyckoff": "Wyckoff", "elliott-harmonics": "Elliott & Harmonics",
@@ -58,7 +60,7 @@ FAMILY_NAMES = {
     "machine-learning": "Machine Learning", "time-seasonality": "Time & Sessions",
     "sentiment-breadth": "Sentiment & Breadth", "risk-exits": "Risk & Exits",
     "meta-composition": "Meta",
-}
+})
 _cache: Dict[str, List[Dict]] = {}
 #: slug -> row, built once per kind, so resolving a page's relationships (a concept's
 #: implementing indicators, an indicator's related list) is a dict lookup rather than a
@@ -71,6 +73,16 @@ def available() -> bool:
 
 
 def load(kind: str) -> List[Dict]:
+    """Every row of one kind, as the caller's own copy. A strategy may import this module, so nothing
+    it gives out is the data the Library page itself reads (``_rows``)."""
+    return copy.deepcopy(_rows(kind))
+
+
+def slugs(kind: str) -> Set[str]:
+    return set(_by_slug(kind))
+
+
+def _rows(kind: str) -> List[Dict]:
     if kind not in KINDS:
         raise ValueError(f"kind must be one of: {', '.join(KINDS)}")
     if kind not in _cache:
@@ -171,7 +183,7 @@ def _load_community_repos() -> List[Dict]:
 
 def repo_tags() -> List[Dict]:
     counts: Dict[str, int] = {}
-    for r in load("repos"):
+    for r in _rows("repos"):
         counts[r.get("tag")] = counts.get(r.get("tag"), 0) + 1
     return [{"family": k, "name": v, "count": counts.get(k, 0)} for k, v in REPO_TAGS.items()]
 
@@ -182,7 +194,7 @@ def families(kind: str = "indicators") -> List[Dict]:
     Families with nothing in them are still listed: a user looking for Wyckoff should see
     that it exists and is empty, rather than wonder whether they searched wrong."""
     counts: Dict[str, int] = {}
-    for r in load(kind):
+    for r in _rows(kind):
         counts[r.get("family") or "other"] = counts.get(r.get("family") or "other", 0) + 1
     out = [{"family": k, "name": v, "count": counts.pop(k, 0)} for k, v in FAMILY_NAMES.items()]
     out += [{"family": k, "name": k.replace("-", " ").title(), "count": v}
@@ -197,7 +209,7 @@ def search(kind: str = "indicators", q: str = "", family: Optional[str] = None,
 
     ``source`` filters by origin -- ``luxalgo`` (the bundled set) or ``community`` (contributed
     content) -- so the Library UI's Source filter is one query parameter."""
-    rows = load(kind)
+    rows = _rows(kind)
     if source:
         rows = [r for r in rows if r.get("source", "luxalgo") == source]
     if family:
@@ -286,7 +298,7 @@ def _kind_of(r: Dict) -> str:
 
 def _by_slug(kind: str) -> Dict[str, Dict]:
     if kind not in _index:
-        _index[kind] = {r["slug"]: r for r in load(kind)}
+        _index[kind] = {r["slug"]: r for r in _rows(kind)}
     return _index[kind]
 
 
@@ -315,9 +327,10 @@ def get(kind: str, slug: str) -> Dict:
     into light nodes the page can turn into a clickable map: for an indicator, the concepts
     it implements and its related indicators; for a concept, the indicators that implement it
     (with their popularity, so the page can order or size them) and its related concepts."""
-    r = next((x for x in load(kind) if x["slug"] == slug), None)
+    r = next((x for x in _rows(kind) if x["slug"] == slug), None)
     if r is None:
         raise ValueError(f"no {kind[:-1]} called {slug!r} in the library")
+    r = copy.deepcopy(r)   # its lists go out with the item
     if kind == "repos":
         return {**_card(r), "related": []}
     out = {**_card(r), "related": r.get("related") or []}
@@ -409,8 +422,8 @@ def safe_url(url: str) -> str:
 def summary() -> Dict:
     """Both kinds, each with its own family counts: a family full of indicators can be
     empty of concepts, and the chips have to say which."""
-    return {"indicators": len(load("indicators")), "concepts": len(load("concepts")),
-            "repos": len(load("repos")),
+    return {"indicators": len(_rows("indicators")), "concepts": len(_rows("concepts")),
+            "repos": len(_rows("repos")),
             "families": families("indicators"), "concept_families": families("concepts"),
             "repo_tags": repo_tags(),
             "sources": source_counts(),
@@ -425,7 +438,7 @@ def source_counts() -> Dict[str, Dict[str, int]]:
     out: Dict[str, Dict[str, int]] = {}
     for kind in KINDS:
         counts = {"luxalgo": 0, "community": 0}
-        for r in load(kind):
+        for r in _rows(kind):
             s = r.get("source", "luxalgo")
             counts[s] = counts.get(s, 0) + 1
         out[kind] = counts
