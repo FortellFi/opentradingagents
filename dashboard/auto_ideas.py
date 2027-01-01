@@ -3,7 +3,7 @@ this app tests it. Off until the person turns it on.
 
 One run, always the same steps, one at a time (``PARTS``):
 
-1. **brief**: the goal, the room left, the venue's costs and markets, the data that is on (``idea_brief``).
+1. **brief**: the goal and loss limit of the whole account, the venue's costs and markets, the data that is on (``idea_brief``).
 2. **direction**: which kind of idea, why and how it was picked (``idea_pick``): by the agent's odds, at random
    among what fits, or within what the person chose. Nothing fits: nothing is asked, and it says what would help.
 3. **cards**: about a dozen building blocks, and the lessons that apply (``idea_memory``).
@@ -887,6 +887,12 @@ def _goal(account: Optional[str], notes: Optional[List[str]] = None) -> Dict:
     """The goal of the account Auto ideas aims at, worked out now. Without it: grow, with nothing known of the room."""
     got = _try("goals", lambda m: _for_account(m, account), None, notes)
     return {**_NO_GOAL, "connection": account, **(got if isinstance(got, dict) else {})}
+
+
+def _judged_on(account: Optional[str], notes: Optional[List[str]] = None) -> Dict:
+    """The goal a new idea is judged on: that of the account on its first day (``goals.from_the_start``)."""
+    goal = _goal(account, notes)
+    return _try("goals", lambda m: m.from_the_start(goal), goal)
 
 
 def goal_of(connection: Optional[str] = None) -> Dict:
@@ -1915,7 +1921,7 @@ def prepare(settings: Dict, seed: int, asset: str) -> Dict:
         cut = int(_part("idea_judge").sealed_from(time.time()))      # nobody to judge it: then nothing is asked either
     except NoPart as e:
         return {"error": str(e), "no_judge": True}
-    learn, goal = s["learn_from"], _goal(s["account"], notes)
+    learn, goal = s["learn_from"], _judged_on(s["account"], notes)
     brief = _try("idea_brief", lambda m: m.build(s["account"]), None, notes)
     if isinstance(brief, dict) and time.time() - (brief.get("markets_at") or 0) > 86_400:      # the venue's open market list, once a day
         brief = _try("idea_brief", lambda m: m.build(s["account"], fresh=True), brief, notes)
@@ -2083,7 +2089,7 @@ def test_one(name: str, markets: List[str], source: str, timeframe: str, bars: O
     except NoPart as e:
         raise ValueError(str(e)) from None
     notes: List[str] = []
-    goal = _goal(connection or _read()["settings"]["account"], notes)
+    goal = _judged_on(connection or _read()["settings"]["account"], notes)
     brief = _try("idea_brief", lambda m: m.build(goal.get("connection")), {}, notes) or {}
     running = [r for r in brief.get("running") or [] if r.get("name") != name]
     bars = bars or {"1d": 2500}.get(timeframe, 5000)

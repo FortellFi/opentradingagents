@@ -215,6 +215,8 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/agent-models": "view",   # read-only: the preferred models and what each kind last used
     "/api/model-list": "view",     # read-only: the picker's list (a public directory, cached on disk)
     "/api/log-check": "view",
+    "/api/ideas": "view",          # which kinds of ideas pass: local files only
+    "/api/ideas/next": "view",     # a suggestion only: it starts nothing
     "/api/auto-ideas": "view",       # read-only: the settings, the run going on and the last ideas; local files, no params
     "/api/auto-ideas/list": "view",  # read-only: a page of past ideas; before/limit are whole numbers only, no fetch or write
     "/api/auto-ideas/code": "view",  # read-only: the stored text of one locked version, found by name+hash; nothing runs, no network

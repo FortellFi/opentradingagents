@@ -13,6 +13,7 @@ import {paintBar, paintConnections, paintSetup, paintTrading, trading} from "./t
 import {paintData} from "./data.js";
 import {paintRemoteBanner, paintRemotePanel} from "./remote.js";
 import {paintWhatif} from "./whatif.js";
+import {paintPayoff} from "./ideaspay.js";
 import {paintScreen, scLoadSources} from "./screen.js";
 
 export const qs = new URLSearchParams(location.search);
@@ -109,10 +110,12 @@ export function paint(){
   // the current view rides on <body> so chrome can follow it in CSS (the legal footer shows only where
   // hypothetical backtest numbers or real-money connections are read: Library, a strategy and Connections)
   if (document.body) document.body.setAttribute("data-page", S.view);
-  document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String((b.dataset.view || b.dataset.goto) === S.view)));
+  // "Which ideas pay off" opens from the Desk and is not in the sidebar, so the Desk stays marked
+  const navView = S.view === "ideaspay" ? "desk" : S.view;
+  document.querySelectorAll(".nav button").forEach(b => b.setAttribute("aria-current", String((b.dataset.view || b.dataset.goto) === navView)));
   paintNav();
   const TITLES = {overview: "Overview", desk: "Desk", positions: "Positions", activity: "Activity", agents: "Agents", library: "Library",
-                  trading: "Trading", connections: "Connections", data: "Data", profile: "Your profile", settings: "Settings", whatif: "What if", screen: "Screener"};
+                  trading: "Trading", connections: "Connections", data: "Data", profile: "Your profile", settings: "Settings", whatif: "What if", screen: "Screener", ideaspay: "Which ideas pay off"};
   const title = $("#pageTitle");
   if (title) title.textContent = S.view === "strategy" ? (STRAT.name || "Strategy") : (TITLES[S.view] || "Overview");
   // Overview and Desk are two nav pages that share the #v-desk container; the view sets which sub-view
@@ -144,6 +147,8 @@ export function paint(){
   if (scv){ scv.hidden = S.view !== "screen"; if (S.view === "screen"){ scLoadSources(); paintScreen(); } }
   const wv = $("#v-whatif");
   if (wv){ wv.hidden = S.view !== "whatif"; if (S.view === "whatif") paintWhatif(); }
+  const ipv = $("#v-ideaspay");
+  if (ipv){ const opened = ipv.hidden; ipv.hidden = S.view !== "ideaspay"; if (S.view === "ideaspay") paintPayoff(opened); }
   paintBar();
   paintSetup();
   paintAlerts();

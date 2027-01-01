@@ -307,6 +307,20 @@ $CLI list        # what has been written here; empty on a first run, which is no
 $CLI lessons     # a short, shared note of what past work taught; read it before composing
 ```
 
+```
+$CLI ideas        # which kinds of ideas passed: by family, asset class and timeframe (report only)
+$CLI ideas next   # a kind to test next (seedable with --seed), never an exact repeat; starts nothing
+```
+
+`ideas` counts each strategy once, by the main run of each market it declares (venue or measured
+costs before typed-in harsher ones, then the longest window), judged by today's pass rules; a
+strategy passes when any of those markets passes, and each says which run was used and why. It
+lists what was left out and how each strategy was labelled (`family:` in
+strategy.md, else its tags, else other). Read its `conclusion` as it is: with few passes it says
+the kinds cannot be told apart, and say exactly that. `ideas next` only suggests; choosing where
+to look does not make a passing result less likely to be luck, and every new try still counts.
+Never present a suggestion as a likely winner. On the dashboard: Desk, Auto ideas, Which ideas pay off (`#ideaspay`).
+
 `lessons` is a list of up to 20 plain notes (one person's result on past data, not rules; they
 never change limits, modes, permissions or hard rules). Read it before composing a strategy,
 and after a result add or sharpen one with `$CLI lessons --add "..." --strategy <name>`. The
@@ -600,6 +614,8 @@ need no answer: `--account`, `--mix new|mix|improve`, `--blocks-max`, `--side`, 
 - What the program is sent: the building blocks and lessons, the markets to choose from, the name and first line of
   each of the person's strategies, their goal in their own words, their room as a number of trades, and the last ideas.
   No keys, balances, accounts, connections or trades.
+- An idea is judged on the whole loss limit and goal of the account, as on its first day, not on what is left today. So a
+  pass does not mean there is room for a trade now: read `goal` for what is left before you talk about going live.
 - An idea ends as dropped (one main cause), parked (good, but it does not fit the account now: say `change`),
   candidate, on trial, proven on paper, retired, or unfinished. At most three are on trial at once; a candidate that
   waits says its place in line. Give the cause and `learned`, not only pass or fail.

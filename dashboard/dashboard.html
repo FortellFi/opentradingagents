@@ -2503,7 +2503,7 @@ body.cx-open{overflow:hidden}
 .ai-state.down{color:var(--down);background:var(--down-bg)}
 .ai-state.accent{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
 .ai-state.mut{color:var(--text-3)}
-.ai-hiw{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--accent);background:none;cursor:pointer;padding:0}
+.ai-hiw{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--accent);background:none;cursor:pointer;padding:0;text-decoration:none}
 .ai-hiw:hover{text-decoration:underline;text-underline-offset:3px}
 .ai-hiw svg{width:14px;height:14px}
 .ai-acts{margin-left:auto;display:flex;flex-wrap:wrap;gap:7px}
@@ -3000,6 +3000,43 @@ body.cx-open{overflow:hidden}
 .ai2-xl .ai2-teach{padding:10px 12px;gap:6px}
 .ai2-xl .ai2-loop{margin-top:14px}
 .ai2-teachrow .ai2-teachgrid{flex:1}
+/* ── Which ideas pay off (#ideaspay) ────────────────────────────────────────────── */
+.ip-page{max-width:1000px;margin:0 auto;width:100%;padding:24px 20px 48px}
+.ip-pageback{margin:0 0 18px}
+.ip-pageback .dbtn{display:inline-flex;align-items:center;gap:6px}
+.ip-pageback svg{width:15px;height:15px}
+.ip-head{display:flex;align-items:center;gap:7px;margin-bottom:12px}
+.ip-head h2{font-size:17px;margin:0}
+.ip-headline{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.ip-big{font-size:30px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums;line-height:1}
+.ip-big i{font-style:normal;font-size:19px;color:var(--text-3);font-weight:600}
+.ip-hl-tx{font-size:13px;color:var(--text-2)}
+.ip-conc{font-size:13px;color:var(--text);line-height:1.6;margin:0 0 18px;max-width:72ch}
+.ip-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}
+.ip-gcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--bg-sub)}
+.ip-gh{font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:8px}
+.ip-tbl{width:100%;border-collapse:collapse;font-size:12px}
+.ip-tbl th{text-align:right;font-weight:600;color:var(--text-3);font-size:10.5px;padding:0 0 6px;white-space:nowrap}
+.ip-tbl th:first-child{text-align:left}
+.ip-tbl td{text-align:right;padding:6px 0;border-top:1px solid var(--line);color:var(--text);font-variant-numeric:tabular-nums}
+.ip-tbl td:first-child{text-align:left;font-variant-numeric:normal}
+.ip-of,.ip-to{color:var(--text-3);font-weight:400}
+.ip-to{margin:0 4px}
+.ip-range{white-space:nowrap}
+.ip-rstand td{background:var(--bg-sel)}
+.ip-stand{display:inline-block;margin-left:6px;font-size:9.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;border-radius:999px;padding:1px 6px;border:1px solid var(--line-2)}
+.ip-stand.up{color:var(--up);border-color:color-mix(in srgb,var(--up) 45%,var(--line));background:var(--up-bg)}
+.ip-stand.down{color:var(--down);border-color:color-mix(in srgb,var(--down) 45%,var(--line));background:var(--down-bg)}
+.ip-nextcard{margin-top:18px;border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--bg-sub)}
+.ip-nexthead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ip-nexth{font-size:12.5px;font-weight:600;color:var(--text-2);display:flex;align-items:center;gap:6px}
+.ip-suggest{margin:10px 0 12px}
+.ip-stitle{font-size:15px;color:var(--text)}
+.ip-reason{font-size:12.5px;color:var(--text-2);line-height:1.55;margin:6px 0 0;max-width:72ch}
+.ip-nextsays{font-size:12.5px;color:var(--text-2);line-height:1.55;margin:10px 0 0}
+.ip-note{font-size:12px;color:var(--text-3);line-height:1.55;margin:14px 0 0;max-width:72ch}
+.ip-luck{font-size:11.5px;color:var(--text-3);line-height:1.5;margin:14px 0 0;max-width:72ch}
+@media (max-width:900px){.ip-grid{grid-template-columns:1fr}}
 /* goal flow: the goal line that starts the Describe step, and the two ways in */
 .ds-goal{display:flex;align-items:center;gap:10px;padding:10px 13px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);flex-wrap:wrap}
 .ds-goal.none{background:var(--surface)}
@@ -5593,6 +5630,7 @@ try { if (localStorage.getItem("ota.side") === "collapsed") document.documentEle
 
 <main class="shell" id="v-positions" hidden aria-label="Positions"></main>
 <main class="shell" id="v-whatif" hidden aria-label="What if"></main>
+<main class="shell" id="v-ideaspay" hidden aria-label="Which ideas pay off"></main>
 <main class="shell" id="v-activity" hidden aria-label="Activity"></main>
 <main class="shell" id="v-agents" hidden aria-label="Agent actions"></main>
 
