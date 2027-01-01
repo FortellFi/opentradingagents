@@ -810,6 +810,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   legend; and the Limits per-venue columns, whose corner reads "Per account" when the columns are one
   venue. The narrow legend and headings clip a long name with an ellipsis and keep the whole name in the
   hover.
+- The live price stream no longer drops again and again with many markets. After a reconnect every market was read and
+  worked out again before the stream was read, which took longer than the minute the venue waits for an answer, so it ended
+  the stream and everything began again, at full processor use. The stream is read at once now, missed candles are read
+  beside it, and only a market with a new closed candle or an open position is worked out again. A closed candle is never
+  decided on while candles before it are missing.
 - **An overloaded computer could stop the position check.** Every page request worked out the whole state on its
   own, part of it while holding a lock the trading loops need, and read the whole backtest history each time.
   With a dozen requests at once the open positions went unchecked for 16 minutes. Now the state and the other

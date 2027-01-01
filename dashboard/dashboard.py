@@ -1132,11 +1132,43 @@ class Live:
         return snap
 
     # ---- evaluation
-    def _refresh_pair(self, source: str, symbol: str, timeframe: str) -> None:
+    def _refresh_pair(self, source: str, symbol: str, timeframe: str, known_is_done: bool = False) -> None:
+        """Read a market's closed candles again and decide on them. ``known_is_done``: nothing is worked out
+        again when the newest closed candle is the one that was decided on already, unless a position is open
+        there (an exit it owes is tried again)."""
+        pair = (source, symbol, timeframe)
         candles = _load_candles(source, symbol, timeframe, loop=True)
         with self.lock:
-            self.candles[(source, symbol, timeframe)] = candles
+            old = self.candles.get(pair) or []
+            if candles:     # one that closed while these were read came in through the stream already
+                candles += [c for c in old if c["ts"] > candles[-1]["ts"]]
+            self.candles[pair] = candles
+            same = bool(old and candles and old[-1]["ts"] == candles[-1]["ts"])
+        if known_is_done and same and not self._pair_has_open(*pair):
+            return
         self._recompute(source, symbol, timeframe)
+
+    #: seconds until markets that could not be read after a reconnect are tried again
+    CATCH_UP_AGAIN = 10.0
+
+    def _catch_up_stream(self, key: str, sock: WebSocket) -> None:
+        """Candles that closed while the stream was away, read beside the stream. The venue ends a stream
+        that gets no answer to its ping for a minute, and with many markets this takes longer: read first,
+        the stream would drop again and again. Ends with the connection it was started for."""
+        left = sorted({tuple(s.split("@kline_")) for s in key.split("/")})
+        while left:
+            failed = []
+            for sym, tf in left:
+                if self._sock is not sock:
+                    return
+                try:
+                    self._refresh_pair("binance", sym.upper(), tf, known_is_done=True)
+                except Exception:  # noqa: BLE001 - network errors: once more in a moment
+                    failed.append((sym, tf))
+            self.push_state()
+            left = failed
+            if left:
+                time.sleep(self.CATCH_UP_AGAIN)
 
     def _recompute(self, source: str, symbol: str, timeframe: str, only: Optional[str] = None) -> None:
         """Every strategy watched on this market, decided on its candles. Those of Auto ideas run in a
@@ -1900,10 +1932,8 @@ class Live:
                     self.ws["connected"] = True
                 self.publish("ws", {"connected": True})
                 backoff = 1
-                # catch up on candles that closed while disconnected
-                for sym, tf in {tuple(s.split("@kline_")) for s in key.split("/")}:
-                    self._refresh_pair("binance", sym.upper(), tf)
-                self.push_state()
+                threading.Thread(target=self._catch_up_stream, args=(key, self._sock), daemon=True,
+                                 name="stream-catch-up").start()
                 for msg in self._sock.messages():
                     if key != self._streams_key:
                         break
@@ -1935,6 +1965,13 @@ class Live:
         if k.get("x"):  # candle closed: append it and evaluate immediately
             closed = {"ts": k["t"], "open": float(k["o"]), "high": float(k["h"]), "low": float(k["l"]),
                       "close": float(k["c"]), "volume": float(k["v"])}
+            with self.lock:
+                buf = self.candles.get((source, symbol, tf)) or []
+                gap = not buf or buf[-1]["ts"] + data.timeframe_ms(tf) < closed["ts"]
+            if gap:     # candles before this one are still missing (the catch-up is not here yet): never decide on a hole
+                before = _load_candles(source, symbol, tf, loop=True)
+                with self.lock:
+                    self.candles[(source, symbol, tf)] = before
             with self.lock:
                 buf = self.candles.setdefault((source, symbol, tf), [])
                 if not buf or buf[-1]["ts"] < closed["ts"]:
