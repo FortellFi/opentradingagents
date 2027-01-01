@@ -7,6 +7,7 @@ import {stratHref} from "./desk.js";
 import {gvHas, positionOpenPnl, positionStopDist} from "./desk-v3.js";
 import {acctScoped} from "./accounts.js";
 import {paintGoalChrome} from "./goalopt.js";
+import {AI} from "./autoideas.js";
 
 /* The status-pill icons, one per state. Colour comes from CSS; the shape says what it is:
    live = an activity pulse, wait = reconnect arrows, idle = a link/plug, stopped = a stop bar. */
@@ -175,6 +176,13 @@ export function paintClock(){
 const stripSym = s => { const x = String(s || ""); return x.replace(/(USDT|USDC|USD|PERP)$/i, "") || x; };
 function stripPrice(strategy, symbol){ const a = active().find(x => x.strategy === strategy && x.symbol === symbol); return a ? a.price : null; }
 function stripUsd(n){ return (n >= 0 ? "+" : "\u2212") + fmtUsd(Math.abs(n)); }   // U+2212 minus, never a hyphen
+// the names of strategies Auto ideas wrote, from its card data, so the strip can tell them apart
+function aiAutoNames(){
+  const d = AI.data || {}, names = new Set();
+  (d.recent || []).forEach(i => { if (i && i.name) names.add(i.name); });
+  if (d.last && d.last.name) names.add(d.last.name);
+  return names;
+}
 function stripItems(){
   const d = S.data || {}, tr = d.trading || {}, nowMs = now(), RECENT = 10 * 60 * 1000, out = [];
   // as the Now panel: a position near its stop or with none always shows (every account trading now);
@@ -238,14 +246,30 @@ function stripItems(){
         fields: [{f: "v", v: `${actWord(sg.action)} ${sym}`, cls: actCls(sg.action)}]});
     });
   // 5b. each live or paper strategy and what it is doing now (as the live copy's marquee did), for a
-  // market with no open position shown above: the running work beside the positions
+  // market with no open position shown above: the running work beside the positions. One idea from
+  // Auto ideas on many markets collapses to one item, so a trial does not pile up market by market;
+  // strategies that are not from Auto ideas stay one item per market, exactly as before.
   const shownSym = new Set(out.filter(i => i.key.startsWith("pos:")).map(i => (i.fields[0] || {}).v.split(" ")[0]));
-  active().forEach(a => {
-    const sym = stripSym(a.symbol); if (!sym || shownSym.has(sym)) return;
+  const autoNames = aiAutoNames();
+  const oneAct = a => {
+    const sym = stripSym(a.symbol);
     const st = String(a.state || "watching");
     const cls = /long/i.test(st) ? "up" : /short/i.test(st) ? "down" : "";
     out.push({key: "act:" + (a.id || idOf(a.strategy, a.symbol)), u: 15, goto: "desk", id: a.id || idOf(a.strategy, a.symbol),
       lab: a.strategy ? String(a.strategy) : "Strategy", short: `${sym} ${st}`, fields: [{f: "v", v: `${sym} ${st}`, cls}]});
+  };
+  const grouped = new Map();
+  active().forEach(a => {
+    const sym = stripSym(a.symbol); if (!sym || shownSym.has(sym)) return;
+    if (a.strategy && autoNames.has(a.strategy)){ const g = grouped.get(a.strategy) || []; g.push(a); grouped.set(a.strategy, g); return; }
+    oneAct(a);
+  });
+  grouped.forEach((g, strat) => {
+    if (g.length === 1){ oneAct(g[0]); return; }
+    const n = g.length, inTrade = g.filter(a => /long|short/i.test(String(a.state || ""))).length;
+    out.push({key: "act:" + strat, u: 15, goto: "desk", id: idOf(strat, g[0].symbol),
+      lab: String(strat), short: `${n} markets`,
+      fields: [{f: "v", v: `${n} markets${inTrade ? `, ${inTrade} in a trade` : " watching"}`, cls: ""}]});
   });
   // 5c. no position open: the markets watched, as the live copy's marquee showed in their place
   if (!out.some(i => i.key.startsWith("pos:"))){

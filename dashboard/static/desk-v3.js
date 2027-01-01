@@ -22,6 +22,7 @@ import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessons
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctScope, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
 import {LPG_WAIT, lpgAfter, lpgBar, lpgCut, lpgEnsure, lpgKeepFocus, lpgListAttrs, lpgRecord, lpgState, lpgTop, lpgUpto, lpgWhole} from "./paging.js";
+import {AI, aiCard, aiTileLine, aiCodeNotice} from "./autoideas.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -1170,7 +1171,7 @@ function pipeline(pos){
   return `<div class="d3-pipe">${tiles.map((t, i) => `
     <button class="d3-pstep has-tip${i >= 2 ? " tip-r" : ""} ${DV.stageFilter === t.k ? "on" : ""}" data-stage="${t.k}" aria-pressed="${DV.stageFilter === t.k}">
       <span class="pk"><span class="ring s-${t.status}"></span>${t.lab}</span>
-      <span class="pc">${t.c}</span><span class="ps">${esc(t.sub)}</span>
+      <span class="pc">${t.c}</span><span class="ps">${esc(t.sub)}</span>${t.k === "idea" ? aiTileLine() : ""}
       ${tipHTML("", {title: t.lab, status: t.word, statusCls: SCLS[t.status] || "", kv: t.kv.map(([k, v]) => [k, String(v)])})}
     </button>`).join("")}</div>`;
 }
@@ -1351,7 +1352,8 @@ function stageState(s, pos){
   else if (!hasBt) next = "next: back-test it";
   else if (!btPass) next = "next: get it passing your rules";
   else if (!tracks.length) next = "next: try it on paper";
-  else next = tracks.some(t => t.readiness && t.readiness.ready) ? "next: take it live" : "next: let paper prove it";
+  // an example track is never "ready" for live, so it does not turn the head into "take it live"
+  else next = tracks.some(t => t.readiness && t.readiness.ready && !t.example && !t.readiness.example) ? "next: take it live" : "next: let paper prove it";
   // the equity curve for the card's sparkline: the SHOWN run's own curve, or no line at all. It is
   // never borrowed from another run, so the line and the headline always describe one run.
   const btCurve = (shown && shown.equity_curve) || null;
@@ -1459,8 +1461,20 @@ function describeGoalHead(){
       <span class="ds-goaltx mut">Tell your agent what you want to do here.</span>
       <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">${goalWord("Set a goal")}</a></div>`;
   const shown = goal || (GOAL_KIND_WORD[kind] || "");
+  // The make-and-stop phrase is built from the two numbers each time, never stored as words, so it
+  // never goes stale when the limit changes.
+  const parts = [];
+  // Amounts as money (floorUsd gives "$5.50" or "$500", never "$5.5"). When an account is connected
+  // next.goal_make_usd is null because the account owns the target, so read the live goal numbers
+  // from Auto ideas; show nothing when neither source has them.
+  const ag = (AI.data && AI.data.goal) || {};
+  const makeUsd = isNum(n && n.goal_make_usd) ? n.goal_make_usd : (isNum(ag.make_usd) ? ag.make_usd : null);
+  const loseUsd = isNum(n && n.floor_usd) ? n.floor_usd : (isNum(ag.lose_usd) ? ag.lose_usd : null);
+  if (isNum(makeUsd)) parts.push(`make ${floorUsd(makeUsd)}`);
+  if (isNum(loseUsd)) parts.push(`stop if I lose ${floorUsd(loseUsd)}`);
+  const gn = parts.join(", ");
   return `<div class="ds-goal"><span class="ds-goallab">Your goal</span>
-    <span class="ds-goaltx">${esc(shown)}</span>
+    <span class="ds-goaltx">${esc(shown)}${gn ? ` <span class="ds-goalgn">${esc(gn)}</span>` : ""}</span>
     <a class="ds-goalchg" data-view="profile" role="button" tabindex="0">${goalWord("Change")}</a></div>`;
 }
 // the two ways into the one path: let the agent find an idea for the goal, or bring your own.
@@ -1509,6 +1523,7 @@ function describeStage(){
   return `<div class="ds-wrap">
     ${describeGoalHead()}
     <div class="ds-intro"><h2>From your goal to a first strategy</h2><p>This is where the path starts. Pick one of the two ways in, say it to your agent in the chat, and it takes it from there. No money is involved until you switch it on.</p></div>
+    ${aiCard()}
     ${describeWays()}
     ${extras}
   </div>`;
@@ -1660,7 +1675,7 @@ function liveCard(x){
     <div class="gh"><a class="snm" href="${stratHref(strat)}" title="Open the ${esc(strat)} strategy page">${esc(strat)}</a>${syms.length ? `<span class="sy">${esc(symLabel)}</span>` : ""}</div>
     <div class="gp ${bigTone}"${pnlBreak ? ` title="${esc(pnlBreak)}"` : ""}>${big}</div>
     <div class="gsub" title="${esc(sub)}">${esc(sub)}${subDetail ? detailsButton(subDetail, "Why the venue refused") : ""}</div>
-    ${liveConnLine(strat, mine)}${recentLine(recentSide(recentBlockFor(strat, syms[0]), "live"))}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}${versionLine(strat, "", "live")}
+    ${aiCodeNotice(strat, s.auto_code)}${liveConnLine(strat, mine)}${recentLine(recentSide(recentBlockFor(strat, syms[0]), "live"))}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}${versionLine(strat, "", "live")}
     ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(offBy ? "next: you decide if it goes back on" : st.next)}</div>`;
 }
 function backtestCards(pos){
@@ -1917,8 +1932,49 @@ function paperView(){
   const costs = sharedCosts(tracks);
   const byStrat = {}; (D.stages || []).forEach(s => { byStrat[s.strategy] = s; });
   const pos = openPositions();
+  // one idea on trial from Auto ideas on many markets collapses to one card; its markets stay reachable,
+  // each opening its own paper page. A strategy that is not from Auto ideas keeps one card per market.
+  const autoStrats = new Set();
+  (D.stages || []).forEach(s => { if (s && s.auto_code) autoStrats.add(s.strategy); });
+  (D.deps || []).forEach(d => { if (d && d.auto_code) autoStrats.add(d.strategy); });
+  const byName = {}; models.forEach(m => { (byName[m.strategy] = byName[m.strategy] || []).push(m); });
+  const seen = new Set(), cards = [];
+  models.forEach(m => {
+    const g = byName[m.strategy];
+    if (autoStrats.has(m.strategy) && g.length > 1){
+      if (seen.has(m.strategy)) return;
+      seen.add(m.strategy); cards.push(paperTrialCard(m.strategy, g, byStrat));
+    } else cards.push(paperCard(m, byStrat, pos));
+  });
   return stageHint(`Forward test, is each market behaving like its backtest?${costs ? ` Returns are after ${esc(costs)}${tracks.some(t => (t.costs || {}).assumed) ? ", assumed for lack of a known venue cost" : ""}.` : ""}`)
-    + toolbar("paper") + `<div class="d3-ggrid">${models.map(r => paperCard(r, byStrat, pos)).join("")}</div>`;
+    + toolbar("paper") + `<div class="d3-ggrid">${cards.join("")}</div>`;
+}
+/* An Auto-ideas idea on trial across several markets, as one card: the name, how many markets, the
+   trial progress over all of them (the slower gate, trades), the result over all, and the markets
+   small below. Each market opens its own paper page, where its venue choice and costs stay. */
+function paperTrialCard(strategy, group, byStrat){
+  const n = group.length;
+  const trades = group.reduce((a, g) => a + (g.trades || 0), 0);
+  // the trial's own count and goal, the same as in the idea's window; before they are known only what is counted
+  const ad = AI.data || {}, tr = ([ad.last, ...(ad.recent || [])].find(i => i && i.name === strategy && i.trial) || {}).trial || {};
+  const done = isNum(tr.trades) ? tr.trades : trades, tNeed = isNum(tr.need) ? tr.need : 0;
+  const fill = clamp(tNeed ? done / tNeed * 100 : 0);
+  const rets = group.map(g => g.ret).filter(isNum);
+  const ret = rets.length ? rets.reduce((a, b) => a + b, 0) / rets.length : null;
+  const anyDrift = group.some(g => g.group === "drift"), allReady = group.every(g => g.ready);
+  const [pw, pcls, grp] = anyDrift ? ["Needs a look", "warn", "drift"] : allReady ? ["Ready", "yes", "ready"] : ["Proving", "calm", "proving"];
+  const prog = tNeed ? `${done} of ${tNeed} trades` : `${done} trade${done === 1 ? "" : "s"} so far`;
+  const result = ret != null ? `<span class="pr-pnl2 ${toneOf(ret)}" title="Average return on paper so far, after costs">${fmtPct(ret, 1)}</span>`
+    : `<span class="pr-pnl2 flat">no trade yet</span>`;
+  const mkts = group.map(g => `<button type="button" class="pc-mkt rowopen" data-detopen="paper|${esc(strategy)}|${esc(g.symbol)}" title="Open the ${esc(shortSym(g.symbol))} paper page, with its venue and costs">${esc(shortSym(g.symbol))}</button>`).join("");
+  const s = byStrat[strategy] || {strategy};
+  return `<div class="d3-gcard pc ${grp} pc-trial" data-search="${searchData(strategy, group.map(g => g.symbol).join(" "))}">
+    <div class="gh"><a class="snm" href="${stratHref(strategy)}">${esc(strategy)}</a> <span class="sy">${n} markets</span><span class="rpill ${pcls} pc-pill">${pw}</span></div>
+    <div class="pr-prog"><div class="pbar"><i style="width:${fill.toFixed(0)}%"></i></div><div class="pr-progl">${esc(prog)}</div></div>
+    <div class="pc-nums">${result}</div>
+    ${aiCodeNotice(strategy, s.auto_code)}
+    <div class="pc-mkts"><span class="pc-mkts-l">Markets</span><span class="pc-mkts-row">${mkts}</span></div>
+  </div>`;
 }
 /* One paper track's real state: progress toward a verdict (the slower of days and trades), the
    trades so far as W/L markers, the holding if any, and how far it drifts from the backtest. */
@@ -1943,8 +1999,13 @@ function paperModel(t){
   // met does a losing track earn the red "Behind"; before that it is a calm amber "Early".
   const gatesMet = days != null && days >= dNeed && trades >= tNeed;
   const slower = (days != null ? days / dNeed : 1) <= (tNeed ? trades / tNeed : 1) ? "days" : "trades";
+  // An example strategy on paper is not a find: it gives something to watch while the first ideas
+  // run. It never gets a progress bar, a readiness verdict or a "take it live", only its own sentence.
+  const example = !!(t.example || rd.example);
   let group, pill, why;
-  if (t.error){ group = "drift"; pill = ["Error", "no"]; why = "This paper track could not run."; }
+  if (example){ group = "example"; pill = ["Example", "none"];
+    why = rd.says || "An example strategy on paper, so there is something to watch. Not a find."; }
+  else if (t.error){ group = "drift"; pill = ["Error", "no"]; why = "This paper track could not run."; }
   else if (ready){ group = "ready"; pill = ["Ready", "yes"]; why = "Cleared every gate: ready for real money."; }
   else if (behind && gatesMet){ group = "drift"; pill = ["Behind", "no"]; why = `Losing on paper (${fmtPct(ret, 1)}) after its full proving run.`; }
   else if (behind || drifting){ group = "drift"; pill = ["Early", "warn"];
@@ -1952,7 +2013,8 @@ function paperModel(t){
                  : `Win rate ${Math.round(paperWin)}% is under the backtest's ${Math.round(expWin)}%, still early.`; }
   else { group = "proving"; pill = ["Proving", "calm"]; why = "On track so far, still gathering its proving run."; }
   return {t, strategy: t.strategy, symbol: t.symbol, error: t.error, days, dNeed, trades, tNeed, fill, verdictIn,
-          ready, paperWin, expWin, ret, group, pill, why, gatesMet, slower, recent: t.recent || [], position: t.position || null};
+          ready: ready && !example, example, says: rd.says || "", paperWin, expWin, ret, group, pill, why, gatesMet, slower,
+          recent: t.recent || [], position: t.position || null};
 }
 /* ── the one-line recent form on a Desk card: "7d +1.4%  30d +3.1%", so the user sees at a
    glance which strategy has stopped working. Counts, kind and the amber mark are in the hover.
@@ -1989,6 +2051,17 @@ function paperCard(r, byStrat, pos){
     <div class="gh"><b>${esc(r.strategy)}</b> <span class="sy">${esc(shortSym(r.symbol))}</span></div>
     <div class="pr-progl down">${esc(friendlyError(r.error))}</div></div>`;
   const [pw, pcls] = r.pill;
+  // An example: the "Example" pill and its one sentence, a spark to watch, but no progress bar, no
+  // verdict and no readiness. It is there to watch, never to take live.
+  if (r.example){
+    const pillTipE = tipHTML("", {title: pw, statusCls: "none", note: r.why});
+    const psE = cardSeries("paper", r.recent), pretE = psE.end != null ? psE.end : r.ret;
+    return `<div class="d3-gcard pc example" data-detopen="paper|${esc(r.strategy)}|${esc(r.symbol)}" data-search="${searchData(r.strategy, r.symbol)}">
+      <div class="gh"><a class="snm" href="${stratHref(r.strategy, r.symbol)}">${esc(r.strategy)}</a> <span class="sy">${esc(shortSym(r.symbol))}</span><span class="rpill none has-tip tip-r pc-pill">${pw}${pillTipE}</span></div>
+      <div class="pr-progl mut">${esc(r.why)}</div>
+      ${pretE != null ? `<div class="pc-nums"><span class="pr-pnl2 ${toneOf(pretE)}" title="Return on paper so far, after costs">${fmtPct(pretE, 1)}</span></div>` : ""}${cardSpark(psE)}
+    </div>`;
+  }
   const verdict = r.ready ? "ready now" : r.verdictIn == null ? "too early to tell" : !isFinite(r.verdictIn) ? "needs more trades" : `verdict in ~${r.verdictIn}d`;
   const prog = `${r.days != null ? Math.round(r.days) : "n/a"} of ${r.dNeed} days, ${r.trades} of ${r.tNeed} trade${r.tNeed === 1 ? "" : "s"}. ${verdict}`;
   const pillTip = tipHTML("", {title: pw, statusCls: pcls === "no" ? "bad" : pcls === "warn" ? "warn" : pcls === "yes" ? "good" : "none", note: r.why});

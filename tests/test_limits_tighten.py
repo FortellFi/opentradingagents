@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from dashboard import cli, dashboard, state
+from dashboard import cli, dashboard, state, switchoff
 
 
 def _run(*argv):
@@ -120,6 +120,7 @@ def test_cli_raising_the_floor_is_refused():
     assert state.load_config()["limits"]["max_total_loss_usd"] == 1000.0
 
 
+@pytest.mark.no_per_trade_choice
 def test_defaults_case_first_choice_is_a_tightening_and_sticks():
     """While the limits are still the shipped defaults, the first choice in chat may go
     through the CLI. The shipped caps are large, so a first choice is a tightening and is
@@ -130,6 +131,32 @@ def test_defaults_case_first_choice_is_a_tightening_and_sticks():
     assert code == 0
     assert out["chosen_by_you"] is True
     assert state.limits_are_default() is False
+
+
+@pytest.mark.no_per_trade_choice
+def test_saving_the_shown_per_trade_number_unchanged_counts_as_the_choice():
+    """On the page (Connections, Limits) the per-trade field shows the shipped number. Saving
+    it without changing the value is still the user's own answer, so live may start on it:
+    apply_limits with the page source marks it chosen even though the saved value equals the
+    shipped default."""
+    _shipped_defaults()
+    assert state.per_trade_chosen() is False
+    shown = state.DEFAULT_CONFIG["limits"]["max_risk_per_trade_usd"]
+    out = dashboard.apply_limits({"max_risk_per_trade_usd": shown}, source=switchoff.USER_SOURCE)
+    assert state.load_config()["limits"]["max_risk_per_trade_usd"] == shown  # value unchanged
+    assert state.per_trade_chosen() is True        # saving it on the page is the choice live needs
+    assert out["chosen_by_you"] is True            # and saving it on the page records an answer
+
+
+@pytest.mark.no_per_trade_choice
+def test_a_tighten_only_program_saving_the_per_trade_number_does_not_count():
+    """The same write from a tighten-only program (the CLI) is not the page: it may save the
+    number but it does not mark the per-trade loss chosen, so it does not unlock live."""
+    _shipped_defaults()
+    assert state.per_trade_chosen() is False
+    dashboard.apply_limits({"max_risk_per_trade_usd": 10.0}, source="cli", tighten_only=True)
+    assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 10.0
+    assert state.per_trade_chosen() is False
 
 
 def test_defaults_case_a_loosening_first_choice_is_still_refused():

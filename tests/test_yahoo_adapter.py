@@ -289,3 +289,9 @@ def test_no_price_or_cache_csv_is_tracked_in_the_repo():
         if "cache/" in rel.replace("\\", "/") or name.startswith(CACHE_PREFIXES):
             offenders.append(f"{rel} (looks like provider cache/price data)")
     assert not offenders, "price/cache CSV tracked in repo: " + "; ".join(offenders)
+
+
+@pytest.mark.parametrize("name, ticker", [("WTIOIL", "CL=F"), ("BRENTOIL", "BZ=F")])
+def test_a_venues_own_name_for_oil_finds_its_prices(name, ticker):
+    from dashboard import markets
+    assert yahoo.yahoo_symbol(name) == ticker and markets.asset_class(name) == "commodity"

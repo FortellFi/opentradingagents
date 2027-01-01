@@ -1,0 +1,413 @@
+[
+ {
+  "id": "stop-by-range",
+  "kind": "exit",
+  "name": "Stop as wide as normal swings",
+  "line": "The stop sits a few normal candle ranges from the entry, so quiet noise does not hit it.",
+  "detail": "Every trade needs a stop. This one is set by the signal at the entry: 1.5 to 2 average ranges for hours, 2 to 3 for days, 3 to 5 for weeks. A wider stop costs less in fees for each $1 risked, because the position is smaller.",
+  "families": [
+   "trend",
+   "momentum",
+   "breakout",
+   "pullback",
+   "mean_reversion",
+   "volume",
+   "volatility",
+   "seasonality",
+   "funding_positioning"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "role": "stop",
+  "setting": null,
+  "strength": "mixed",
+  "proof_for": "Stops cut the worst months of momentum a lot (Han, Zhou and Zhu 2014, before costs). For a plain holding of index futures some stops raised the result when checked rarely (Kaminski and Lo 2014).",
+  "proof_against": "Whether a stop helps depends on the idea: it helps when falls go on and costs money when they turn back (Kaminski and Lo 2014).",
+  "stops_when": "When the range suddenly doubles: a stop from quiet days is then too near.",
+  "links": [
+   {
+    "name": "Han, Zhou and Zhu 2014, Taming momentum crashes: a simple stop-loss strategy",
+    "url": "https://doi.org/10.2139/ssrn.2407199"
+   },
+   {
+    "name": "Kaminski and Lo 2014, When do stop-loss rules stop losses?",
+    "url": "https://ideas.repec.org/a/eee/finmar/v18y2014icp234-254.html"
+   }
+  ],
+  "helpers": [
+   "atr_active"
+  ],
+  "words": [
+   "atr stop",
+   "volatility stop",
+   "wide stop",
+   "stop loss"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "stop-behind-level",
+  "kind": "exit",
+  "name": "Stop behind the last turning point",
+  "line": "The stop sits a little behind the last low for a buy, or the last high for a sale.",
+  "detail": "If the price gets there, the idea is wrong. Leave some room behind the level, because many stops sit right on it.",
+  "families": [
+   "breakout",
+   "pullback",
+   "mean_reversion",
+   "trend"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "role": "stop",
+  "setting": null,
+  "strength": "mixed",
+  "proof_for": "Turning points and round numbers do hold orders that slow the price (Osler 2001).",
+  "proof_against": "Stop orders crowd just behind such levels and are hit in waves (Osler 2002), so a stop right at the level is a bad place. Which distance is best is unproven.",
+  "stops_when": "Fast markets that run through every level.",
+  "links": [
+   {
+    "name": "Osler 2001, Currency orders and exchange-rate dynamics",
+    "url": "https://ideas.repec.org/p/fip/fednsr/125.html"
+   },
+   {
+    "name": "Osler 2002, Stop-loss orders and price cascades in currency markets",
+    "url": "https://ideas.repec.org/p/fip/fednsr/150.html"
+   }
+  ],
+  "helpers": [
+   "swings",
+   "lowest",
+   "highest",
+   "atr_active"
+  ],
+  "words": [
+   "swing stop",
+   "structure stop",
+   "behind the low",
+   "invalidation"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "leave-when-reason-ends",
+  "kind": "exit",
+  "name": "Leave when the reason is gone",
+  "line": "No fixed goal: the trade ends when the signal that opened it has turned, or at the stop.",
+  "detail": "Lets the few large winners run, which is where trend ideas earn their money. The code returns flat when the reason is over.",
+  "families": [
+   "trend",
+   "momentum",
+   "breakout",
+   "volatility",
+   "funding_positioning"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "role": "main",
+  "setting": null,
+  "strength": "mixed",
+  "proof_for": "Moves of the past year tend to go on for months (Moskowitz, Ooi and Pedersen 2012), so cutting them at a fixed goal takes away the best part. That it beats a goal in your market must be tested.",
+  "proof_against": "Many trades give back much of their gain before the signal turns. In one test on US stocks a goal did better (StockCharts 2017).",
+  "stops_when": "Sideways markets.",
+  "links": [
+   {
+    "name": "Moskowitz, Ooi and Pedersen 2012, Time series momentum",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v104y2012i2p228-250.html"
+   },
+   {
+    "name": "StockCharts 2017, Trailing stops versus profit targets (one test on US stocks)",
+    "url": "https://articles.stockcharts.com/article/articles-arthurhill-2017-05-systemtrader---trailing-stops-versus-profit-targets-for-a-moving-average-crossover-system/"
+   }
+  ],
+  "helpers": [
+   "ema",
+   "sma",
+   "crossed_below",
+   "crossed_above"
+  ],
+  "words": [
+   "let winners run",
+   "signal exit",
+   "no target",
+   "trend exit"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "goal-two-r",
+  "kind": "exit",
+  "name": "Goal at twice the risk",
+  "line": "Takes the gain when the price has moved twice as far as the stop is away.",
+  "detail": "Simple and easy to judge: it needs a bit more than one win in three to break even, before costs. It suits moves that are over quickly. The signal gives it as the target of the trade.",
+  "families": [
+   "breakout",
+   "momentum",
+   "volume",
+   "seasonality",
+   "funding_positioning",
+   "pullback"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "role": "main",
+  "setting": null,
+  "strength": "mixed",
+  "proof_for": "In one test on US stocks a goal gave more wins and a better result than a trailing stop (StockCharts 2017).",
+  "proof_against": "One test on one market proves little. In a long trend it cuts off the large winners. The number 2 has no proof of its own: unproven.",
+  "stops_when": "Long trends.",
+  "links": [
+   {
+    "name": "StockCharts 2017, Trailing stops versus profit targets (one test on US stocks)",
+    "url": "https://articles.stockcharts.com/article/articles-arthurhill-2017-05-systemtrader---trailing-stops-versus-profit-targets-for-a-moving-average-crossover-system/"
+   }
+  ],
+  "helpers": [
+   "atr_active"
+  ],
+  "words": [
+   "take profit",
+   "target",
+   "fixed target",
+   "reward risk"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "goal-back-to-normal",
+  "kind": "exit",
+  "name": "Goal at the usual price",
+  "line": "Leaves when the price is back at its average, because then the reason is used up.",
+  "detail": "For ideas that bet on a way back. The average is known at the entry, so it can be given as the target of the trade, or checked at each close.",
+  "families": [
+   "mean_reversion",
+   "pullback",
+   "volume"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "role": "main",
+  "setting": null,
+  "strength": "mixed",
+  "proof_for": "Short falls tend to be undone in part (Jegadeesh 1990), so the way back to the average is where the pay is.",
+  "proof_against": "The gain is small beside the stop, so it needs many wins, and costs weigh more. How far back is best is unproven.",
+  "stops_when": "When the price does not come back: the loss is larger than several gains.",
+  "links": [
+   {
+    "name": "Jegadeesh 1990, Evidence of predictable behavior of security returns",
+    "url": "https://ideas.repec.org/a/bla/jfinan/v45y1990i3p881-98.html"
+   }
+  ],
+  "helpers": [
+   "sma",
+   "vwap",
+   "ema"
+  ],
+  "words": [
+   "mean target",
+   "back to average",
+   "midpoint",
+   "vwap target"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "time-limit",
+  "kind": "exit",
+  "name": "Leave after a set time",
+  "line": "Closes the trade after a fixed number of candles, whether it won or not.",
+  "detail": "Each reason has its usual time. If nothing happened by then the reason is gone, and money and room are free for the next trade. A good test of a time-based reason, because there is nothing else to tune.",
+  "families": [
+   "mean_reversion",
+   "pullback",
+   "volume",
+   "seasonality",
+   "breakout",
+   "momentum",
+   "volatility",
+   "funding_positioning"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "role": "second",
+  "setting": {
+   "time_limit": 20
+  },
+  "strength": "unproven",
+  "proof_for": "Unproven as a rule on its own. It follows from the reason: an effect that lasts some days should be left after some days.",
+  "proof_against": "It can close a trade just before it works. Unproven which number is best, so take it from the usual time of the reason and not from a search.",
+  "stops_when": "Reasons without a clock, such as a slow trend.",
+  "links": [],
+  "helpers": [],
+  "words": [
+   "time stop",
+   "max bars",
+   "holding period",
+   "expiry"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "trail-after-gain",
+  "kind": "exit",
+  "name": "Follow the price once it pays",
+  "line": "When the trade has made as much as it risked, the stop follows one risk behind the best close.",
+  "detail": "Turns a good gain into a sure one without setting a goal. The stop only moves in your favour, at the close of a candle.",
+  "families": [
+   "trend",
+   "momentum",
+   "breakout",
+   "volatility"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "role": "main",
+  "setting": {
+   "trailing_stop": {
+    "activation_r": 1.0,
+    "distance_r": 1.0
+   }
+  },
+  "strength": "mixed",
+  "proof_for": "Trends go on for months on average (Moskowitz, Ooi and Pedersen 2012), so following one is sensible.",
+  "proof_against": "In one test on US stocks a trailing stop had larger gains for each loss, but fewer wins and a lower result than a goal (StockCharts 2017). Better than a plain signal exit is unproven.",
+  "stops_when": "Choppy rises, where a normal pullback closes the trade.",
+  "links": [
+   {
+    "name": "Moskowitz, Ooi and Pedersen 2012, Time series momentum",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v104y2012i2p228-250.html"
+   },
+   {
+    "name": "StockCharts 2017, Trailing stops versus profit targets (one test on US stocks)",
+    "url": "https://articles.stockcharts.com/article/articles-arthurhill-2017-05-systemtrader---trailing-stops-versus-profit-targets-for-a-moving-average-crossover-system/"
+   }
+  ],
+  "helpers": [],
+  "words": [
+   "trailing stop",
+   "lock in",
+   "chandelier",
+   "follow"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "trail-wide",
+  "kind": "exit",
+  "name": "Follow from far away",
+  "line": "Only after twice the risk is gained does the stop follow, two risks behind.",
+  "detail": "For slow ideas that need room. Small pullbacks do not end the trade, only a real turn does.",
+  "families": [
+   "trend",
+   "momentum"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "role": "main",
+  "setting": {
+   "trailing_stop": {
+    "activation_r": 2.0,
+    "distance_r": 2.0
+   }
+  },
+  "strength": "mixed",
+  "proof_for": "Same reason as the nearer one: trends can last for months (Moskowitz, Ooi and Pedersen 2012).",
+  "proof_against": "It gives back two times the risk at every turn. That a wide one beats a near one is unproven.",
+  "stops_when": "Markets with short trends.",
+  "links": [
+   {
+    "name": "Moskowitz, Ooi and Pedersen 2012, Time series momentum",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v104y2012i2p228-250.html"
+   }
+  ],
+  "helpers": [],
+  "words": [
+   "wide trail",
+   "trailing stop",
+   "position trade",
+   "long trend"
+  ],
+  "buildable": true
+ }
+]

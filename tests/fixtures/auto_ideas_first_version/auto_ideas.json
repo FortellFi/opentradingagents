@@ -1,0 +1,22 @@
+{
+  "settings": {
+    "bar": {
+      "max_drawdown_pct": 14.0
+    },
+    "every_hours": 2,
+    "markets": [
+      "crypto",
+      "commodities"
+    ],
+    "max_per_day": 12,
+    "model": "",
+    "on": true,
+    "paused": false,
+    "to_paper": true
+  },
+  "state": {
+    "last_asset": "crypto",
+    "last_start": 1798652801.9003289,
+    "next_at": 1798660001.9003289
+  }
+}
