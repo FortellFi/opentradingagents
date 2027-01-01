@@ -526,7 +526,9 @@ def _facts(out: Dict, tested: Dict, goal: Dict) -> None:
     drop = "Worst drop in the test: " + (f"{usd(out['drop_usd'])} at {usd(risk)} a trade" if risk else times_risk(out["drop_r"]))
     if risk:
         if now:
-            drop += f". The account can lose {usd(now)} now" + (f", {usd(whole)} in all" if whole and whole > now else "")
+            left = goal.get("left_now")
+            drop += (f". The account can lose {usd(now)} from its start" + (f", and has {usd(left)} of it left today" if left < now else "")
+                     if left is not None else f". The account can lose {usd(now)} now" + (f", {usd(whole)} in all" if whole and whole > now else ""))
             if out["drop_usd"] > now and out["avg_r"] > 0:
                 out["fits_at_usd"] = math.floor(now / out["drop_r"] * 100) / 100
                 drop += (f". Started at its worst moment it would have ended the account; at {usd(out['fits_at_usd'])} a trade "
