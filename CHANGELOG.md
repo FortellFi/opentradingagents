@@ -67,6 +67,16 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   that used to crowd it inline now live on the page. An agent action opens the agent action page with
   its real title and a Back to Activity crumb. The page survives reload and the Back button
   (`#activity/row/<key>`).
+- The **What if page** now asks one plain question at a time (a different trade size, fewer or other
+  strategies, the trades you did not take, a different limit, if everything went wrong now) and answers
+  in one sentence with dollars, a few figures and a chart, with the full working behind Details. The
+  size question bases its estimate on a pool you choose (your real trades, paper trades or past tests)
+  and reads the chance of reaching the loss limit from the loss-floor simulation, never a new formula;
+  a smaller size can never raise that chance. Every answer is an estimate from past trades, not advice,
+  and under 20 trades it shows the count and says so instead of a number. Read-only and off the trading
+  loop: it reads the journal, signals and the background price cache and never calls a venue or changes
+  a setting. Each account is sized by its own real trades and judged against its own loss floor, and a gain
+  is never shown as used from it.
 - **Which ideas pay off**: which kinds of ideas passed your tests, by kind, asset class and timeframe, and a suggestion
   of what kind to test next. It is a page of its own (`#ideaspay`), opened beside "How it works" of Auto ideas, on or off.
   Also `opentradingagents ideas` and `ideas next`, `GET /api/ideas` and `/api/ideas/next`. Each strategy counts once, by

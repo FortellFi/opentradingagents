@@ -1476,6 +1476,30 @@ class Live:
                 traceback.print_exc()
             time.sleep(60)
 
+    WHATIF_POOLS_EVERY = 300.0
+
+    def whatif_pools(self) -> Optional[Dict]:
+        """The paper and past-test pools of the What if page, from the last time they were worked
+        out; None before the first. Only an open page asks for them. Replaying every paper track
+        takes many seconds, so it has its own thread, one at a time, and never holds a request."""
+        with self._paper_prog_lock:
+            p = self.__dict__.setdefault("_wi_pools", {"ready": None, "at": 0.0, "busy": False})
+            if not p["busy"] and time.time() - p["at"] >= self.WHATIF_POOLS_EVERY:
+                p["busy"] = True
+                threading.Thread(target=self._refresh_whatif_pools, daemon=True, name="whatif-pools").start()
+            return p["ready"]
+
+    def _refresh_whatif_pools(self) -> None:
+        from . import whatif_scenario
+        ready = None
+        try:
+            ready = whatif_scenario.replayed(self.cfg)
+        except Exception:  # noqa: BLE001 - the last answer stays; the first failure shows no pool
+            traceback.print_exc()
+        with self._paper_prog_lock:
+            p = self._wi_pools
+            p.update(ready=ready or p["ready"] or {"paper": [], "backtest": []}, at=time.time(), busy=False)
+
     def whatif_loop(self) -> None:
         """Fill the What-if outcome cache in the background, one market at a time. Read-only:
         it reads the journal, the signal log and price history and writes an outcome cache; it
@@ -2477,6 +2501,47 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/review/latest":
             # The most recent stored journal review, or an empty marker. Read-only.
             self._json(200, review.latest() or {"review": None})
+        elif u.path == "/api/whatif-size":
+            # "A different trade size": the basis pool sizes and the loss-limit chance at two risk
+            # sizes, taken straight from floor_odds (never a new formula). Computed on request, off
+            # the trading loop, with a short cache; it makes no venue call in this path.
+            try:
+                from . import whatif_scenario
+                risk = round(float(q.get("risk") or 0), 4)
+                basis = q.get("basis") or None
+                ready = self.live.whatif_pools()
+                if ready is None:   # being worked out: the page asks again in a moment
+                    return self._json(200, {"loading": True})
+                pool = whatif_scenario.pools(self.live.cfg, self.live.trader, q.get("account") or "current", ready)
+                # room to the loss limit of the account IN VIEW: the connection asked for, else the
+                # connection of the current account; not the first one that happens to have a room.
+                fo = (self.live._floor_odds or {}).get("connections") or {}
+                conn = q.get("connection")
+                if not conn:
+                    try:
+                        data = accounts.load(strict=False)
+                        conns = (data.get("connections") or {})
+                        conn = next((cn for cn, c in conns.items() if c.get("current")), None)
+                    except Exception:  # noqa: BLE001
+                        conn = None
+                rep = fo.get(conn) if conn else None
+                room = (rep or {}).get("room_left_usd")
+                # When the live venue room is not on hand (offline, or before the first floor loop),
+                # fall back to the local account record.
+                if room is None:
+                    room = whatif_scenario.account_room(self.live.cfg, "current")
+                if (q.get("account") or "current") != "current":
+                    room = None   # an ended account, or all of them: today's room says nothing about it
+                # "now" risk is the risk the real trades carried; the cap is only a labelled fallback
+                real_now = pool.get("now_risk_real")
+                cap = (self.live.cfg.get("limits") or {}).get("max_risk_per_trade_usd")
+                now_risk = real_now if real_now is not None else cap
+                self._json(200, whatif_scenario.size_report(
+                    risk_usd=risk, now_risk_usd=now_risk, now_risk_is_cap=(real_now is None),
+                    room_left_usd=room, room_known=(room is not None),
+                    pools_dated=pool, basis=basis))
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/whatif":
             # How the signals that were NOT traded would have ended. Read-only, from the
             # journal and the signal log plus the background price cache; it never calls a

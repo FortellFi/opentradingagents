@@ -267,6 +267,7 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/after-entry": "view",    # a report: where the price went after each entry, from local files
     "/api/late-entry": "view",     # the last check of a late entry, from local files
     "/api/whatif": "view",         # a report: how refused signals would have ended, from local files
+    "/api/whatif-size": "view",    # a report: pool sizes and loss-limit chance at two risk sizes, local only
     "/api/test-plan": "view",      # the setting, local files only
     "/api/size-rule": "view",     # the setting, and each account's last read loss: no venue call
     "/api/weights": "view",       # the setting and each strategy's weight, local files only
