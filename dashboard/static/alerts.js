@@ -5,6 +5,7 @@ import {goDetail, openStrategy} from "./desk.js";
 import {DV, EV_GLYPH} from "./desk-v3.js";
 import {S, actCls, actWord, byId, fmtFeedTime, fmtP, idOf, itip, now, paint, sigKey, sigLog} from "./state.js";
 import {connBy, exName, journal, pendingApprovals, sideOf, tsMs} from "./trading.js";
+import {maFiredBody, maFiredTitle} from "./marketalerts.js";
 import {assetMark} from "./assetmark.js";
 
 /* ── alerts ─────────────────────────────── */
@@ -99,6 +100,9 @@ export function recentAlerts(){
       sub: [sg.strategy, c ? exName(c) : a.connection].filter(Boolean).join(", "), tone: "warn", id: idOf(sg.strategy, sym),
       kind: "approval", strategy: sg.strategy || "", symbol: sym, glyph: "risk", key: "Waiting", ktone: "k-risk"});
   }
+  const pc = S.data && S.data.trading && S.data.trading.position_check;
+  if (pc && pc.late) out.push({ts: (tsMs(pc.last_at) || now() - (pc.late_s || 0) * 1000) + 45000, title: "Position check late", sub: pc.says || "",
+    tone: "down", id: "", kind: "trade", strategy: "", symbol: "", glyph: "risk", key: "late", ktone: "k-risk"});
   for (const e of journal()){
     if (!ALERTED.has(e.event)) continue;
     const tone = e.event === "closed" && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down")
@@ -135,6 +139,15 @@ export function recentAlerts(){
     out.push({ts: s.logged_at ? s.logged_at * 1000 : s.bar_ts, title: `${word} ${s.symbol}`,
       sub: [s.strategy, s.timeframe].filter(Boolean).join(", "), tone: actCls(s.action), id: idOf(s.strategy, s.symbol),
       kind: "signal", strategy: s.strategy || "", symbol: s.symbol || "", glyph: "signal", key: word, ktone: "k-sig"});
+  }
+  // "tell me when" price watches that have fired: shown in the same bell feed as the rest, so the
+  // count, the toast and the desktop/sound alerts treat them like any other notice.
+  const mkt = (S.data && S.data.trading && S.data.trading.market_alerts) || null;
+  for (const a of (mkt && mkt.alerts) || []){
+    if (!isNum(a.fired_at) || !a.fired_count) continue;
+    out.push({ts: a.fired_at * 1000, title: maFiredTitle(a),
+      sub: [a.market, a.source].filter(Boolean).join(", "), tone: "up", id: "",
+      kind: "market", strategy: "", symbol: a.market || "", glyph: "signal", key: "Told", ktone: "k-sig"});
   }
   return out.sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 40);
 }
@@ -296,6 +309,28 @@ export function alertSignal(s){
   // the pop-up says it in plain words (no " · "): "BTC long" with the strategy name under it
   const toast = {title: `${symBase(s.symbol)} ${sideW}`.trim(), sub: s.strategy || "", glyph: "signal", tone: actCls(s.action)};
   alertOnce(sigKey(s), `${word} ${s.symbol}`, line + (s.reason ? "\n" + s.reason : ""), id, id, toast);
+}
+// A "tell me when" watch fires server-side and arrives in the state snapshot. On the first snapshot
+// of a page load we only note the newest fire so old ones are not replayed; after that, each new
+// fire rings the bell once through the shared alert path (desktop, sound and a toast, per the
+// user's own switches). alertOnce dedupes by the (id, count) key, so a repeat never tells twice.
+let lastMarketAt = -1;
+export function marketOnState(d){
+  const mkt = d && d.trading && d.trading.market_alerts;
+  const items = (mkt && mkt.alerts) || [];
+  let max = 0;
+  for (const a of items) if (isNum(a.fired_at) && a.fired_at > max) max = a.fired_at;
+  if (lastMarketAt < 0){ lastMarketAt = max; return; }   // first snapshot: do not replay old tells
+  if (max <= lastMarketAt) return;
+  const before = lastMarketAt; lastMarketAt = max;
+  for (const a of items){
+    if (!isNum(a.fired_at) || !a.fired_count || a.fired_at <= before) continue;   // only what is new
+    const key = `market:${a.id}:${a.fired_count}`, title = maFiredTitle(a);
+    const pop = {title, sub: maFiredBody(a), glyph: "signal", tone: "up", kind: "market"}, seen = AL.seen.includes(key);
+    alertOnce(key, title, maFiredBody(a), key, "", pop);
+    // the user asked to be told this, so the pop-up shows even with Desktop alerts and Sound off
+    if (!seen && !wantToast()) showToast(pop);
+  }
 }
 /* ── in-page pop-ups (the top-right toasts) ─────────────────────────
    Every alert also shows here, so an alert is never only a sound. No markup comes from the server

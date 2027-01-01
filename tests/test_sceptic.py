@@ -103,6 +103,12 @@ def test_the_main_run_is_not_the_last_harsher_check():
     assert sceptic.main_run(runs, "GLIDUSDT")[0] is None
 
 
+def test_a_market_the_strategy_does_not_list_has_its_main_run_too():
+    """The market is named, so it counts even when the strategy lists only others: it can be tested and traded there."""
+    runs = [_run(1, 4, 300), _run(2, 4, 100, syms=("NODEUSDT",)), _run(3, 20, 300, syms=("NODEUSDT",), how="--fee-bps")]
+    assert sceptic.main_run(runs, "nodeusdt")[0]["n"] == 2 and sceptic.main_run(runs, "ZEPHUSDT")[0]["n"] == 1
+
+
 @pytest.mark.parametrize("run, why", [
     ({"symbols": ["ZEPHUSDT", "NODEUSDT"]}, "several markets"), ({"data_source": "-"}, "standard input"),
     ({"holdout": {"pct": 20}}, "held-back"), ({"to_ts": None}, "does not record")])
@@ -231,7 +237,7 @@ def test_facts_from_a_real_run_and_reruns_are_never_recorded(made, capsys):
     assert keys == ["best_trades", "quarters", "costs_doubled", "untuned", "sides", "baselines", "span", "tries",
                     "case_against", "overlap"]
     assert f["reruns"]["done"] and f["reruns"]["reproduced"] and f["reruns"]["recorded_as_tries"] is False
-    assert {x["key"] for x in f["reruns"]["facts"]} == {"costs_doubled_rerun", "nearby"}
+    assert {x["key"] for x in f["reruns"]["facts"]} == {"costs_doubled_rerun", "nearby", "late_entry"}
     assert (state.home() / state.RUNS).read_text() == before            # no new try
     assert not [r for r in state.read_journal()[journal_before:] if r.get("event") == "backtest"]
     assert sceptic.NOT_LUCK in f["says"]

@@ -123,6 +123,9 @@ const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) >
 __OPENSTOP__
 // the account view (accounts.js), without its click listeners: the harness has no real document
 __ACCOUNTS__
+// the pages of the two long lists (paging.js), as shipped: with no real document it never fetches
+const render = () => {};
+__PAGING__
 // Auto ideas (autoideas.js), imported by desk-v3.js; a sentinel card and an empty tile line, so the
 // Describe stage and the pipeline render here. The real module is exercised in test_autoideas_render.py
 const AI = {data: {recent: [{name: "auto-one", trial: {trades: 13, need: 90}}]}};
@@ -302,6 +305,7 @@ def render(page, d, tmp_path) -> dict:
            .replace("__NEWS__", news_source()).replace("__OPENSTOP__", open_stop_source())
            .replace("__ACCOUNTS__", accounts_source())
            .replace("__VERSION__", module("version"))
+           .replace("__PAGING__", module("paging"))
            .replace("__AGENTMARKS__", module("agentmarks"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))

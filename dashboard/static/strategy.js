@@ -11,6 +11,8 @@ import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sect
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
 import {newsDetailCard} from "./newscheck.js";
 import {svCard} from "./sceptrev.js";
+import {aeCard} from "./afterentry.js";
+import {leCard} from "./lateentry.js";
 import {ago, fmtDay, fmtUsdS, remoteCan, remoteWhy} from "./state.js";
 import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 import {aiCodeNotice} from "./autoideas.js";
@@ -492,9 +494,10 @@ function realMoneyAutoBanner(it){
 /* The market the sceptic card speaks about: the one asked for, else one that trades live, else one on
    paper, else the market of the recorded run, else the first the strategy has. Only a market the server
    lists: the address may hold anything, and the card puts it into a message the user copies. */
-function scepticSymbol(it){
+function scepticSymbol(it){ return runMarket(it, it.sceptic || []); }
+/* The market a card about one market opens on: the one in the address, else where it runs, else that of its test. */
+function runMarket(it, known = it.late_entry_markets || []){
   const deps = it.deployments || [], dep = deps.find(d => (d.live || []).length) || deps[0];
-  const known = it.sceptic || [];
   return [STRAT.symbol, dep && dep.symbol, ((it.run && it.run.symbols) || [])[0]].map(x => String(x || "").toUpperCase())
     .find(x => known.includes(x)) || known[0] || "";
 }
@@ -509,6 +512,8 @@ export function strategyHTML(it){
     ${whereItRuns(it)}
     ${leadTimeCard(it)}
     ${backtestCard(it)}
+    ${aeCard(it)}
+    ${leCard(it, runMarket(it))}
     ${caseAgainstCard(it)}
     ${planCard(it)}
     ${svCard(it, scepticSymbol(it))}

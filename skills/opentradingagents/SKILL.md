@@ -489,7 +489,8 @@ live). You may make it stricter when the user asks (`$CLI sceptic setting --mode
 it is their own step, on the dashboard page (Your profile). It never changes a backtest verdict.
 
 ```
-$CLI sceptic facts <strategy> --symbol BTCUSDT     # the facts against it, with a few reruns (never recorded)
+$CLI sceptic facts <strategy> --symbol BTCUSDT     # the facts against it, with a few reruns (never recorded),
+                                                   # among them the result when the entry comes late
 $CLI sceptic brief <strategy> --symbol BTCUSDT     # hand this to a DIFFERENT agent, session or person
 $CLI sceptic record <strategy> --symbol BTCUSDT --verdict pass|fix|reject \
      --reason "..." --next-test "..." --reviewer <name> --reviewer-model <model>
@@ -778,6 +779,67 @@ the entry gap is a cross-venue difference and is not judged. If the measured sli
 above the backtest's, it prints the exact `--slippage-bps N` flag to re-run the backtest at the
 measured rate; suggest it, do not run it on your own.
 
+When the user asks why a strategy loses, or whether its entry or its exit is the trouble, run `after-entry`
+(it measures only):
+
+```
+$CLI after-entry                             # live and paper apart: all together, then each strategy
+$CLI after-entry <name> --symbol BTCUSDT     # one strategy and market, with its entries; --live or --paper for one kind
+```
+
+It looks where the price went one candle and one day after each entry, in dollars for each $1 risked, and compares that with
+entering at any moment of the same market, side and period, so a long in a rising market is not called good. The answer is one of:
+looks like a weak entry, looks like a bad exit, entry and exit do their work, costs take what it makes, or cannot tell yet. Read
+`says` to the user as it is. Under 30 separate trades it says "cannot tell yet": do not guess for it. It reads the prices it still
+needs; `--stored` reads none.
+
+When the user asks how much depends on a quick entry, run `late-entry`:
+
+```
+$CLI late-entry <name> --symbol BTCUSDT      # the strategy's recorded test again, entered 5 and 15 minutes and one candle late
+```
+
+It compares the very same trades on time and late, with the live rules for a late entry, and says whether the result keeps most of
+it, loses about half, or is gone. `live_says` tells whether live would send an entry that late at all. The minutes need small candles of
+the same price source, which reach back some months at most, so they are often "cannot tell". It is never recorded and never counts
+as a try, so do not change a strategy to make this number better: that would be a new version, with a test of its own.
+
+## "Tell me when ..." (market alerts)
+
+When the user asks to be told when a price does something - "tell me when SPY hits $800", "let
+me know if BTC drops 5% in a day" - turn their words into one watch. A watch only watches a
+public price and tells them: it never trades and needs no strategy. Turn the plain words into a
+command:
+
+```
+$CLI market-alert add --market SPY --above 800
+$CLI market-alert add --market SPY --below 750
+$CLI market-alert add --market BTC --down 5 --window 1d     # moved down 5% over the last day
+$CLI market-alert add --market ZEPH --up 10 --window 6h --repeat --quiet 2h
+$CLI market-alert add --market NODE --above 42 --until 2027-01-31   # stops on its own after that date
+$CLI market-alert check --market SPY --above 800            # the price now and how far off it is
+$CLI market-alert list                                       # every watch, its state and what it has told
+$CLI market-alert remove <id>                                # the id comes from list
+$CLI market-alert clear                                      # drop the ones already told or ended
+```
+
+Rules to get right:
+
+- Exactly one of `--above`, `--below`, `--up`, `--down`. A move (`--up`/`--down`) needs
+  `--window` (1 hour to 7 days, e.g. `6h`, `2d`). A level is a plain price.
+- A watch tells **once** and is then done. Add `--repeat` (and `--quiet 2h`) to be told each time
+  with a quiet gap between.
+- If the condition is **already true** when you add it, the command does not add it and says so,
+  with the price; add `--confirm` only if the user still wants it (it will tell at the next look).
+- Source is a public one (default `phoenix`, which covers crypto, US stocks, ETFs, commodities and
+  FX). The Fortell source and the user's exchange key are never used here. Set `--source` only if
+  the default has no price for that market; the error names the next step (unknown market, wrong
+  side already reached, no price source).
+- A notice always shows on the dashboard (Settings, Alerts, Market alerts). To also reach the
+  user's phone, they turn an away channel's "tell me when" on there. The dashboard must be running
+  for a watch to be watched; when the computer was asleep the watch says a touch may have been
+  missed.
+
 ## "Was the log changed?"
 
 ```
@@ -822,6 +884,27 @@ say so, and ask where the user plans to trade before calling the result good.
 On a stock that trades 24/7, `costs.open_stop` is the extra loss of stops hit as the US market opens
 (up to 0.25 R each; `--open-stop-cost off` leaves it out). A run without it is not comparable with one that has it.
 Never present them as a promise.
+
+## "What if I ran these together on an account with rules?" / "Would I pass an evaluation?"
+
+A paper account plays several strategies on one shared balance under a rule set: profit target, total and
+daily loss limits, leverage caps, fees. It never sends an order. Rule set keys: `docs/paper-accounts.md`.
+
+```
+$CLI paper-account rules                                     # the rule sets found, and the folder for the user's own
+$CLI paper-account replay --rules example-evaluation --strategies <name>:ZEPHUSDT <name>:NODEUSDT --risk-pct 0.5 1 --save first-look
+$CLI paper-account start  --rules example-evaluation --strategies <name>:ZEPHUSDT --risk-pct 0.5 --name account-2
+$CLI paper-account status [account-2] [--trades]             # `stop account-2` ends it
+$CLI paper-group plan --name spring-test --rules example-evaluation     # many solo accounts, one per strategy
+$CLI paper-group start --plan FILE; $CLI paper-group refresh spring-test --loop    # the loop is a process of its own
+$CLI paper-group status spring-test [--strategy <name>]
+```
+
+- `example-evaluation` is made up. For a real account, write a YAML file with the user in the folder `rules`
+  prints, and have them check every number against that account's own rules.
+- Always pass on the caution with the number: past data flatters a strategy picked on it, the start dates
+  overlap so they are not separate tries, and some pass by luck. Give `no_edge` beside every pass share.
+- A pass, or the label "worth a closer look", switches nothing on and is not a reason to go live by itself.
 
 ## Share a result — including the ones that failed
 

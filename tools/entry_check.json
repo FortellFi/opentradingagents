@@ -1,0 +1,1019 @@
+{
+ "tries": 100,
+ "rules": {
+  "after_entry.Z_TWO": 1.96,
+  "after_entry.WORTH": 0.15,
+  "after_entry.LEAST_DAYS": 30,
+  "after_entry.LEAST_CANDLES": 200,
+  "late_entry.MOST": 0.7,
+  "late_entry.GONE": 0.25,
+  "late_entry.NOT_MOST": 0.5,
+  "late_entry.NOT_GONE": 0.4,
+  "late_entry.Z_FIRST": 1.5,
+  "late_entry.MIN_SEPARATE": 30
+ },
+ "after_entry": [
+  {
+   "market": "no edge",
+   "right_answer": "weak_entry",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 27,
+     "cannot_tell": 68,
+     "wrong": 5,
+     "answers": {
+      "both_work": 4,
+      "cannot_tell": 68,
+      "weak_entry": 27,
+      "bad_exit": 1
+     }
+    },
+    "100": {
+     "right": 50,
+     "cannot_tell": 45,
+     "wrong": 5,
+     "answers": {
+      "cannot_tell": 45,
+      "weak_entry": 50,
+      "both_work": 5
+     }
+    },
+    "300": {
+     "right": 74,
+     "cannot_tell": 21,
+     "wrong": 5,
+     "answers": {
+      "weak_entry": 74,
+      "both_work": 5,
+      "cannot_tell": 21
+     }
+    }
+   }
+  },
+  {
+   "market": "no edge, long only in a market that rises 1% a day",
+   "right_answer": "weak_entry",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 19,
+     "cannot_tell": 75,
+     "wrong": 6,
+     "answers": {
+      "cannot_tell": 75,
+      "both_work": 6,
+      "weak_entry": 19
+     }
+    },
+    "100": {
+     "right": 42,
+     "cannot_tell": 56,
+     "wrong": 2,
+     "answers": {
+      "weak_entry": 42,
+      "cannot_tell": 56,
+      "both_work": 2
+     }
+    },
+    "300": {
+     "right": 58,
+     "cannot_tell": 40,
+     "wrong": 2,
+     "answers": {
+      "cannot_tell": 40,
+      "weak_entry": 58,
+      "both_work": 2
+     }
+    }
+   }
+  },
+  {
+   "market": "no edge, six markets that share one move",
+   "right_answer": "weak_entry",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "100": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "300": {
+     "right": 38,
+     "cannot_tell": 58,
+     "wrong": 4,
+     "answers": {
+      "cannot_tell": 58,
+      "weak_entry": 38,
+      "both_work": 3,
+      "bad_exit": 1
+     }
+    }
+   }
+  },
+  {
+   "market": "the price goes $0.30 against it at once",
+   "right_answer": "weak_entry",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 83,
+     "cannot_tell": 17,
+     "wrong": 0,
+     "answers": {
+      "weak_entry": 83,
+      "cannot_tell": 17
+     }
+    },
+    "100": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "weak_entry": 100
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "weak_entry": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "nothing in the first day, $0.60 in the two after it",
+   "right_answer": "cannot_tell",
+   "by_trades": {
+    "12": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 88,
+     "cannot_tell": 0,
+     "wrong": 12,
+     "answers": {
+      "cannot_tell": 88,
+      "weak_entry": 12
+     }
+    },
+    "100": {
+     "right": 93,
+     "cannot_tell": 0,
+     "wrong": 7,
+     "answers": {
+      "cannot_tell": 93,
+      "weak_entry": 7
+     }
+    },
+    "300": {
+     "right": 96,
+     "cannot_tell": 0,
+     "wrong": 4,
+     "answers": {
+      "cannot_tell": 96,
+      "weak_entry": 4
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.25 in the first day, the exit keeps it",
+   "right_answer": "both_work",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 27,
+     "cannot_tell": 68,
+     "wrong": 5,
+     "answers": {
+      "cannot_tell": 68,
+      "both_work": 27,
+      "weak_entry": 5
+     }
+    },
+    "100": {
+     "right": 69,
+     "cannot_tell": 31,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 31,
+      "both_work": 69
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "both_work": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.50 in the first day, the exit keeps it",
+   "right_answer": "both_work",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 71,
+     "cannot_tell": 29,
+     "wrong": 0,
+     "answers": {
+      "both_work": 71,
+      "cannot_tell": 29
+     }
+    },
+    "100": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "both_work": 100
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "both_work": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.25 in the first day, the exit waits until it is lost",
+   "right_answer": "bad_exit",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 11,
+     "cannot_tell": 78,
+     "wrong": 11,
+     "answers": {
+      "cannot_tell": 78,
+      "bad_exit": 11,
+      "weak_entry": 5,
+      "both_work": 5,
+      "costs": 1
+     }
+    },
+    "100": {
+     "right": 67,
+     "cannot_tell": 27,
+     "wrong": 6,
+     "answers": {
+      "bad_exit": 67,
+      "cannot_tell": 27,
+      "both_work": 4,
+      "costs": 2
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "bad_exit": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.50 in the first day, the exit waits until it is lost",
+   "right_answer": "bad_exit",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 65,
+     "cannot_tell": 29,
+     "wrong": 6,
+     "answers": {
+      "bad_exit": 65,
+      "cannot_tell": 29,
+      "both_work": 4,
+      "costs": 2
+     }
+    },
+    "100": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "bad_exit": 100
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "bad_exit": 100
+     }
+    }
+   }
+  }
+ ],
+ "late_entry": [
+  {
+   "market": "no edge",
+   "late": "one candle",
+   "right_answer": "cannot_tell",
+   "by_trades": {
+    "12": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 98,
+     "cannot_tell": 0,
+     "wrong": 2,
+     "answers": {
+      "cannot_tell": 98,
+      "half": 2
+     }
+    },
+    "100": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "no edge",
+   "late": "15 minutes",
+   "right_answer": "cannot_tell",
+   "by_trades": {
+    "12": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 96,
+     "cannot_tell": 0,
+     "wrong": 4,
+     "answers": {
+      "keeps_most": 4,
+      "cannot_tell": 96
+     }
+    },
+    "100": {
+     "right": 99,
+     "cannot_tell": 0,
+     "wrong": 1,
+     "answers": {
+      "cannot_tell": 99,
+      "keeps_most": 1
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.40 over the first day",
+   "late": "one candle",
+   "right_answer": "keeps_most",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 32,
+     "cannot_tell": 67,
+     "wrong": 1,
+     "answers": {
+      "cannot_tell": 67,
+      "keeps_most": 32,
+      "half": 1
+     }
+    },
+    "100": {
+     "right": 80,
+     "cannot_tell": 17,
+     "wrong": 3,
+     "answers": {
+      "keeps_most": 80,
+      "half": 3,
+      "cannot_tell": 17
+     }
+    },
+    "300": {
+     "right": 99,
+     "cannot_tell": 0,
+     "wrong": 1,
+     "answers": {
+      "keeps_most": 99,
+      "half": 1
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.40 over the first day",
+   "late": "15 minutes",
+   "right_answer": "keeps_most",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 48,
+     "cannot_tell": 52,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 52,
+      "keeps_most": 48
+     }
+    },
+    "100": {
+     "right": 94,
+     "cannot_tell": 6,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 94,
+      "cannot_tell": 6
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.40 over the first three hours",
+   "late": "one candle",
+   "right_answer": "half",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 21,
+     "cannot_tell": 72,
+     "wrong": 7,
+     "answers": {
+      "cannot_tell": 72,
+      "half": 21,
+      "keeps_most": 7
+     }
+    },
+    "100": {
+     "right": 70,
+     "cannot_tell": 29,
+     "wrong": 1,
+     "answers": {
+      "cannot_tell": 29,
+      "half": 70,
+      "gone": 1
+     }
+    },
+    "300": {
+     "right": 99,
+     "cannot_tell": 1,
+     "wrong": 0,
+     "answers": {
+      "half": 99,
+      "cannot_tell": 1
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.40 over the first three hours",
+   "late": "15 minutes",
+   "right_answer": "keeps_most",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 46,
+     "cannot_tell": 52,
+     "wrong": 2,
+     "answers": {
+      "keeps_most": 46,
+      "cannot_tell": 52,
+      "half": 2
+     }
+    },
+    "100": {
+     "right": 87,
+     "cannot_tell": 13,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 13,
+      "keeps_most": 87
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.40 in the first hour",
+   "late": "one candle",
+   "right_answer": "gone",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 47,
+     "cannot_tell": 51,
+     "wrong": 2,
+     "answers": {
+      "gone": 47,
+      "cannot_tell": 51,
+      "half": 2
+     }
+    },
+    "100": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "gone": 100
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "gone": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.40 in the first ten minutes",
+   "late": "one candle",
+   "right_answer": "gone",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 43,
+     "cannot_tell": 54,
+     "wrong": 3,
+     "answers": {
+      "gone": 43,
+      "cannot_tell": 54,
+      "half": 3
+     }
+    },
+    "100": {
+     "right": 98,
+     "cannot_tell": 1,
+     "wrong": 1,
+     "answers": {
+      "gone": 98,
+      "half": 1,
+      "cannot_tell": 1
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "gone": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.40 in the first ten minutes",
+   "late": "15 minutes",
+   "right_answer": "gone",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 52,
+     "cannot_tell": 45,
+     "wrong": 3,
+     "answers": {
+      "gone": 52,
+      "cannot_tell": 45,
+      "half": 3
+     }
+    },
+    "100": {
+     "right": 99,
+     "cannot_tell": 1,
+     "wrong": 0,
+     "answers": {
+      "gone": 99,
+      "cannot_tell": 1
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "gone": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.60 over the first day",
+   "late": "one candle",
+   "right_answer": "keeps_most",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 56,
+     "cannot_tell": 40,
+     "wrong": 4,
+     "answers": {
+      "cannot_tell": 40,
+      "keeps_most": 56,
+      "half": 4
+     }
+    },
+    "100": {
+     "right": 99,
+     "cannot_tell": 0,
+     "wrong": 1,
+     "answers": {
+      "keeps_most": 99,
+      "half": 1
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.60 over the first day",
+   "late": "15 minutes",
+   "right_answer": "keeps_most",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 75,
+     "cannot_tell": 25,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 75,
+      "cannot_tell": 25
+     }
+    },
+    "100": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 100
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.60 over the first three hours",
+   "late": "one candle",
+   "right_answer": "half",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 60,
+     "cannot_tell": 35,
+     "wrong": 5,
+     "answers": {
+      "half": 60,
+      "cannot_tell": 35,
+      "keeps_most": 4,
+      "gone": 1
+     }
+    },
+    "100": {
+     "right": 97,
+     "cannot_tell": 2,
+     "wrong": 1,
+     "answers": {
+      "half": 97,
+      "cannot_tell": 2,
+      "keeps_most": 1
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "half": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.60 over the first three hours",
+   "late": "15 minutes",
+   "right_answer": "keeps_most",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 85,
+     "cannot_tell": 15,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 85,
+      "cannot_tell": 15
+     }
+    },
+    "100": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 100
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "keeps_most": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.60 in the first ten minutes",
+   "late": "one candle",
+   "right_answer": "gone",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 95,
+     "cannot_tell": 5,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 5,
+      "gone": 95
+     }
+    },
+    "100": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "gone": 100
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "gone": 100
+     }
+    }
+   }
+  },
+  {
+   "market": "$0.60 in the first ten minutes",
+   "late": "15 minutes",
+   "right_answer": "gone",
+   "by_trades": {
+    "12": {
+     "right": 0,
+     "cannot_tell": 100,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 100
+     }
+    },
+    "30": {
+     "right": 95,
+     "cannot_tell": 5,
+     "wrong": 0,
+     "answers": {
+      "cannot_tell": 5,
+      "gone": 95
+     }
+    },
+    "100": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "gone": 100
+     }
+    },
+    "300": {
+     "right": 100,
+     "cannot_tell": 0,
+     "wrong": 0,
+     "answers": {
+      "gone": 100
+     }
+    }
+   }
+  }
+ ]
+}

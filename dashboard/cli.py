@@ -3,15 +3,16 @@ import argparse
 import calendar
 import json
 import math
+import os
 import re
 import sys
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
-               fewtrades, fingerprint, first_run, floor_odds, ideas, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
-               live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
+from . import (__version__, accounts, after_entry, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, busy, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+               fewtrades, fingerprint, first_run, floor_odds, ideas, inputs as inputs_mod, kept, late_entry, late_signal, leadtime, lessons, library, liquidation,
+               live_accounts, live_check, logchain, losing_streak, market_alerts, markets, nearby, news_sources, newsgate, odds, paper, paper_account, paper_group, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
                trader, universes, variants, versions, weights, whatif)
 from . import plain_words
@@ -1124,7 +1125,7 @@ def _sceptic_facts(s, symbol: str, args) -> dict:
     cfg = state.load_config()
     rerun, why = None, "asked for none (--no-reruns)"
     if not getattr(args, "no_reruns", False):
-        run, _ = sceptic.main_run(state.read_runs(s.name), symbol, s.markets, s.timeframe)
+        run, _ = sceptic.main_run(state.read_runs(s.name), symbol, s.timeframe)
         if run is not None:
             try:
                 rerun, why = sceptic.make_rerun(s, run, cfg)
@@ -1758,6 +1759,25 @@ def cmd_live_check(args) -> None:
         _print(out)
 
 
+def cmd_after_entry(args) -> None:
+    """Where the price went after each entry: a weak entry, or a bad exit? Live and paper apart. It reads the prices it still
+    needs first, unless --stored. It measures only."""
+    kinds = [k for k in after_entry.KINDS if getattr(args, k)] or list(after_entry.KINDS)
+    read = {} if args.stored else after_entry.refresh(cfg=state.load_config(), kinds=kinds, strategy=args.name, symbol=args.symbol, force=True)
+    out = after_entry.build(args.name, args.symbol, kinds, _account_arg(args.account or "current"))
+    if not args.name:       # every entry only for one strategy: the list over all of them is long
+        for k in kinds:
+            out[k].pop("entries")
+    notes = [read["stopped"]] if read.get("stopped") else []
+    notes += [f"Not read: {p}" for p in read.get("problems") or []]
+    _print({**out, **({"notes": notes} if notes else {})})
+
+
+def cmd_late_entry(args) -> None:
+    """The strategy's own test again with the entry late: how much of the result is left? Never recorded, never a try."""
+    _print(late_entry.for_strategy(args.name, args.symbol, max_seconds=args.max_seconds))
+
+
 def cmd_stages(args) -> None:
     """Which of the four steps every strategy is on: describe, backtest, paper, live."""
     rows = deployments.stages()
@@ -2191,7 +2211,10 @@ def cmd_trading(args) -> None:
         summ["account_scope"] = scope
     dashboard.add_market_hours(cfg, summ["positions"])
     bets = dashboard.effective_bets_for(cfg, summ["positions"]) if summ["positions"] else None
-    _print({**summ, "floors": t.floors(), "effective_bets": bets})
+    # first, and in words, when the open positions are not checked on time (busy.py)
+    late = busy.position_check(summ["checks"], t.positions())
+    _print({**({"says": late["says"]} if late["late"] else {}), **summ, "position_check": late,
+            "floors": t.floors(), "effective_bets": bets})
 
 
 def cmd_liquidation(args) -> None:
@@ -2272,6 +2295,13 @@ def _positive(text: str) -> float:
     return v
 
 
+def _count(text: str) -> int:
+    v = int(text)
+    if v < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return v
+
+
 def cmd_odds(args) -> None:
     """Report only: the chance to pass an account's rules, or to be in profit, beside no edge."""
     cfg = state.load_config()
@@ -2301,6 +2331,235 @@ def cmd_odds(args) -> None:
     room = {n: f for n, f in t.floors().items() if args.connection in (None, n)}
     _print(odds.reports(cfg, room, odds.collect(cfg, t), reader.public_snapshot(),
                         typed=typed, n_trades=args.trades, paths=args.paths))
+
+
+# ---------------------------------------------------------------- paper accounts under a rule set
+
+def _saw_results(tries, how: str) -> None:
+    """A result on past data is a try, also when it is not a saved backtest: the test plan counts it."""
+    for s, symbol in tries:
+        state.journal("test_not_saved", **state.agent_tags(), strategy=s.name, how=how,
+                      **{"try": {"strategy": s.name, "symbols": [symbol], "timeframe": s.timeframe,
+                                 "fingerprint": s.fingerprint, "code": testplan.code_id(s)}})
+
+
+def _paper_settings(args, cfg) -> dict:
+    """The part of a paper account that is not its rule set, kept with it from the start."""
+    return {"risk_pct": None, "risk_of": "start", "default_target_r": args.target_r,
+            "warmup_bars": paper_account.WARMUP_BARS, "exits": cfg["execution"].get("exits")}
+
+
+def cmd_paper_account(args) -> None:
+    """A paper account under a rule set, several strategies on it. Paper only: no order, ever."""
+    cfg = state.load_config()
+    act = args.action
+    if act == "rules":
+        found, bad = [], []
+        for x in paper_account.rule_sets():
+            if "error" in x:
+                bad.append(f"{x['name']}: {x['error']}")
+                found.append(x)
+                continue
+            found.append({"name": x["name"], "file": x["file"], **{k: v for k, v in x["rules"].items() if k != "name"}})
+        _print({"rule_sets": found, "folder": str(paper_account.RULE_DIRS[0]()),
+                "says": f"{len(found) - len(bad)} rule sets. Use one with --rules NAME. Your own YAML files go in "
+                        f"{paper_account.RULE_DIRS[0]()}." + (" Not usable: " + "; ".join(bad) if bad else "")})
+        return
+    if act == "status":
+        ids = [args.id] if args.id else [a["id"] for a in paper_account.list_accounts()]
+        damaged = [] if args.id else paper_account.damaged_accounts()
+        if not ids and not damaged:
+            _print({"accounts": [], "says": "No paper account yet. Start one with `paper-account start`."})
+            return
+        snaps = []
+        for i in ids:
+            try:
+                snap = paper_account.account_status(i, refresh=not args.offline)
+            except ValueError as e:      # one account that cannot be read does not hide the others
+                if args.id:
+                    raise
+                snaps.append({"id": i, "error": str(e), "says": f"{i} could not be read: {e}."})
+                continue
+            snap.pop("events", None)
+            if not args.trades:
+                snap.pop("trade_list", None)
+                snap.pop("curve", None)
+            snaps.append(snap)
+        _print({"accounts": snaps, "damaged": damaged,
+                "says": " ".join([f"{s['id']}: {s['says']}" for s in snaps]
+                                 + [f"The file of {d} is damaged." for d in damaged])})
+        return
+    if act == "stop":
+        if not args.id:
+            raise ValueError("say which paper account to stop: paper-account stop ID")
+        acc = paper_account.stop_account(args.id)
+        snap = paper_account.account_status(acc["id"], refresh=not args.offline)
+        for k in ("events", "trade_list", "curve"):
+            snap.pop(k, None)
+        _print({"account": snap, "says": snap["says"]})
+        return
+    if not args.strategies:
+        raise ValueError("give the strategies as --strategies NAME:SYMBOL ...")
+    rule_sets = [paper_account.load_rules(n) for n in (args.rules or [])]
+    if not rule_sets:
+        raise ValueError("give a rule set with --rules NAME (see `paper-account rules`) or a YAML file")
+    settings = {**_paper_settings(args, cfg), "risk_of": args.risk_of, "max_positions": args.max_positions}
+    if act == "start":
+        if len(rule_sets) != 1 or len(args.risk_pct) != 1 or len(args.fee_bps or [None]) != 1:
+            raise ValueError("a forward account has one rule set, one --risk-pct and at most one --fee-bps")
+        rules = rule_sets[0]
+        if args.fee_bps:
+            rules = paper_account.with_costs(rules, fee_bps=args.fee_bps[0])
+        acc = paper_account.start_account(args.strategies, rules, {**settings, "risk_pct": args.risk_pct[0]},
+                                          name=args.name)
+        _print({"account": {k: acc[k] for k in ("id", "start_ts", "legs", "settings")},
+                "rules": rules["name"], "start": paper_account._date(acc["start_ts"]),
+                "says": f"Paper account {acc['id']} starts at the next bar open. It sends no order. Read it with "
+                        f"`paper-account status {acc['id']}`; an open dashboard keeps it fresh."})
+        return
+    # replay
+    if args.save:
+        paper_account.replay_path(args.save)      # a name that cannot be used is said before the work
+    split = paper_account.day_ms(args.split) if args.split else None
+    specs = []
+    for text in args.strategies:
+        n, sym, fp = paper_account.parse_leg(text)
+        specs.append({"strategy": n, "symbol": sym, "fingerprint": paper_account.pin_for(n, sym, fp)})
+    if len({r["price_source"] for r in rule_sets}) > 1:
+        raise ValueError("these rule sets read prices from different sources: replay them one at a time")
+    # funding is read when any of the rule sets charges it; one that does not is not charged
+    legs, notes = paper_account.build_legs(specs, {**rule_sets[0], "funding": any(r["funding"] for r in rule_sets)},
+                                           refresh=not args.offline, exits_default=settings["exits"],
+                                           with_funding=not args.no_funding)
+    rep = paper_account.run_replays(legs, rule_sets, args.risk_pct, args.fee_bps or [None], settings,
+                                    every_days=args.every, split_ts=split)
+    rep["notes"] = notes
+    _saw_results([(leg.s, leg.symbol) for leg in legs], "paper-account replay")
+    if args.save:
+        paper_account.save_replay(args.save, rep)
+    if not args.runs:
+        for res in rep["results"]:
+            res.pop("runs", None)
+    rep["table"] = paper_account.table(rep)
+    rep["says"] = (f"{len(rep['results'])} replays of {len(legs)} strategies, paper only. Past data flatters a strategy "
+                   f"that was picked on it, the start dates overlap so they are not independent tries, and some pass "
+                   f"by luck. " + " ".join(x["says"] for x in rep["results"][:1]))
+    _print(rep)
+
+
+def cmd_paper_group(args) -> None:
+    """Many solo paper accounts under one rule set. Paper only: no order, ever."""
+    pg = paper_group
+    cfg = state.load_config()
+    act = args.action
+    if act == "plan":
+        if not args.name:
+            raise ValueError("give the group a name with --name")
+        if not args.rules:
+            raise ValueError("give a rule set with --rules NAME (see `paper-account rules`) or a YAML file")
+        rules = paper_account.load_rules(args.rules)
+        if args.fee_bps is not None:
+            rules = paper_account.with_costs(rules, fee_bps=args.fee_bps)
+        src = rules["price_source"]
+        if src != "hyperliquid" and not args.snapshot:
+            raise ValueError(f"a paper group picks its markets on Hyperliquid, and this rule set reads prices from "
+                             f"{src}: set price_source: hyperliquid, or give your own market list with --snapshot")
+        settings = {**_paper_settings(args, cfg), "risk_pct": args.risk_pct, "max_positions": 1}
+        snap = json.loads(Path(args.snapshot).read_text()) if args.snapshot else pg.fetch_snapshot()
+        runs = pg.read_runs(Path(args.runs) if args.runs else state.home() / state.RUNS)
+        folders = [Path(f).expanduser() for f in (args.sources or [str(d) for d in spec.strategies_dirs()])]
+        must = [paper_account.parse_leg(text)[:2] for text in args.include or []]
+        now = int(time.time() * 1000)
+
+        def history_for(sym, tf):
+            return len(pg.series(src, sym, tf, now, refresh=not args.offline)[0])
+        plan = pg.make_plan(args.name, folders, rules, settings, snap, runs, args.markets_per_strategy, must,
+                            args.tried_extra, history_for)
+        if args.pace_days:
+            paces = pg.pace(plan, days=args.pace_days, now_ms=now)
+            for pr in plan["pairs"]:
+                pr["pace"] = paces.get(pr["id"])
+            plan["timing"] = {**pg.timing(plan, paces), "from": f"the last {args.pace_days} days of cached bars "
+                                                                f"(past data, a guide to timing only)"}
+        out = Path(args.out) if args.out else pg._dir() / "plans" / f"{paper_account._safe(args.name)}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(plan, indent=1, sort_keys=True))
+        _print({"plan": str(out), "pairs": len(plan["pairs"]),
+                "strategies": len({p["strategy"] for p in plan["pairs"]}),
+                "markets": len({p["symbol"] for p in plan["pairs"]}),
+                "left_out": plan["selection"]["left_out"], "timing": plan.get("timing"),
+                "says": f"{len(plan['pairs'])} accounts planned, {len(plan['selection']['left_out'])} strategies left "
+                        f"out with the reason. Nothing is started yet. Start it with "
+                        f"`paper-group start --plan {out}`."})
+        return
+    if act == "start":
+        if not args.plan:
+            raise ValueError("give the plan: paper-group start --plan FILE")
+        plan = json.loads(Path(args.plan).read_text())
+        st = None
+        if args.past_days:
+            st = (int(time.time() * 1000) // pg.DAY_MS - int(args.past_days)) * pg.DAY_MS
+        g = pg.start(plan, name=args.name, start_ts=st, past=bool(args.past_days))
+        if args.past_days:   # results on past data are tests of these strategies, not a forward record
+            _saw_results([(paper_account.load_pinned(p["strategy"], p["fingerprint"]), p["symbol"]) for p in g["pairs"]],
+                         "paper-group on past days")
+        _print({"group": g["id"], "start": paper_account._date(g["start_ts"]), "pairs": len(g["pairs"]),
+                "left_at_start": g["left_at_start"], "label": g["label"],
+                "says": f"Paper group {g['id']} is saved, {len(g['pairs'])} accounts. It sends no order. Keep it fresh "
+                        f"with `paper-group refresh {g['id']} --loop`, in a process of its own: the dashboard only "
+                        f"reads it."})
+        return
+    if act == "list":
+        ids = pg.list_groups()
+        _print({"groups": ids, "summaries": pg.summaries(),
+                "says": f"{len(ids)} paper groups: {', '.join(ids)}." if ids else
+                        "No paper group yet. Plan one with `paper-group plan --name NAME --rules RULES`."})
+        return
+    if not args.id:
+        raise ValueError(f"say which group: paper-group {act} ID (see `paper-group list`)")
+    if act == "stop":
+        g = pg.stop(args.id)
+        _print({"group": g["id"], "stopped_at": g["stopped_at"],
+                "says": f"Paper group {g['id']} is stopped. Its last refresh stays readable."})
+        return
+    if act == "status":
+        pg.read_group(args.id)      # a wrong name says so
+        body = pg.page({"group": args.id, "per_page": str(args.top), "sort": args.sort,
+                        **({"view": "strategy", "strategy": args.strategy} if args.strategy else {})})
+        if "error" in body:
+            raise ValueError(body["error"])
+        body["says"] = (body.get("summary") or {}).get("says") or \
+            f"{args.strategy}: {(body.get('strategy') or {}).get('label') or 'no label'}. " \
+            f"{(body.get('strategy') or {}).get('label_why') or ''}".strip()
+        _print(body)
+        return
+    # refresh: its own low-priority process, one at a time, only what is new
+    if not args.no_nice:
+        try:
+            os.nice(pg.NICE)
+        except (AttributeError, OSError):
+            pass
+    while True:
+        try:
+            out = pg.refresh(args.id, fetch_prices=not args.offline, force=args.force)
+            msg = {"refresh": out["summary"]["refresh"], "says": out["summary"]["says"]}
+        except pg.Busy as e:
+            msg = {"skipped": str(e), "says": f"Skipped: {e}."}
+        except (OSError, ValueError) as e:
+            if not args.loop:
+                raise
+            msg = {"error": str(e), "says": f"This refresh failed ({e}); the next one is after the next candle close."}
+        if not args.loop:
+            _print(msg)
+            return
+        print(json.dumps(msg, default=str), flush=True)
+        g = pg.read_group(args.id)
+        if g.get("stopped_at") or not g["pairs"]:
+            return
+        now = time.time() * 1000
+        nxt = max(pg.next_close(g, int(now)), g["start_ts"])
+        time.sleep(max(30.0, (nxt - now) / 1000 + pg.AFTER_CLOSE_S))
+
 
 def cmd_streak(args) -> None:
     """How long a losing streak is normal for one strategy, and what the long end of it costs
@@ -2400,6 +2659,82 @@ def cmd_alerts(args) -> None:
     elif act == "daily":
         res = alerts.set_daily(name)
     _print(res)
+
+
+def _until_epoch(text: str) -> int:
+    """An end date for a watch: a plain epoch second, or YYYY-MM-DD (this computer's local
+    midnight at the end of that day)."""
+    s = str(text).strip()
+    if re.fullmatch(r"\d{10,}", s):
+        return int(s)
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if not m:
+        raise ValueError("the end date is YYYY-MM-DD, for example 2027-01-15")
+    y, mo, da = (int(x) for x in m.groups())
+    return int(time.mktime((y, mo, da, 23, 59, 59, 0, 0, -1)))
+
+
+def cmd_market_alert(args) -> None:
+    """Tell me when: a plain-word price watch that never trades (dashboard/market_alerts.py).
+
+    The agent turns the user's words into one of these. Examples:
+      market-alert add --market SPY --above 800
+      market-alert add --market BTC --down 5 --window 1d
+      market-alert add --market ZEPH --up 10 --window 6h --repeat --quiet 2h
+      market-alert check --market SPY --above 800
+      market-alert list
+      market-alert remove <id>
+    """
+    act = args.action
+    try:
+        if act == "list":
+            _print(market_alerts.status())
+            return
+        if act == "clear":
+            _print(market_alerts.clear_done())
+            return
+        if act == "remove":
+            if not args.id:
+                _print({"error": "give the watch id: market-alert remove ID (see list)"})
+                sys.exit(2)
+            _print(market_alerts.remove(args.id))
+            return
+        # add and check build the same body from the flags
+        body: Dict = {"market": args.market, "source": args.source}
+        picked = [(k, v) for k, v in (("above", args.above), ("below", args.below),
+                                      ("up", args.up), ("down", args.down)) if v is not None]
+        if len(picked) != 1:
+            _print({"error": "choose exactly one of --above, --below, --up or --down"})
+            sys.exit(2)
+        kind, value = picked[0]
+        body["kind"] = kind
+        if kind in ("above", "below"):
+            body["level"] = value
+        else:
+            body["percent"] = value
+            if not args.window:
+                _print({"error": "a move watch needs --window, e.g. --window 1d (1 hour to 7 days)"})
+                sys.exit(2)
+            body["window"] = args.window
+        if args.repeat:
+            body["repeat"] = True
+            if args.quiet:
+                body["quiet"] = args.quiet
+        if args.until:
+            body["until"] = _until_epoch(args.until)
+        if act == "check":
+            _print(market_alerts.check_now(body))
+            return
+        # act == "add"
+        res = market_alerts.add(body, confirm_true=bool(args.confirm))
+        _print(res)
+        return
+    except market_alerts.AlertError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    except ValueError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
 
 
 def cmd_kill(args) -> None:
@@ -3098,6 +3433,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--symbol", help="only this market")
     sp.add_argument("--connection", help="only this connection")
 
+    sp = add("after-entry", cmd_after_entry, "where the price went one candle and one day after each entry: a weak entry or a bad exit? "
+                                             "Live and paper apart; it measures only")
+    sp.add_argument("name", nargs="?", help="only this strategy; omit for all together and each one")
+    sp.add_argument("--symbol", help="only this market")
+    sp.add_argument("--live", action="store_true", help="only live trades")
+    sp.add_argument("--paper", action="store_true", help="only paper trades")
+    sp.add_argument("--account", help="for live trades: current (default), all, an account key (a1) or label")
+    sp.add_argument("--stored", action="store_true", help="only what is stored already, without reading prices")
+    sp = add("late-entry", cmd_late_entry, "a strategy's test again with the entry 5 and 15 minutes or one candle late: how much of the "
+                                           "result is left? Never recorded and never counted as a try")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--max-seconds", dest="max_seconds", type=float, default=late_entry.MAX_SECONDS,
+                    help=f"time for the reruns (default {late_entry.MAX_SECONDS:g})")
+
     add("next", cmd_next, "where you are on the one path and the next thing to do")
 
     sp = add("rules", cmd_rules, "show the pass rules a backtest must clear, or set them")
@@ -3186,6 +3536,69 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"how many futures to play (default {floor_odds.PATHS})")
 
 
+    sp = add("paper-account", cmd_paper_account,
+             "several strategies on one paper account under a rule set (profit target, loss limits, leverage, "
+             "fees): replay it over past start dates, or run it forward. Never sends an order")
+    sp.add_argument("action", choices=["rules", "replay", "start", "status", "stop"])
+    sp.add_argument("id", nargs="?", help="the paper account, for status and stop")
+    sp.add_argument("--rules", nargs="+", help="a rule set by name (see `paper-account rules`) or a YAML file "
+                                               "(replay takes several)")
+    sp.add_argument("--strategies", nargs="+", metavar="NAME:SYMBOL",
+                    help="strategy and market, e.g. sample-trend:ZEPHUSDT; add @VERSION to pin one")
+    sp.add_argument("--risk-pct", dest="risk_pct", type=_positive, nargs="+", default=[1.0],
+                    help="risk per trade, %% of the start balance (replay takes several; default 1)")
+    sp.add_argument("--risk-of", dest="risk_of", choices=["start", "balance"], default="start",
+                    help="risk per trade as a share of the start balance (default) or of the balance now")
+    sp.add_argument("--fee-bps", dest="fee_bps", type=float, nargs="+",
+                    help="fee per fill in bps on every market, instead of the rule set's (replay takes several)")
+    sp.add_argument("--max-positions", dest="max_positions", type=_count, default=6,
+                    help="most positions open at once (default 6)")
+    sp.add_argument("--target-r", dest="target_r", type=_positive,
+                    help="take-profit in R for signals that give no target (default: none)")
+    sp.add_argument("--every", type=_positive, default=7.0, help="replay: days between two start dates (default 7)")
+    sp.add_argument("--split", help="replay: also report starts before and after this date, YYYY-MM-DD")
+    sp.add_argument("--save", help="replay: save the result under this name, for the page")
+    sp.add_argument("--name", help="start: a name for the account instead of a random id")
+    sp.add_argument("--offline", action="store_true", help="read only prices already cached")
+    sp.add_argument("--no-funding", dest="no_funding", action="store_true", help="replay: leave funding out")
+    sp.add_argument("--runs", action="store_true", help="replay: print every run, not only the summary")
+    sp.add_argument("--trades", action="store_true", help="status: print every trade and the equity curve")
+
+    sp = add("paper-group", cmd_paper_group,
+             "a large forward test: many solo paper accounts under one rule set, with a promotion rule fixed at the "
+             "start and a count of how many would pass by luck. Never sends an order")
+    sp.add_argument("action", choices=["plan", "start", "refresh", "status", "stop", "list"])
+    sp.add_argument("id", nargs="?", help="the group, for refresh, status and stop")
+    sp.add_argument("--name", help="plan: the group name; start: another name than the plan's")
+    sp.add_argument("--sources", nargs="+", metavar="DIR", help="plan: strategy folders, in order (default: "
+                    "the usual strategy folders)")
+    sp.add_argument("--runs", help="plan: the saved backtests file (default: runs.jsonl in the data folder)")
+    sp.add_argument("--rules", help="plan: a rule set by name (see `paper-account rules`) or a YAML file")
+    sp.add_argument("--fee-bps", dest="fee_bps", type=float, help="plan: fee per fill instead of the rule set's")
+    sp.add_argument("--risk-pct", dest="risk_pct", type=_positive, default=1.0,
+                    help="plan: risk per trade, %% of the start balance (default 1)")
+    sp.add_argument("--target-r", dest="target_r", type=_positive,
+                    help="plan: take-profit in R for signals that give no target (default: none)")
+    sp.add_argument("--markets-per-strategy", dest="markets_per_strategy", type=_count, default=1,
+                    help="plan: markets per strategy (default 1; more adds markets of the same asset class)")
+    sp.add_argument("--include", nargs="+", metavar="NAME:SYMBOL", help="plan: pairs that are always in")
+    sp.add_argument("--tried-extra", dest="tried_extra", type=int, default=0,
+                    help="plan: strategies tried elsewhere, counted in the promotion test")
+    sp.add_argument("--snapshot", help="plan: a saved market and volume list instead of reading it now")
+    sp.add_argument("--pace-days", dest="pace_days", type=int, default=60,
+                    help="plan: days of past bars to estimate trades per week (0: skip)")
+    sp.add_argument("--out", help="plan: where to write the plan (default: the groups folder)")
+    sp.add_argument("--plan", help="start: the plan file")
+    sp.add_argument("--past-days", dest="past_days", type=_count,
+                    help="start: a check on past data, started this many days ago (labelled so)")
+    sp.add_argument("--loop", action="store_true", help="refresh: keep going, after each candle close")
+    sp.add_argument("--no-nice", dest="no_nice", action="store_true", help="refresh: keep the normal priority")
+    sp.add_argument("--force", action="store_true", help="refresh: play every account again")
+    sp.add_argument("--offline", action="store_true", help="read only prices already cached")
+    sp.add_argument("--strategy", help="status: one strategy in full, with its trades")
+    sp.add_argument("--top", type=_count, default=20, help="status: rows to print")
+    sp.add_argument("--sort", default="mean_r", choices=paper_group.SORTS, help="status: sort the rows by this field")
+
     sp = add("streak", cmd_streak,
              "how long a losing streak is normal for a strategy, and what it costs (report-only)")
     sp.add_argument("name")
@@ -3201,6 +3614,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("name", nargs="?", help="the channel's name (for daily: the time, HH:MM local)")
     sp.add_argument("--set", metavar="LEVELS",
                     help="for levels: the ones to keep on, e.g. urgent,decisions (or none)")
+    sp = add("market-alert", cmd_market_alert,
+             "tell me when: a plain-word price watch that never trades (add, list, remove, check, clear)")
+    sp.add_argument("action", nargs="?", default="list",
+                    choices=("list", "add", "remove", "check", "clear"))
+    sp.add_argument("id", nargs="?", help="the watch id, for remove")
+    sp.add_argument("--market", metavar="SYMBOL", help="the market, e.g. SPY or BTC")
+    sp.add_argument("--source", help="the public candle source (default phoenix); never Fortell")
+    sp.add_argument("--above", type=float, metavar="PRICE", help="tell me at or above this price")
+    sp.add_argument("--below", type=float, metavar="PRICE", help="tell me at or below this price")
+    sp.add_argument("--up", type=float, metavar="PCT", help="tell me when it moves up this percent")
+    sp.add_argument("--down", type=float, metavar="PCT", help="tell me when it moves down this percent")
+    sp.add_argument("--window", metavar="DURATION", help="for a move: the time, e.g. 6h or 2d (1 hour to 7 days)")
+    sp.add_argument("--repeat", action="store_true", help="tell each time, not once")
+    sp.add_argument("--quiet", metavar="DURATION", help="for repeat: the quiet period between, e.g. 2h")
+    sp.add_argument("--until", metavar="DATE", help="end date, YYYY-MM-DD, after which it stops on its own")
+    sp.add_argument("--confirm", action="store_true", help="add even if the condition is already true now")
     sp = add("stop-entries", cmd_stop_entries,
              "stop opening NEW positions; everything open keeps its stop, target and exits "
              "(allowing them again is the user's step in the dashboard)")
