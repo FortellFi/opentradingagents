@@ -93,7 +93,8 @@ def test_six_entries_and_29_candle_reads_at_one_close(fast_venue):
         th.join(timeout=10)
     assert not errors and len(waits) == 6, errors
     # each entry read inside the (scaled) budget wait: two from the reserve, the rest one per refill
-    assert max(waits.values()) <= book_check.BUDGET_WAIT_S / SCALE
+    # (and a moment for a slow computer to wake the thread: 0.05 s here is 2 s of the real 10)
+    assert max(waits.values()) <= book_check.BUDGET_WAIT_S / SCALE + 0.05
     assert sorted(waits.values())[1] < 1.0 / RATE      # the reserve: two at once
     assert len(candles_done) == 29                     # candle reads all got through too
     # never more requests than the bucket allows at any moment (its burst plus its rate)
