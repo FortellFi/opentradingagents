@@ -2065,15 +2065,21 @@ class Trader:
             if _finite(qty) and qty > 0:
                 rec["qty"] = float(qty)
             self._save_positions(p)
+        fault = None
         try:
-            protected = self.adapter(pos["connection"]).protection_active(pos["symbol"])
+            ad = self.adapter(pos["connection"])
+            protected = ad.protection_active(pos["symbol"])
+            fault = ad.stop_fault(pos["symbol"], rec) if protected else None
         except Exception:  # noqa: BLE001 - only a hint for the message below
             protected = None
+        if fault:   # a stop that does not protect it is no stop
+            protected = False
         self.publish("trade", _journal(
             "open_confirmed", connection=pos["connection"], strategy=pos["strategy"], symbol=pos["symbol"],
             side=rec["side"], qty=rec["qty"], entry=rec["entry"], signal=pos.get("signal"), stop_seen=protected,
             message=f"The {rec['side']} {pos['symbol']} whose fill was unknown is open at the venue."
-                    + (" No stop-loss of it was found there: check it on the venue." if protected is False else "")))
+                    + (f" The stop-loss there is not the one that was set: {fault}. Check it on the venue." if fault else
+                       " No stop-loss of it was found there: check it on the venue." if protected is False else "")))
         return rec
 
     def _drop_provisional(self, key: str, pos: Dict, why: str) -> Optional[Dict]:

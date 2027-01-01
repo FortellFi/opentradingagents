@@ -786,6 +786,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **A stop-loss at Fortell that is not the one that was set is no longer taken for it.** After an entry any stop on the market
+  counted. Now its trigger, its side and the size it covers are compared, out of the same account read. One that triggers
+  further away, would not close this side or covers only a part is said like a missing stop. A closer stop is fine, and
+  what Fortell leaves empty is never held against it.
 - **A strategy set to Off still leaves its open trade when it turns to the other side.** Only a plain exit got through
   before, so a reversal left the trade open. The same for a reversal that comes too late to open a new trade. It closes
   the trade and opens nothing.

@@ -494,6 +494,14 @@ class BaseAdapter:
         read is here now; the engine then uses the stricter of the figures it has."""
         return None
 
+    def stop_fault(self, symbol: str, own: Dict) -> Optional[str]:
+        """Why the stop-loss listed on the market does not protect ``own`` (the engine's record: side,
+        entry, stop, initial_stop, qty), in words, or None: it does, none is listed, or the venue does
+        not say enough to tell. Only what the venue states plainly counts, a stop closer than meant is
+        no fault, and the venue's rounding is allowed for. Out of the account read already made, NEVER
+        another venue call. None (the default): not compared."""
+        return None
+
     def protection_active(self, symbol: str) -> Optional[bool]:
         """Whether a stop or target order of ours is still active at the venue for ``symbol``.
 
