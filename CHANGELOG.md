@@ -256,6 +256,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   venue's minimum is refused, never rounded up. With strategy weights on, the weight applies first and
   this on what it left; `bigger` never lifts a trade over its weight. Your agent may make it stricter;
   anything that risks more is your step on the page. Off adds nothing to an order and reads nothing.
+- **More data a strategy can read beside price**, from five outside sources, each with its own switch
+  under Data and off by default. `inputs:` in strategy.md takes `insider_buy_usd` and `insider_buyers`
+  (SEC Form 4), `fund_holders`, `fund_holders_chg` and `fund_shares_chg_pct` (SEC Form 13F),
+  `spec_net_pct` and `spec_net_pct_rank` (CFTC Commitments of Traders), `news_tone` and `news_tone_z`
+  (GDELT, with `news_phrase:`) and `crypto_mood` (the Fear and Greed Index by alternative.me). Every
+  value carries the moment it was published, not the date it is about, so a backtest never sees it
+  early; an unknown value opens no new position, while exits and stops still work. A CFTC report waits
+  for the day it was really released: a federal holiday between its date and the usual release day delays
+  it (after Thanksgiving it is the Monday). Commands:
+  `insiders`, `positioning`, `funds` (`--build` downloads the SEC's quarterly data sets after stating
+  the size) and `mood`. The Data page gets the five cards and three tools under them. The SEC sources
+  share the one contact given for SEC EDGAR. Strategies without these inputs run as before.
 - Stocks that trade around the clock (`sessions.py`, `docs/stock-hours.md`). A price source may state
   the hours of the real market behind a symbol (`calendar(symbol)`: Phoenix, Fortell and trade.xyz do;
   US holidays and early closes from 2025 to 2029). (1) The optional input `market_open` and

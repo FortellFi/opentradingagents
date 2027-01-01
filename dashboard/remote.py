@@ -213,6 +213,10 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/chat/perm": "never",
     "/api/chat/decide": "never",
     "/api/size-rule": "never",    # the size of a new trade: set on this computer's own page
+    "/api/insiders": "never",      # these four read outside too, or build from what they read
+    "/api/positioning": "never",
+    "/api/funds": "never",
+    "/api/mood": "never",
     "/api/weights": "never",      # the size of a new trade: set on this computer's own page
 }
 
@@ -272,6 +276,8 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/whatif-size": "view",    # a report: pool sizes and loss-limit chance at two risk sizes, local only
     "/api/test-plan": "view",      # the setting, local files only
     "/api/size-rule": "view",     # the setting, and each account's last read loss: no venue call
+    "/api/funds": "view",         # what is built here, never a request outside
+    "/api/mood": "view",          # what is stored here, never a request outside
     "/api/weights": "view",       # the setting and each strategy's weight, local files only
     "/api/streak": "view",         # a report: how long a losing streak is normal
     "/api/news-checks": "view",

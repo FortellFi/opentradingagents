@@ -16,7 +16,7 @@ from . import (__version__, accounts, after_entry, alerts, auto_draft, auto_idea
                random_entry, review, risk, sceptic, sessions, share, size_rule, sources, spec, state, switchoff, testplan,
                trader, universes, variants, versions, weights, whatif)
 from . import plain_words, second_build
-from .providers import sec_edgar, treasury
+from .providers import cftc, sec_13f, sec_edgar, sec_form4, treasury
 
 
 def _print(obj) -> None:
@@ -1604,6 +1604,111 @@ def cmd_screen(args) -> None:
     if not args.full:
         res = {k: v for k, v in res.items() if k not in ("measures",)}
     _print(res)
+
+
+def cmd_insiders(args) -> None:
+    """Open-market insider purchases for a US stock, in plain words: dollars bought and how many
+    distinct insiders bought over a trailing window, sales kept separate. The Insider buying source
+    must be on and have a contact (shared with SEC EDGAR; set it under Data or `sources --on`)."""
+    if not sources.is_on(sec_form4.SOURCE):
+        raise SystemExit("Insider buying is off. Switch it on: opentradingagents sources --on "
+                         "sec-insiders, then set the SEC contact with sources --on sec-edgar "
+                         "--contact you@example.com")
+    contact = sources.contact_of(sec_form4.SOURCE)
+    if not contact:
+        raise SystemExit("Insider buying needs the SEC contact: opentradingagents sources --on "
+                         "sec-edgar --contact you@example.com")
+    _print(sec_form4.insider_summary(args.symbol, contact, args.days, cli=True))
+
+
+def cmd_positioning(args) -> None:
+    """How one-sided the large speculators are in a commodity, from the weekly CFTC report: net
+    position as a percent of open interest and its place in the trailing three-year range. The
+    Big traders' positions source must be on (`sources --on cftc`)."""
+    if not sources.is_on(cftc.SOURCE):
+        raise SystemExit("Big traders' positions (CFTC) is off. Switch it on: opentradingagents sources --on cftc")
+    _print(cftc.positioning_summary(args.symbol))
+
+
+#: A build that would download more than this (in MB) needs --yes, after the size is shown.
+FUNDS_ASK_MB = 250.0
+
+
+def cmd_funds(args) -> None:
+    """Big fund holdings of a US stock from the SEC's quarterly 13F data sets: how many managers
+    held it, the change from the quarter before, the biggest buyers and sellers when kept, the
+    as-of quarter, when it became known and how old it is. Reading is local; only --build
+    downloads (Big fund holdings on, with the SEC contact)."""
+    sym = sec_edgar.normalize_symbol(args.symbol)
+    if args.cusip:
+        sec_13f.set_manual_cusip(sym, args.cusip)
+    if not (args.build or args.map):
+        out = sec_13f.summary(sym)
+        if not sources.is_on(sec_13f.SOURCE):
+            out["source_on"] = False
+            out["source_says"] = ("Big fund holdings is off, so strategies read nothing from it. "
+                                  "Switch it on: opentradingagents sources --on sec-13f")
+        _print(out)
+        return
+    if not sources.is_on(sec_13f.SOURCE):
+        raise SystemExit("Big fund holdings is off. Switch it on: opentradingagents sources --on sec-13f, "
+                         "then set the SEC contact with sources --on sec-edgar --contact you@example.com")
+    contact = sources.contact_of(sec_13f.SOURCE)
+    if not contact:
+        raise SystemExit("Big fund holdings needs the SEC contact: opentradingagents sources --on "
+                         "sec-edgar --contact you@example.com")
+    m = sec_13f.load_map()
+    stale = not m.get("built_at") or time.time() - m["built_at"] > 14 * 86400
+    mapped = None
+    if args.map or stale:
+        mapped = sec_13f.build_map(contact)
+    if args.map and not args.build:
+        _print({"map": mapped, "mapping": sec_13f.cusips_for(sym),
+                "says": f"CUSIP map built from {len(mapped['files'])} fails-to-deliver file(s): "
+                        f"{mapped['tickers']} tickers, {mapped['conflicts']} set aside as conflicts."})
+        return
+    quarters = max(1, min(args.quarters, sec_13f.MAX_QUARTERS))
+    windows = sec_13f.list_windows(contact)
+    p = sec_13f.plan_for(sym, quarters, windows)
+    if (quarters > sec_13f.DEFAULT_QUARTERS or p["download_mb"] > FUNDS_ASK_MB) and not args.yes:
+        _print({"plan": p, "needs_yes": True,
+                "says": p["says"] + f" Run again with --yes to go ahead (free disk now: "
+                        f"{polite_free_gb():.1f} GB)."})
+        return
+    mapping = sec_13f.cusips_for(sym)
+    focus = {sym: set(mapping["cusips"])} if mapping["cusips"] else {}
+    res = sec_13f.build(contact, quarters, focus=focus, windows=windows, rebuild_focus=bool(focus))
+    out = sec_13f.summary(sym)
+    out["build"] = {"built": res["built"], "failed": res["failed"], "plan": p}
+    if res["failed"]:
+        out["says"] = f"{sec_13f.failed_says(res)} {out['says']}"
+    if mapped:
+        out["build"]["map"] = mapped
+    _print(out)
+
+
+def polite_free_gb() -> float:
+    from .providers import polite
+    return polite.free_bytes(state.home()) / 1e9
+
+
+def cmd_mood(args) -> None:
+    """News mood for a market (GDELT, with the exact words you give) and the crypto market's Fear
+    and Greed number (alternative.me). Reads each source once when it is on; --cached only shows
+    what is stored."""
+    from . import mood
+    if args.save and not (args.symbol and args.phrase):
+        raise SystemExit('--save needs a market and --phrase, e.g. mood AAPL --phrase "Apple Inc" --save')
+    if args.forget:
+        if not args.symbol:
+            raise SystemExit("--forget needs a market, e.g. mood AAPL --forget")
+        inputs_mod.save_phrase(args.symbol, None)
+    if args.save:
+        inputs_mod.save_phrase(args.symbol, args.phrase)
+    out = mood.read(args.symbol, args.phrase, fetch=not args.cached)
+    if args.save:
+        out["saved_phrase"] = args.phrase
+    _print(out)
 
 
 def cmd_rates(args) -> None:
@@ -3220,7 +3325,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("list", cmd_list, "list strategies")
     sp.add_argument("--sources", action="store_true", help="list candle sources instead")
     sp.add_argument("--inputs", action="store_true",
-                    help="which sources have funding and open interest, and how far back")
+                    help="the inputs a strategy can read beside price, and which sources have them")
     sp.add_argument("--universes", action="store_true",
                     help="list the named lists of markets for a pooled backtest instead")
     sp = add("show", cmd_show, "show one strategy")
@@ -3626,6 +3731,37 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--presets", action="store_true", help="show the presets, the measures and the warnings")
     sp.add_argument("--last", action="store_true", help="show the last screen run here; make no request")
     sp.add_argument("--full", action="store_true", help="also print every measure's words and unit")
+
+    sp = add("insiders", cmd_insiders, "open-market insider purchases for a US stock, in plain words "
+                                       "(Insider buying must be on)")
+    sp.add_argument("symbol")
+    sp.add_argument("--days", type=int, default=90,
+                    help="trailing window in days for the dollars-bought and buyer count (default 90)")
+
+    sp = add("positioning", cmd_positioning, "large-speculator positioning for a commodity from the "
+                                             "CFTC report (Big traders' positions must be on)")
+    sp.add_argument("symbol", help="a commodity OTA knows: GOLD, SILVER, COPPER, OIL/WTI, BRENT, NATGAS")
+
+    sp = add("funds", cmd_funds, "big fund holdings of a US stock from the SEC's quarterly 13F data "
+                                 "(reads what is built here; --build downloads, Big fund holdings on)")
+    sp.add_argument("symbol", help="a US stock or ETF ticker, e.g. AAPL")
+    sp.add_argument("--build", action="store_true",
+                    help="download and read the newest data sets (about 75 to 105 MB each, deleted at once)")
+    sp.add_argument("--quarters", type=int, default=sec_13f.DEFAULT_QUARTERS,
+                    help=f"how many quarters to build (default {sec_13f.DEFAULT_QUARTERS}, at most "
+                         f"{sec_13f.MAX_QUARTERS}; more than the default needs --yes after the size is shown)")
+    sp.add_argument("--yes", action="store_true", help="go ahead with a download larger than the default")
+    sp.add_argument("--map", action="store_true",
+                    help="(re)build the CUSIP to ticker map from the SEC fails-to-deliver files")
+    sp.add_argument("--cusip", help="the stock's 9-character CUSIP, if you know it; kept and shown as yours")
+
+    sp = add("mood", cmd_mood, "news mood for a market (GDELT, with your exact search words) and the "
+                               "crypto market's Fear and Greed number (each source must be on)")
+    sp.add_argument("symbol", nargs="?", help="a market, e.g. AAPL; leave out for crypto mood only")
+    sp.add_argument("--phrase", help='the exact words to search, e.g. "Apple Inc"; never the bare ticker')
+    sp.add_argument("--save", action="store_true", help="keep --phrase as this market's search words")
+    sp.add_argument("--forget", action="store_true", help="forget this market's saved search words")
+    sp.add_argument("--cached", action="store_true", help="show what is stored; make no request")
 
     sp = add("rates", cmd_rates, "the latest US Treasury rates known now (US Treasury source must be on)")
     sp.add_argument("--days", type=int, default=5, help="how many recent days to show (default 5)")

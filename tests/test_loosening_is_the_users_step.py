@@ -323,6 +323,8 @@ ROUTES = {
     "/api/connections/test": None, "/api/connections/rebaseline": "page", "/api/connections/remove": "page",
     "/api/connections/limits": "looser", "/api/sources": None, "/api/filings": None, "/api/rates": None,
     "/api/screen": None,                    # reads candles for a list of markets to test
+    # reads of the outside sources a user switched on: they loosen nothing
+    "/api/insiders": None, "/api/positioning": None, "/api/funds": None, "/api/mood": None,
     "/api/ccxt/install": None, "/api/promote": "looser", "/api/news-check/answer": "page",
     "/api/weights": "looser",
     "/api/news-sources": "looser",

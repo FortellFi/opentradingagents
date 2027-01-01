@@ -659,7 +659,7 @@ so it always runs in a locked process, away from files, keys and the network, on
 ## Data sources (the "Data" page)
 
 Connections is where the user trades; **Data** is what strategies and your agent can read. Prices
-sources are built in. Two outside sources can be switched on, and they make no request until they
+sources are built in. Outside sources can be switched on, each on its own, and they make no request until they
 are. The user can do this on the Data page; you can do it on the command line.
 
 ```
@@ -668,6 +668,11 @@ $CLI sources --on sec-edgar --contact you@example.com   # switch SEC EDGAR on an
 $CLI sources --on us-treasury                        # US Treasury rates (no contact needed)
 $CLI sources --on us-events-fed                      # Fed meeting dates, for the event calendar (no contact)
 $CLI sources --on us-events-bls --contact you@example.com   # US jobs and CPI dates; BLS asks for a contact
+$CLI sources --on sec-insiders                       # insider buying (SEC Form 4); shares SEC EDGAR's contact
+$CLI sources --on sec-13f                            # big fund holdings (SEC Form 13F); shares SEC EDGAR's contact
+$CLI sources --on cftc                               # big traders' positions (CFTC); no contact
+$CLI sources --on gdelt                              # news mood (GDELT); no contact
+$CLI sources --on crypto-fng                         # crypto mood (Fear and Greed, alternative.me); no contact
 $CLI sources --test sec-edgar                        # one small request to check it
 $CLI sources --off sec-edgar
 ```
@@ -686,9 +691,55 @@ $CLI sources --off sec-edgar
   `$CLI events --refresh` checks the official pages of the sources that are on; it changes only dates to
   come, and refuses a page that drops a known date. A moment outside the covered days is unknown, never
   "no event". The event pause (see the trade skill) uses it.
+- **Insider buying (SEC Form 4)** (Company filings), for US stocks. Shares SEC EDGAR's contact, so
+  set that first. `$CLI insiders AAPL --days 90` lists, in plain words, how many dollars of
+  open-market purchases (code P only) a company's officers, directors and 10% owners made and how
+  many distinct insiders bought over the window, with sales shown apart and each purchase's
+  disclosure time. It counts the **acceptance time** of the filing, never the trade date, so there
+  is no look-ahead. A crypto, commodity or ETF says "no insider data for this market". Strategies can
+  read `insider_buy_usd` and `insider_buyers` via `inputs:`; an unknown value opens no new position.
+  No claim is made that insider buying predicts returns.
+- **Big traders' positions (CFTC)** (Market data), for commodities OTA knows (gold, silver, copper, WTI and
+  Brent crude, natural gas), mapped by exact CFTC contract code, never a guessed name. `$CLI
+  positioning GOLD` shows how one-sided the large speculators are: net position as a percent of open
+  interest and where that sits in its own trailing three-year range. It is used only from the day the
+  report is **published**, never the position date (Friday weekly through 2026-12-11, then twice a
+  week on Wednesday and Friday; later around holidays and the 2013/2018-19/2025 shutdowns), so there
+  is no look-ahead. The three-year rank samples one report per week so the twice-weekly reports do
+  not overweight recent weeks. An unmapped market says there is no data. Strategies can read
+  `spec_net_pct` and `spec_net_pct_rank` via `inputs:`. No claim is made that positioning predicts
+  returns.
 - **US Treasury** daily rates (Economy): `$CLI rates [--days N]` shows the latest known 3-month,
   2-year and 10-year rates and the 10y-2y gap. A past day's rate is used only from the day after it
   was set, so a backtest never sees it early.
+- **Big fund holdings (SEC Form 13F)** (Company filings), for US stocks and ETFs. Shares SEC EDGAR's
+  contact. `$CLI funds AAPL` answers from what is built on this computer only: how many managers
+  held it at the latest quarter end, the change from the quarter before, the shares change, the
+  biggest buyers and sellers (when kept), the quarter, when it became known and how old it is.
+  `$CLI funds AAPL --build` downloads the SEC's quarterly data sets (75 to 105 MB each, one at a
+  time, each deleted as soon as it is read; free space is checked first). The default is 2
+  quarters; more needs `--quarters N --yes`, and the size is shown before anything is downloaded:
+  tell the user the size and ask before adding `--yes`. A quarter counts only from 30 days after its
+  data set's filing window closed (never the quarter end or a filing date), and live never before
+  this computer downloaded it. Tickers come from the SEC fails-to-deliver files (built with the
+  first build, or `--map`); a ticker not found there is "unknown", never guessed. If the user knows
+  the CUSIP, `--cusip` keeps it and every answer says it was theirs. Shorts are not reported,
+  options and bonds are left out, a split is never reported as funds buying (the shares change is
+  unknown when a split cannot be ruled out), and amendments filed in a later window are left out and
+  counted. Strategies read `fund_holders`, `fund_holders_chg`, `fund_shares_chg_pct` via `inputs:`;
+  a strategy never starts a download.
+- **News mood (GDELT)** (News): `$CLI mood AAPL --phrase "Apple Inc"` reads the daily tone of
+  articles matching those exact words and how many there were, and shows the query sent. Never
+  search a bare ticker: ask the user for the words, or pick an unambiguous company name and say it.
+  `--save` keeps the words for that market (`--forget` drops them); `--cached` reads only what is
+  stored. A day counts only once it is over plus 6 hours; a day with no articles is unknown, never
+  neutral. GDELT allows one request every 5 seconds; this paces at one every 10 and backs off when
+  asked. Strategies read `news_tone` and `news_tone_z` via `inputs:` with `news_phrase:` set. Say the
+  GDELT Project is the source when you share numbers.
+- **Crypto mood** (Market data): `$CLI mood` shows the Crypto Fear and Greed Index (0 extreme fear to
+  100 extreme greed). It is one mood for the whole crypto market, computed from Bitcoin, not a reading
+  of any coin; say so. alternative.me must be named right next to the number whenever you show it.
+  Strategies read `crypto_mood` via `inputs:`.
 
 ## "Which markets should I test this on?" (the screener)
 

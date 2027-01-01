@@ -36,7 +36,7 @@ from . import (accounts, adapters, after_entry, agent_models, alerts, backtest, 
                losing_streak, news_sources, newsgate, odds, orderbook, paper, paper_account, paper_group,
                review, risk, sceptic, sessions, signals, size_rule, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
-from .providers import hyperliquid, sec_edgar, treasury
+from .providers import cftc, hyperliquid, sec_13f, sec_edgar, sec_form4, treasury
 from . import auto_ideas, busy, first_run, ideas, kept, late_signal, locked_code, market_alerts, plain_words, second_build, secrets, weights
 from .busy import ThreadingHTTPServer
 from .wsclient import WebSocket
@@ -416,8 +416,8 @@ def _stored_values(name: str) -> List[str]:
         return []
 
 
-#: Long reads started from the page (a screen run) run off the request thread, one of
-#: each at a time; the GET of the same route says whether one is running and how it ended.
+#: Long reads started from the page (a screen run, a 13F build) run off the request thread, one
+#: of each at a time; the GET of the same route says whether one is running and how it ended.
 _JOBS: Dict[str, Dict] = {}
 _JOBS_LOCK = threading.Lock()
 
@@ -467,6 +467,22 @@ def job_status(kind: str) -> Dict:
         j = dict(_JOBS.get(kind) or {})
     j.pop("result", None)
     return j or {"running": False}
+
+
+def funds_view(symbol: str) -> Dict:
+    """GET /api/funds: what is built on this computer for one stock (or, with no symbol, which
+    quarters are built). Local files only, never a request."""
+    built = [{"period": w["period"], "window": w["window"]["id"], "known_at_ms": w["known_at_ms"],
+              "first_seen_ms": w.get("first_seen_ms"), "focus": sorted((w.get("focus") or {}))}
+             for w in sec_13f.windows_built()]
+    out: Dict[str, Any] = {"on": sources.is_on(sec_13f.SOURCE), "quarters_built": built,
+                           "job": job_status("funds")}
+    if symbol:
+        out.update(sec_13f.summary(symbol))
+    else:
+        out["says"] = (f"{len(built)} quarter(s) built here." if built else
+                       "No 13F data is built yet. Build it for a stock with funds TICKER --build.")
+    return out
 
 
 def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
@@ -2631,6 +2647,22 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/log-check":
             # Is the activity log as it was written (logchain.py). Local files only.
             self._json(200, logchain.check())
+        elif u.path == "/api/funds":
+            # Big fund holdings for one stock, from what is built here: never a request.
+            try:
+                self._json(200, funds_view(str(q.get("symbol", ""))[:12]))
+            except Exception as e:  # noqa: BLE001 - a data source can never break a page
+                self._json(200, {"error": str(e)[:200], "says": "Could not read the 13F data built here."})
+        elif u.path == "/api/mood":
+            # News and crypto mood from what is stored here: never a request.
+            try:
+                from . import mood as mood_mod
+                self._json(200, mood_mod.read(str(q.get("symbol", ""))[:24] or None,
+                                              str(q.get("phrase", ""))[:120] or None, fetch=False))
+            except ValueError as e:
+                self._json(400, {"error": str(e)[:200]})
+            except Exception as e:  # noqa: BLE001
+                self._json(200, {"error": str(e)[:200], "says": "Could not read the stored mood."})
         elif u.path == "/api/news-checks":
             # what was held back, and what it would have done since. Reads prices, so on request only
             try:
@@ -2900,7 +2932,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # The Data page's one door, token-checked like every other action: with no id it
                 # returns the source list (which reveals settings, so it is not a plain GET); with
                 # an id it switches a source on/off, sets a contact, or tests it. A key would be
-                # entered only here and stored with dashboard.secrets; these two sources need none.
+                # entered only here and stored with dashboard.secrets; these sources need none.
                 sid = body.get("id", "")
                 if not sid:
                     return self._json(200, sources.list_sources())
@@ -2951,6 +2983,80 @@ class _Handler(BaseHTTPRequestHandler):
                 except screen_mod.ScreenError as e:
                     return self._json(400, {"error": str(e)})
                 return self._json(200, _start_job("screen", lambda **steps: screen_mod.run(**kw, **steps), steps=True))
+            elif u.path == "/api/insiders":
+                # Open-market insider purchases for one symbol, POST and token-checked like filings:
+                # only on a user/agent action, never a poll; a failure is a plain error, never fatal.
+                try:
+                    if not sources.is_on(sec_form4.SOURCE):
+                        return self._json(200, {"on": False, "says": "Insider buying is off. Switch it on under Data."})
+                    contact = sources.contact_of(sec_form4.SOURCE)
+                    if not contact:
+                        return self._json(200, {"on": True, "ready": False,
+                                                "says": "Insider buying needs the SEC contact under Data."})
+                    days = max(1, min(int(body.get("days", 90)), 365))
+                    return self._json(200, {"on": True, "ready": True,
+                                            **sec_form4.insider_summary(body.get("symbol", ""), contact, days)})
+                except Exception as e:  # noqa: BLE001 - a data source can never break a page
+                    return self._json(200, {"on": True, "ready": True, "error": str(e)[:200],
+                                            "says": "Could not reach SEC EDGAR this time."})
+            elif u.path == "/api/positioning":
+                # CFTC large-speculator positioning for one commodity, POST and token-checked like
+                # filings: only on a user/agent action, never a poll; a failure is a plain error.
+                try:
+                    if not sources.is_on(cftc.SOURCE):
+                        return self._json(200, {"on": False, "says": "Big traders' positions is off. Switch it on under Data."})
+                    return self._json(200, {"on": True, "ready": True,
+                                            **cftc.positioning_summary(body.get("symbol", ""))})
+                except Exception as e:  # noqa: BLE001 - a data source can never break a page
+                    return self._json(200, {"on": True, "ready": True, "error": str(e)[:200],
+                                            "says": "Could not reach the CFTC this time."})
+            elif u.path == "/api/funds":
+                # Build 13F data for one stock: a deliberate action (POST, token-checked), never a
+                # poll. Without confirm it only answers the download plan and its size.
+                sym = sec_edgar.normalize_symbol(str(body.get("symbol", ""))[:12])
+                if sym and not sec_13f._TICKER_RE.match(sym):
+                    return self._json(400, {"error": "give a stock ticker such as AAPL"})
+                if not sources.is_on(sec_13f.SOURCE):
+                    return self._json(200, {"on": False, "says": "Big fund holdings is off. Switch it on under Data."})
+                contact = sources.contact_of(sec_13f.SOURCE)
+                if not contact:
+                    return self._json(200, {"on": True, "ready": False,
+                                            "says": "Big fund holdings needs the SEC contact under Data."})
+                if not sym:
+                    return self._json(400, {"error": "give a stock ticker"})
+                try:
+                    quarters = max(1, min(int(body.get("quarters", sec_13f.DEFAULT_QUARTERS)), sec_13f.MAX_QUARTERS))
+                except (TypeError, ValueError):
+                    return self._json(400, {"error": "quarters must be a whole number"})
+                if body.get("confirm") is not True:
+                    try:
+                        return self._json(200, {"on": True, "ready": True, "needs_confirm": True,
+                                                "plan": sec_13f.plan_for(sym, quarters, sec_13f.list_windows(contact))})
+                    except Exception as e:  # noqa: BLE001
+                        return self._json(200, {"on": True, "error": str(e)[:200],
+                                                "says": "Could not read the SEC's 13F page this time."})
+
+                def build_job():
+                    m = sec_13f.load_map()
+                    if not m.get("built_at") or time.time() - m["built_at"] > 14 * 86400:
+                        sec_13f.build_map(contact)
+                    cs = sec_13f.cusips_for(sym)["cusips"]
+                    res = sec_13f.build(contact, quarters, focus={sym: set(cs)} if cs else {},
+                                        rebuild_focus=bool(cs))
+                    if res["failed"]:      # said on the page as the job's error, never as "not built yet"
+                        raise RuntimeError(sec_13f.failed_says(res))
+                    return res
+                return self._json(200, {"on": True, "ready": True, **_start_job("funds", build_job)})
+            elif u.path == "/api/mood":
+                # Read news mood and crypto mood once now (POST, token-checked, never a poll).
+                try:
+                    from . import mood as mood_mod
+                    return self._json(200, mood_mod.read(str(body.get("symbol", ""))[:24] or None,
+                                                         str(body.get("phrase", ""))[:120] or None, fetch=True))
+                except ValueError as e:
+                    return self._json(400, {"error": str(e)[:200]})
+                except Exception as e:  # noqa: BLE001
+                    return self._json(200, {"error": str(e)[:200], "says": "Could not read the mood sources this time."})
             elif u.path == "/api/rates":
                 # Latest known US Treasury rates, token-checked for the same reason as filings.
                 # The timing rule still holds: a day's rate is used only from the day after it was set.
