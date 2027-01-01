@@ -190,6 +190,55 @@ def test_an_evaluation_saved_with_testnet_off_is_still_an_evaluation(monkeypatch
     assert dashboard.finish_setup(T, "fortell-eval", cfg)["stakes"] == "evaluation"
 
 
+def test_history_is_read_once_and_gives_the_same_list(monkeypatch):
+    """strategies_on_source used to parse the whole runs history once per strategy (minutes for
+    233 of them). It now reads it once and groups by strategy. A mixed history exercises several
+    strategies, more than one market each, this venue and another, and a later fail that must not
+    hide an earlier pass; the list is unchanged and ``read_runs`` is called exactly once."""
+    good = {"sharpe": 2.0, "profit_factor": 1.5, "trades": 120, "max_drawdown_pct": 5.0}
+    bad = {"sharpe": 0.1, "profit_factor": 1.0, "trades": 3, "max_drawdown_pct": 40.0}
+    # alpha passes on ETH here, later fails on BTC here, and has a pass on another venue (ignored)
+    state.record_run("alpha", data_source="fortell", symbols=["ETHUSDT"], metrics=good)
+    state.record_run("alpha", data_source="binance", symbols=["ETHUSDT"], metrics=good)
+    state.record_run("alpha", data_source="fortell", symbols=["BTCUSDT"], metrics=bad)
+    # beta: a later run on the same market wins (latest per market), turning a fail into a pass
+    state.record_run("beta", data_source="fortell", symbols=["SOLUSDT"], metrics=bad)
+    state.record_run("beta", data_source="fortell", symbols=["SOLUSDT"], metrics=good)
+    # gamma only ran on another venue, so it is never a candidate here
+    state.record_run("gamma", data_source="binance", symbols=["BTCUSDT"], metrics=good)
+    rules = state.load_config()["rules"]
+
+    calls = {"n": 0}
+    real = state.read_runs
+
+    def counted(strategy=None):
+        calls["n"] += 1
+        return real(strategy)
+
+    monkeypatch.setattr(state, "read_runs", counted)
+    hits = dashboard.strategies_on_source("fortell", rules)
+    assert [(h["strategy"], h["symbol"]) for h in hits] == [("alpha", "ETHUSDT"), ("beta", "SOLUSDT")]
+    assert calls["n"] == 1, "the whole history is parsed once, not once per strategy"
+
+
+def test_reevaluate_also_reads_the_history_once(monkeypatch):
+    good = {"sharpe": 2.0, "profit_factor": 1.5, "trades": 120, "max_drawdown_pct": 5.0}
+    state.record_run("alpha", data_source="fortell", symbols=["ETHUSDT"], metrics=good)
+    state.record_run("beta", data_source="fortell", symbols=["SOLUSDT"], metrics=good)
+    rules = state.load_config()["rules"]
+    calls = {"n": 0}
+    real = state.read_runs
+
+    def counted(strategy=None):
+        calls["n"] += 1
+        return real(strategy)
+
+    monkeypatch.setattr(state, "read_runs", counted)
+    out = dashboard.reevaluate(rules)
+    assert [r["strategy"] for r in out] == ["alpha", "beta"]
+    assert calls["n"] == 1
+
+
 def test_a_pass_on_one_market_survives_a_later_fail_on_another():
     good = {"sharpe": 2.0, "profit_factor": 1.5, "trades": 120, "max_drawdown_pct": 5.0}
     bad = {"sharpe": 0.1, "profit_factor": 1.0, "trades": 3, "max_drawdown_pct": 40.0}

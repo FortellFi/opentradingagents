@@ -1173,6 +1173,7 @@ body.cx-open{overflow:hidden}
 /* item 9: the venue selector doubles as a Connections list. Connected venues carry a green "Connected"
    badge; a not-connected venue carries a "Connect" chip that opens the Connections page. */
 .gv-tag.gv-connected{background:var(--up-bg);color:var(--up)}
+.gv-tag.gv-count{background:transparent;color:var(--text-3);padding:1px 4px;white-space:nowrap;letter-spacing:0;text-transform:none;font-weight:600}
 .gv-item.gv-connect{color:var(--text-2)}
 .gv-item.gv-connect .gv-nm{color:var(--text-2)}
 .gv-connectbtn{flex:none;font-size:10px;font-weight:700;letter-spacing:.02em;padding:2px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--accent)}
@@ -1302,6 +1303,10 @@ body.cx-open{overflow:hidden}
 .eqc-leg{display:flex;flex-wrap:wrap;gap:3px 14px;font-size:11px;color:var(--text-2)}
 .eqc-leg span{display:inline-flex;align-items:center;gap:6px}
 .eqc-leg i{width:13px;height:2.5px;border-radius:2px}
+/* a legend name can be an account name when two lines share a venue; clip it so the row stays on one
+   height at a narrow width, with the whole name in the hover title */
+.eqc-lnm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:16ch}
+@media (max-width:480px){.eqc-lnm{max-width:11ch}}
 .eqc-hov{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;font-size:11px;font-variant-numeric:tabular-nums}
 .eqc-hov[hidden]{display:none}
 .eqc-read.hovering .eqc-leg{display:none}
@@ -3724,6 +3729,10 @@ a.profrow-chg[data-view]:hover{border-color:var(--accent)}
 .d3-limtbl th:first-child,.d3-limtbl td:first-child{white-space:normal;color:var(--text-2)}
 .d3-limtbl th.num,.d3-limtbl td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .d3-limtbl th{font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-3)}
+/* a per-venue column heading can be an account name ("Account 1 (demo-exchange)"); clip it with an
+   ellipsis so two or three columns still fit a narrow card, and keep the whole name in the hover title */
+.d3-limtbl th.num .lim-hd{display:inline-block;max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+@media (max-width:480px){.d3-limtbl th.num .lim-hd{max-width:8ch}}
 .d3-limtbl tr:last-child td{border-bottom:0}
 /* the global caps, stacked below the per-venue table under their own sub-heading, so the table never
    needs a wide Global column that clips */
