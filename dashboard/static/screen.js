@@ -9,6 +9,7 @@
  *  Top-level names are prefixed `sc`/`SC` so the render harness, which inlines every module into one
  *  scope, sees no clash with the other pages. */
 import {$, esc, setHTML, copyWithFeedback} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {post, getJSON} from "./app.js";
 import {S, itip, fmtUsd, ago} from "./state.js";
 
@@ -589,7 +590,7 @@ function scRow(r){
   const cells = SC_COLS.map(([k]) => `<td class="${scMoveTone(k, m[k])}">${esc(scFmt(k, m[k]))}</td>`).join("");
   const warn = r.warning ? `<span class="sc-rwarn" title="${esc(r.warning)}">short history</span>` : "";
   return `<tr class="sc-r" data-scopen="${esc(r.symbol)}" tabindex="0" role="button" aria-haspopup="dialog">
-    <td class="sc-thm"><b>${esc(r.symbol)}</b> <span class="sc-rcls">${esc(scClassLabel(r.asset_class))}</span>${warn}</td>
+    <td class="sc-thm">${assetMark(r.symbol, {cls: r.asset_class})}<b>${esc(r.symbol)}</b> <span class="sc-rcls">${esc(scClassLabel(r.asset_class))}</span>${warn}</td>
     ${cells}
     <td class="sc-thx">${SC_OPENS}</td></tr>`;
 }
@@ -643,7 +644,7 @@ export function scWindow(r, res){
   const safe = typeof r.symbol === "string" && SC_SYM_RE.test(r.symbol);
   return `<div class="d3-modal sc-wmodal" role="dialog" aria-modal="true" aria-label="${esc(r.symbol)}">
     <div class="d3-modalbox sc-window" tabindex="-1">
-      <div class="d3-modalhd"><h2>${esc(r.symbol)}</h2><span class="sc-rcls">${esc(scClassLabel(r.asset_class))}</span>${tag}
+      <div class="d3-modalhd">${assetMark(r.symbol, {cls: r.asset_class, size: 20})}<h2>${esc(r.symbol)}</h2><span class="sc-rcls">${esc(scClassLabel(r.asset_class))}</span>${tag}
         <button type="button" class="d3-modalx" data-scw="close" aria-label="Close">${esc("✕")}</button></div>
       <div class="d3-modalbody">
         ${why ? `<p class="sc-wwhy">${esc(why)}</p>` : ""}
@@ -747,7 +748,7 @@ function scCard(r, order){
     : "";
   return `<article class="sc-card" data-scopen="${esc(r.symbol)}" tabindex="0" role="button" aria-haspopup="dialog">
     <div class="sc-chead">
-      <div class="sc-cid"><b>${esc(r.symbol)}</b><span class="sc-rcls">${esc(scClassLabel(r.asset_class))}</span>${warn}</div>
+      <div class="sc-cid">${assetMark(r.symbol, {cls: r.asset_class, size: 20})}<b>${esc(r.symbol)}</b><span class="sc-rcls">${esc(scClassLabel(r.asset_class))}</span>${warn}</div>
       ${SC_OPENS}
     </div>
     ${scSpark(r.closes)}
@@ -765,7 +766,7 @@ function scLeftOut(last){
   const body = out.map(r => {
     return `<div class="sc-outrow" data-scopen="${esc(r.symbol)}" tabindex="0" role="button" aria-haspopup="dialog">
       <div class="sc-outmain">
-        <div class="sc-outid"><b>${esc(r.symbol)}</b><span class="sc-rcls">${esc(scClassLabel(r.asset_class))}</span></div>
+        <div class="sc-outid">${assetMark(r.symbol, {cls: r.asset_class})}<b>${esc(r.symbol)}</b><span class="sc-rcls">${esc(scClassLabel(r.asset_class))}</span></div>
         <div class="sc-outwhy">${esc(scOutReason(r, order))}</div>
       </div>
       ${SC_OPENS}</div>`;

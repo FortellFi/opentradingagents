@@ -82,6 +82,10 @@ run of such a market is marked as made without it. A test plan keeps the number 
 uses another one says so. A paper run keeps the number it started with; one that started
 before this cost existed is never charged it. A live order is never touched.
 
+It is charged once. The slippage of a stop comes on top of the worse price, as on every stop, and when that
+slippage is measured from your own fills, the stops that filled in the candle of the open are left out of
+the mean: they are this cost, not the usual slippage. `costs.charged_usd` has it on its own line.
+
 Where it is charged, always by the same function:
 
 | Result | Open cost |

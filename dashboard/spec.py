@@ -59,9 +59,17 @@ except ImportError:  # zero-dependency fallback
     from . import miniyaml as yaml  # type: ignore
 
 ACTIONS = ("long", "short", "flat", "hold")
-#: What ``inputs:`` may name (kept in step with ``inputs.NAMES``). ``market_open`` is worked out from
-#: the market's own hours (``sessions.py``) and is never missing.
-INPUT_NAMES = ("funding", "open_interest", "market_open")
+#: What ``inputs:`` may name (kept in step with ``inputs.NAMES``). ``funding`` and ``open_interest``
+#: come from the candle source; ``market_open`` is worked out from the market's own hours
+#: (``sessions.py``) and is never missing. ``insider_*`` and ``spec_*`` are fixed-source inputs
+#: (SEC Form 4, CFTC), keyed by the market symbol and read from their own source regardless of the
+#: candle source. ``fund_*`` (SEC Form 13F), ``news_tone*`` (GDELT, with ``news_phrase``) and
+#: ``crypto_mood`` (alternative.me) are fixed-source inputs the same way.
+INPUT_NAMES = ("funding", "open_interest", "market_open", "insider_buy_usd", "insider_buyers",
+               "spec_net_pct", "spec_net_pct_rank", "fund_holders", "fund_holders_chg",
+               "fund_shares_chg_pct", "news_tone", "news_tone_z", "crypto_mood")
+#: The inputs that search the news, and so need ``news_phrase``: the exact words to search.
+NEWS_INPUTS = ("news_tone", "news_tone_z")
 MODES = ("algo",)
 TIMEFRAME_RE = re.compile(r"^\d+[mhdw]$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -116,6 +124,9 @@ class Strategy:
     #: Optional inputs beside price (``inputs:``), see ``dashboard/inputs.py``. Empty for
     #: almost every strategy, and then nothing about it changes.
     inputs: List[str] = field(default_factory=list)
+    #: The exact news search words for ``news_tone`` inputs (``news_phrase:``): a text, or a map of
+    #: market to text. None for every strategy that does not read the news tone.
+    news_phrase: Optional[Any] = None
     #: Non-fatal problems found while loading, e.g. a built_from slug the Library does not
     #: know. Kept rather than raised so a typo never stops a strategy from running.
     warnings: List[str] = field(default_factory=list)
@@ -447,6 +458,7 @@ def load_strategy(folder: Path) -> Strategy:
         event_pause=events.own(meta.get("event_pause")),
         built_from=built_from,
         inputs=list(meta.get("inputs") or []),
+        news_phrase=meta.get("news_phrase"),
         warnings=built_from_warnings(built_from) + _hours_warnings(folder, meta.get("inputs")),
         case_against=case_against.read(body),
     )
@@ -529,6 +541,7 @@ def validate_meta(meta: dict, folder: Path) -> List[str]:
     if bf is not None and (not isinstance(bf, list) or any(not isinstance(x, str) for x in bf)):
         errors.append("built_from must be a list of Library slugs")
     errors.extend(_validate_inputs(meta.get("inputs"), meta.get("universe")))
+    errors.extend(_validate_news_phrase(meta.get("news_phrase"), meta.get("inputs"), meta.get("markets")))
     errors.extend(_validate_universe(meta.get("universe")))
     errors.extend(exits_mod.validate(meta.get("exits")))
     errors.extend(newsgate.validate(meta.get("news_check")))
@@ -553,6 +566,32 @@ def _validate_inputs(inp: Any, u: Any) -> List[str]:
         errors.append("inputs lists a name twice")
     if inp and isinstance(u, dict) and u.get("kind", "single") != "single":
         errors.append("inputs apply to single-symbol strategies; a universe cannot read them yet")
+    return errors
+
+
+def _validate_news_phrase(p: Any, inp: Any, markets: Any) -> List[str]:
+    """``news_phrase`` is the exact words a news input searches: a text, or a map of market to text.
+    A strategy that reads news_tone must say it, for every one of its markets, so an ambiguous
+    ticker is never searched on its own."""
+    wants = isinstance(inp, list) and any(x in NEWS_INPUTS for x in inp)
+    if p is None:
+        return ['news_tone needs news_phrase: the exact words to search, e.g. news_phrase: '
+                '"Apple Inc", or one per market: news_phrase: {AAPL: "Apple Inc"}'] if wants else []
+    from .providers import gdelt
+    items = list(p.items()) if isinstance(p, dict) else [(None, p)]
+    errors = []
+    for k, v in items:
+        if not isinstance(v, str):
+            errors.append("news_phrase must be a text, or a map of market to text")
+            continue
+        try:
+            gdelt.clean_phrase(v)
+        except ValueError as e:
+            errors.append(f"news_phrase{'' if k is None else ' for ' + str(k)}: {e}")
+    if isinstance(p, dict) and wants and isinstance(markets, list):
+        missing = [m for m in markets if isinstance(m, str) and m.upper() not in {str(k).upper() for k in p}]
+        if missing:
+            errors.append(f"news_phrase has no words for {', '.join(missing)}")
     return errors
 
 

@@ -69,6 +69,16 @@ _DATA: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...], str]] = {
                 "What buyers pay sellers to hold a perpetual, or the other way round. High means crowded buyers."),
     "open_interest": (("crypto",), ("funding_positioning", "breakout", "volume"),
                       "How many contracts are open. Rising with the price means new money, not only closing."),
+    "insider_buy_usd": (("stocks",), ("funding_positioning",), "How much managers bought of their own shares in the last 90 days."),
+    "insider_buyers": (("stocks",), ("funding_positioning",), "How many managers bought their own shares in the last 90 days."),
+    "spec_net_pct": (("commodities",), ("funding_positioning",), "How far large speculators lean to one side in futures, weekly."),
+    "spec_net_pct_rank": (("commodities",), ("funding_positioning",), "The same, compared with its own last three years, from 0 to 100."),
+    "fund_holders": (("stocks",), ("funding_positioning",), "How many funds held the stock at the end of the quarter."),
+    "fund_holders_chg": (("stocks",), ("funding_positioning", "momentum"), "How many more or fewer funds hold it than a quarter before."),
+    "fund_shares_chg_pct": (("stocks",), ("funding_positioning", "momentum"), "How much more or less of it those funds hold."),
+    "news_tone": (("stocks", "crypto", "commodities"), ("mean_reversion", "momentum"), "How friendly the news was in the last week."),
+    "news_tone_z": (("stocks", "crypto", "commodities"), ("mean_reversion", "momentum"), "The same, compared with what is usual for this market."),
+    "crypto_mood": (("crypto",), ("mean_reversion",), "The fear and greed index of the whole crypto market, from 0 to 100."),
     "market_open": (("stocks", "commodities"), ("mean_reversion", "seasonality"), "How much of the candle the real market behind it was open."),
 }
 

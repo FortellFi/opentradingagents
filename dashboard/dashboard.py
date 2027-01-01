@@ -25,18 +25,20 @@ import time
 import traceback
 import urllib.parse
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (accounts, adapters, agent_models, alerts, backtest, book_check, book_record, certs, costs, data, deployments, desk_stats,
+from . import (accounts, adapters, after_entry, agent_models, alerts, backtest, book_check, book_record, certs, chat, chat_actions, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
-               exits, floor_odds, leadtime, lessons, library, live_accounts, live_check, logchain,
-               losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, sessions, signals, sources,
+               exits, floor_odds, late_entry, leadtime, lessons, library, live_accounts, live_check, logchain,
+               losing_streak, news_sources, newsgate, odds, orderbook, paper, paper_account, paper_group,
+               review, risk, sceptic, sessions, signals, size_rule, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
-from .providers import hyperliquid, sec_edgar, treasury
-from . import auto_ideas, first_run, ideas, kept, late_signal, locked_code, plain_words, secrets, weights
+from .providers import cftc, hyperliquid, sec_13f, sec_edgar, sec_form4, treasury
+from . import auto_ideas, busy, first_run, ideas, kept, late_signal, locked_code, market_alerts, plain_words, second_build, secrets, weights
+from .busy import ThreadingHTTPServer
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -55,7 +57,9 @@ def _stamp_imports(src: str) -> bytes:
     alike. A module reached under two URLs (one stamped, one not) is loaded twice, as two copies
     with their own state that both answer every click, so both forms must carry the stamp."""
     stamp = _static_stamp()
-    return re.sub(r'((?:from|import)\s+"\./[\w.-]+)"', r'\1?v=%s"' % stamp, src).encode()
+    # the path may reach into a subfolder (``./assets/manifest.js``), so allow ``/`` too, or that
+    # import loads unstamped: the module then loads twice, as two copies with their own state.
+    return re.sub(r'((?:from|import)\s+"\./[\w./-]+)"', r'\1?v=%s"' % stamp, src).encode()
 #: App icon: a candle with its wick, which is what the whole thing watches.
 ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
         '<rect width="64" height="64" rx="14" fill="#0b0b0c"/>'
@@ -72,6 +76,7 @@ POLL_IDLE_PRICE = 150.0         # price cadence (2.5 min) for a pair with nothin
 #                                 with an open position keeps the tight cadence below
 WS_BASE = "wss://data-stream.binance.vision/stream?streams="
 _fetch_lock = threading.Lock()
+_loops_fetch_lock = threading.Lock()   # the trading loops' own: a page that waits for prices never holds them up
 
 
 # ----------------------------------------------------------------- the watched set
@@ -103,7 +108,8 @@ def trades_more(strategy: str, symbol: str, connection: Optional[str], mode: str
     return mode in trader.MODES and trader.MODES.index(mode) > trader.MODES.index(now)
 
 
-def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "") -> Dict:
+def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "",
+                       still: Optional[deployments.Still] = None) -> Dict:
     """Choose where and how a running strategy trades: the old spelling of promoting to
     live or switching it off.
 
@@ -127,7 +133,7 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
                 if d["mode"] == "live" and d.get("approval") != "off"
                 and (connection is None or d["venue"] == connection)]
         if live:
-            deployments.stop_live(strategy, symbol, venue=connection, tags=tags)
+            deployments.stop_live(strategy, symbol, venue=connection, tags=tags, still=still)
     else:
         conns = trader.Trader.__new__(trader.Trader).connections()
         if connection is None:   # keep the venue it already had, or the only one there is
@@ -138,7 +144,7 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
             raise ValueError("no exchange is connected. Connect one in the dashboard (Trading tab) first.")
         if connection not in conns:
             raise ValueError(f"choose a connection: {', '.join(conns)}")
-        deployments.go_live(strategy, symbol, connection, approval=mode, tags=tags)
+        deployments.go_live(strategy, symbol, connection, approval=mode, tags=tags, still=still)
     w = next((x for x in watched() if x["strategy"] == strategy and x["symbol"] == symbol), None)
     t = (w or {}).get("trade") or {}
     conn = trader.Trader.__new__(trader.Trader).connections().get(t.get("connection")) or {}
@@ -229,6 +235,61 @@ def _run_practice(strategy: str, symbol: str, connection, cfg, tr) -> Dict:
 
 def signal_log(limit: int = 200) -> List[Dict]:
     return _signal_rows(limit)[::-1]
+
+
+#: more rows than any log holds: "all of it"
+WHOLE_LOG = 1_000_000
+
+
+def _with_agent_actions(rows: List[Dict], limit: int) -> List[Dict]:
+    """Trade journal ``rows`` with the agents' own actions (builds, backtests, deployments) merged in,
+    newest first. Those are written to the STATE journal, not the trade journal: the trade journal must
+    stay trades only, because the risk gate counts today's closes and this hour's opens from its last
+    rows."""
+    extra = [e for e in state.read_journal() if e.get("event") == "deployment" or e.get("source")]
+    if not extra:
+        return rows
+    return sorted(rows + extra, key=lambda e: e.get("at") or 0, reverse=True)[:limit]
+
+
+def activity_record() -> Dict[str, List[Dict]]:
+    """Every signal and journal row on record, newest first, in the shape the state snapshot sends its
+    newest ones in (the same accounts, the same rows left out), so the Activity and Agents pages can
+    page back to the first event. Local files only; asked for by an open page, never in the snapshot."""
+    return {"signals": signal_log(WHOLE_LOG),
+            "journal": _with_agent_actions(accounts.attribute(trader.journal(WHOLE_LOG)), WHOLE_LOG)}
+
+
+#: The chat's top-bar dot, as last worked out: (file stamps, time bucket, answer).
+_chat_dot_cache: List[Any] = [None, None, None]
+_chat_dot_lock = threading.Lock()
+#: how long one answer is kept when the chat files did not change (the listening state ages)
+CHAT_DOT_EVERY = 2.0
+
+
+def _chat_dot() -> Optional[Dict[str, Any]]:
+    """The chat dot for the state read. That read runs every couple of seconds and must answer at
+    once, so the chat log is read again only when one of its files changed or the answer is a
+    couple of seconds old, and a failure only leaves the dot out. Local files only, no network."""
+    try:
+        h = chat.home()
+        stamps = []
+        for name in (chat.LOG, chat.META):
+            try:
+                st = (h / name).stat()
+                stamps.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                stamps.append(None)
+        key, bucket = tuple(stamps), int(time.time() // CHAT_DOT_EVERY)
+        with _chat_dot_lock:
+            if _chat_dot_cache[0] == key and _chat_dot_cache[1] == bucket:
+                return _chat_dot_cache[2]
+        out = chat.dot(h)
+        with _chat_dot_lock:
+            _chat_dot_cache[:] = [key, bucket, out]
+        return out
+    except Exception:  # noqa: BLE001 - a nicety; never fail the snapshot for it
+        return None
 
 
 # ----------------------------------------------------------------- evaluation
@@ -355,8 +416,8 @@ def _stored_values(name: str) -> List[str]:
         return []
 
 
-#: Long reads started from the page (a screen run) run off the request thread, one of
-#: each at a time; the GET of the same route says whether one is running and how it ended.
+#: Long reads started from the page (a screen run, a 13F build) run off the request thread, one
+#: of each at a time; the GET of the same route says whether one is running and how it ended.
 _JOBS: Dict[str, Dict] = {}
 _JOBS_LOCK = threading.Lock()
 
@@ -406,6 +467,22 @@ def job_status(kind: str) -> Dict:
         j = dict(_JOBS.get(kind) or {})
     j.pop("result", None)
     return j or {"running": False}
+
+
+def funds_view(symbol: str) -> Dict:
+    """GET /api/funds: what is built on this computer for one stock (or, with no symbol, which
+    quarters are built). Local files only, never a request."""
+    built = [{"period": w["period"], "window": w["window"]["id"], "known_at_ms": w["known_at_ms"],
+              "first_seen_ms": w.get("first_seen_ms"), "focus": sorted((w.get("focus") or {}))}
+             for w in sec_13f.windows_built()]
+    out: Dict[str, Any] = {"on": sources.is_on(sec_13f.SOURCE), "quarters_built": built,
+                           "job": job_status("funds")}
+    if symbol:
+        out.update(sec_13f.summary(symbol))
+    else:
+        out["says"] = (f"{len(built)} quarter(s) built here." if built else
+                       "No 13F data is built yet. Build it for a stock with funds TICKER --build.")
+    return out
 
 
 def finish_setup(T: "trader.Trader", name: str, cfg: Dict) -> Dict:
@@ -533,10 +610,11 @@ def source_mismatch(s: spec.Strategy, entry: Optional[Dict]) -> Optional[str]:
     return None
 
 
-def _load_candles(source: str, symbol: str, timeframe: str, max_age: float = 30.0) -> List[dict]:
-    """Closed candles, re-fetched at most every ``max_age`` seconds (or when a new candle is due)."""
+def _load_candles(source: str, symbol: str, timeframe: str, max_age: float = 30.0, loop: bool = False) -> List[dict]:
+    """Closed candles, re-fetched at most every ``max_age`` seconds (or when a new candle is due).
+    ``loop``: for a trading loop, which never waits behind what a page is loading."""
     key = (source, symbol.upper(), timeframe)
-    with _fetch_lock:
+    with _loops_fetch_lock if loop else _fetch_lock:
         hit = _candle_cache.get(key)
         now = time.time()
         if hit and now - hit[0] < max_age:
@@ -680,7 +758,7 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
     if s.inputs:
         src = source or strategy_source(s, cfg, _entry_for(s.name, symbol))
         candles, used_inputs = inputs_mod.attach(s, src, symbol, candles, live=True)
-    charged = costs.charge(cfg, s.name, symbol)   # the same costs a backtest and paper charge
+    charged = costs.charge(cfg, s.name, symbol)   # the same fee and slippage a backtest and paper charge
     bt = backtest.run(s, candles, fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
                       exits=exits.effective(s, cfg),
                       # the event pause as it stood at each decision, so the card mirrors live
@@ -719,7 +797,8 @@ def evaluate(s: spec.Strategy, symbol: str, candles: List[dict], cfg: Dict, log:
         "price": last["close"], "price_ts": last["ts"] + data.timeframe_ms(s.timeframe) - 1, "candle": None,
         "state": label, "fresh_signal": fresh, "signal": sig,
         "open_trade": None,
-        "costs": charged,
+        "costs": costs.without_funding(charged, "The live card charges the fee and the slippage; a backtest "
+                                                "and a paper record charge funding too."),
         "metrics": bt["all"], "out_of_sample": bt["out_of_sample"], "equity_curve": bt["equity_curve"],
         "trades": [t for t in trades if t["exit_reason"] != "end"][-100:][::-1],
         "bars": bt["bars"], "from_ts": bt["from_ts"], "to_ts": bt["to_ts"],
@@ -850,7 +929,14 @@ def ui_fingerprint() -> str:
 class Live:
     def __init__(self, cfg: Dict):
         self.cfg = cfg
+        # Only for the dicts below, for a moment: no file, no version, no JSON and no venue under it.
+        # The loops that trade wait for it (busy.py).
         self.lock = threading.RLock()
+        self._gate = busy.Gate()
+        self._pusher: Optional[busy.Pusher] = None   # started with the loops
+        self._acted = 0                              # after this no older state is shown
+        self._round_done = time.monotonic()          # when the position check last finished a round
+        self._late_told = False
         self.items: Dict[str, Dict] = {}
         self.candles: Dict[Tuple[str, str], List[dict]] = {}
         self.forming: Dict[Tuple[str, str], Dict] = {}
@@ -861,6 +947,7 @@ class Live:
         self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
         self._active_mtime = 0.0
         self._news_mtime = (0.0, 0)   # (mtime, size) of the news-checks file, watched for CLI changes
+        self._market_seen: Tuple = ()   # the price watches' signature, watched for CLI changes
         self._remote_seen: Optional[Dict] = None   # the remote link as last told to the page
         self._last_tick: Dict[str, float] = {}
         # Which (connection, strategy, symbol, action) was last dispatched, and on which bar,
@@ -883,13 +970,15 @@ class Live:
         # Floor-hit odds are computed off the page, in a background thread, and read from here.
         # ``None`` means "not computed yet"; the page shows nothing rather than waiting.
         self._floor_odds: Optional[Dict] = None
+        self._floors_read: Dict = {}   # the last ``Trader.floors()`` of the slow loop
         # Paper progress for the next step, worked out on its own thread (``_paper_progress``).
         self._paper_prog_lock = threading.Lock()
         self._paper_prog: Dict = {"rows": None, "at": 0.0, "busy": False}
 
     # ---- pub/sub
     def publish(self, event: str, payload) -> None:
-        msg = f"event: {event}\ndata: {json.dumps(plain_words.payload(payload), default=str)}\n\n"
+        text = payload.text() if isinstance(payload, busy.State) else json.dumps(plain_words.payload(payload), default=str)
+        msg = f"event: {event}\ndata: {text}\n\n"
         with self.lock:
             subs = list(self.subscribers)
         for q in subs:
@@ -930,22 +1019,48 @@ class Live:
             self._paper_prog.update(at=time.time(), busy=False)
 
     def snapshot(self) -> Dict:
+        """The page's state, begun after this call. One is worked out at a time, for all who ask."""
+        return self._gate.shared.get("state", self._build_state, keep=True)
+
+    def state_for_page(self) -> Tuple[Dict, int]:
+        """(state, 0), or on a computer too busy to make a new one in time the last one and how many
+        seconds old it is: never one from before the last change made on the page."""
+        shared = self._gate.shared
+        try:
+            return shared.get("state", self._build_state, keep=True, aside=True, wait=busy.STATE_WAIT), 0
+        except busy.Late:
+            old = shared.last("state", after=self._acted)
+            if old is None:
+                raise
+            return old[0], max(1, int(old[1]))
+
+    def push_state(self, wait: float = 0.0) -> None:
+        """Tell every open page the state as it is from now. The loops only ask for it: it is worked out
+        on another thread. ``wait``: for an action on the page, whose result is then sent before its answer."""
+        if self._pusher is None:   # nothing runs yet
+            return self.publish("state", self.snapshot())
+        self._pusher.ask(wait)
+
+    def _build_state(self) -> Dict:
+        begun, at = time.monotonic(), int(time.time())   # its clock is when it was begun: its age counts from there
+        watching = watched()     # files: never under the lock
         with self.lock:
-            active = []
-            for a in watched():
-                key = f"{a['strategy']}:{a['symbol']}"
-                item = self.items.get(key)
-                if item is None:
-                    item = {"id": key, "strategy": a["strategy"], "symbol": a["symbol"], "state": "Loading",
-                            "timeframe": None, "mode": None, "price": None, "candle": None, "fresh_signal": False,
-                            "signal": None, "open_trade": None, "pending": None, "last_exit": None}
-                live = {k: v for k, v in item.items() if k not in BACKTEST_FIELDS}  # backtest lives in the Library
-                trade = {"connection": None, "mode": "off", **(a.get("trade") or {})}
-                # The per-connection list is named ``connections`` here, not ``trades``: the
-                # snapshot item strips the backtest ``trades`` field, and the two must not clash.
-                active.append({**live, "activated_at": a.get("activated_at"), "trade": trade,
-                               "connections": a.get("trades") or entry_trades(a)})
+            items = {k: {f: (dict(v) if isinstance(v, dict) else v) for f, v in item.items()
+                         if f not in BACKTEST_FIELDS}  # backtest lives in the Library
+                     for k, item in self.items.items()}
             ws = dict(self.ws)
+        active = []
+        for a in watching:
+            key = f"{a['strategy']}:{a['symbol']}"
+            live = items.get(key) or {
+                "id": key, "strategy": a["strategy"], "symbol": a["symbol"], "state": "Loading",
+                "timeframe": None, "mode": None, "price": None, "candle": None, "fresh_signal": False,
+                "signal": None, "open_trade": None, "pending": None, "last_exit": None}
+            trade = {"connection": None, "mode": "off", **(a.get("trade") or {})}
+            # The per-connection list is named ``connections`` here, not ``trades``: the
+            # snapshot item strips the backtest ``trades`` field, and the two must not clash.
+            active.append({**live, "activated_at": a.get("activated_at"), "trade": trade,
+                           "connections": a.get("trades") or entry_trades(a)})
         ws["phoenix_rpm"] = round(data.phoenix.requests_per_minute(), 1)
         from . import __version__, next_step, remote
         try:
@@ -992,15 +1107,20 @@ class Live:
             nxt["venue_goals"] = vg
         except Exception:  # noqa: BLE001 - the next hint is a nicety; never fail the snapshot for it
             nxt = None
-        return {"server_time": int(time.time()), "ws": ws, "active": active, "version": __version__,
-                "ui_build": ui_fingerprint(),
-                "deployments": summ, "next": nxt,
-                "signal_log": signal_log(), "trading": self.trading_snapshot(),
-                "remote_link": link}
+        snap = busy.State({
+            "server_time": at, "ws": ws, "active": active, "version": __version__,
+            "ui_build": ui_fingerprint(),
+            "deployments": summ, "next": nxt,
+            "signal_log": signal_log(), "trading": self.trading_snapshot(),
+            "remote_link": link, "chat": _chat_dot()})
+        took = time.monotonic() - begun
+        if took > busy.STATE_WAIT:     # so slow that parts of it are old already: it says so
+            snap["behind_s"] = int(took)
+        return snap
 
     # ---- evaluation
     def _refresh_pair(self, source: str, symbol: str, timeframe: str) -> None:
-        candles = _load_candles(source, symbol, timeframe)
+        candles = _load_candles(source, symbol, timeframe, loop=True)
         with self.lock:
             self.candles[(source, symbol, timeframe)] = candles
         self._recompute(source, symbol, timeframe)
@@ -1101,7 +1221,7 @@ class Live:
             while True:
                 try:
                     self._recompute(*pair, only=name)
-                    self.publish("state", self.snapshot())
+                    self.push_state()
                 except Exception:  # noqa: BLE001 - never ends the thread before it is off the list
                     traceback.print_exc()
                 wait, tries = locked_code.retry_in(name), tries + 1
@@ -1214,7 +1334,7 @@ class Live:
         except Exception as e:  # noqa: BLE001 - never let a trading error kill the live loop
             self.publish("trade", trader._journal("failed", connection=pos.get("connection"),
                                                   symbol=pos.get("symbol"), action="close", error=str(e)))
-        self.publish("state", self.snapshot())
+        self.push_state()
 
     def _run_signal(self, s: spec.Strategy, connection: str, mode: str, sig: Dict) -> None:
         try:
@@ -1239,7 +1359,7 @@ class Live:
                 self.trader.handle_signal(v1, settings, s.risk)
             except Exception as e:  # noqa: BLE001 - never let a trading error kill the live loop
                 self.publish("trade", trader._journal("failed", signal=v1["id"], error=str(e)))
-            self.publish("state", self.snapshot())
+            self.push_state()
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -1264,7 +1384,7 @@ class Live:
             def run(conn=conn):
                 try:
                     if self.trader.manage_exits(s.name, entry["symbol"], conn, candles, s.timeframe, rules):
-                        self.publish("state", self.snapshot())
+                        self.push_state()
                 except Exception as e:  # noqa: BLE001 - never let a trading error kill the live loop
                     self.publish("trade", trader._journal("failed", connection=conn, strategy=s.name,
                                                           symbol=entry["symbol"], error=str(e), action="exits"))
@@ -1295,6 +1415,7 @@ class Live:
                 live = (summ["live_accounts"].get(name) or {}).get("summary")
                 c["hold"]["suggested_floor"] = risk.recommend_limits(live)["limits"].get("max_total_loss_usd") \
                     if live else None
+        summ["position_check"] = busy.position_check(summ["checks"], self.trader.positions(), self._round_done)
         summ["effective_bets"] = self._bets   # warmed by reconcile_loop; never fetched here
         # Read-only, non-blocking: whatever the background thread last computed, or None.
         summ["floor_odds"] = self._floor_odds
@@ -1302,6 +1423,11 @@ class Live:
             summ["alerts"] = alerts.status()
         except Exception:  # noqa: BLE001 - a status card is never worth breaking the snapshot
             summ["alerts"] = None
+        try:   # the "tell me when" price watches: names and state only, no address, no key
+            summ["market_alerts"] = market_alerts.status()
+            market_alerts.start_if_needed()   # pick up a watch the command line just added
+        except Exception:  # noqa: BLE001 - a status card is never worth breaking the snapshot
+            summ["market_alerts"] = None
         # The agent's own actions (builds, backtests, deployments) are written to the STATE journal, not
         # the trade journal -- the trade journal must stay trades only, because the risk gate counts
         # today's closes and this hour's opens from its last rows. Merge those agent actions in here,
@@ -1339,13 +1465,13 @@ class Live:
                     # read once, used by both when it is long enough: what the page adds makes no
                     # venue call of its own
                     pool = floor_odds.collect_r_multiples(self.cfg, self.trader)
-                    room = self.trader.floors()
+                    room = self._floors_read = self.trader.floors()   # /api/size-rule reads it too
                     self._floor_odds = {"at": int(time.time()),
                                         **floor_odds.reports(self.cfg, self.trader, pool=pool, floors=room),
                                         "odds": odds.reports(self.cfg, room, odds.collect(self.cfg, self.trader, pool),
                                                              self.accounts.public_snapshot(),
                                                              paths=odds.PAGE_PATHS)["connections"]}
-                    self.publish("state", self.snapshot())
+                    self.push_state()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(120)
@@ -1361,10 +1487,34 @@ class Live:
                 # takes effect without restarting the dashboard
                 res = review.run_scheduled(state.load_config(), publish=self.publish)
                 if res:
-                    self.publish("state", self.snapshot())
+                    self.push_state()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(60)
+
+    WHATIF_POOLS_EVERY = 300.0
+
+    def whatif_pools(self) -> Optional[Dict]:
+        """The paper and past-test pools of the What if page, from the last time they were worked
+        out; None before the first. Only an open page asks for them. Replaying every paper track
+        takes many seconds, so it has its own thread, one at a time, and never holds a request."""
+        with self._paper_prog_lock:
+            p = self.__dict__.setdefault("_wi_pools", {"ready": None, "at": 0.0, "busy": False})
+            if not p["busy"] and time.time() - p["at"] >= self.WHATIF_POOLS_EVERY:
+                p["busy"] = True
+                threading.Thread(target=self._refresh_whatif_pools, daemon=True, name="whatif-pools").start()
+            return p["ready"]
+
+    def _refresh_whatif_pools(self) -> None:
+        from . import whatif_scenario
+        ready = None
+        try:
+            ready = whatif_scenario.replayed(self.cfg)
+        except Exception:  # noqa: BLE001 - the last answer stays; the first failure shows no pool
+            traceback.print_exc()
+        with self._paper_prog_lock:
+            p = self._wi_pools
+            p.update(ready=ready or p["ready"] or {"paper": [], "backtest": []}, at=time.time(), busy=False)
 
     def whatif_loop(self) -> None:
         """Fill the What-if outcome cache in the background, one market at a time. Read-only:
@@ -1381,7 +1531,7 @@ class Live:
             try:
                 res = whatif.refresh(cfg=state.load_config(), max_markets=4, pause=2.0)
                 if res.get("computed"):
-                    self.publish("state", self.snapshot())
+                    self.push_state()
                 # finished faster when there is nothing left to do; slower while catching up
                 nap = 600 if res.get("done") else 300
             except Exception:  # noqa: BLE001
@@ -1389,17 +1539,34 @@ class Live:
                 nap = 300
             time.sleep(nap)
 
+    def after_entry_loop(self) -> None:
+        """After the entry (after_entry.py): read the prices after each entry, a few markets a round, on a thread of its own like the
+        What-if one. Read-only to trading: it holds no lock of the trader, sends nothing, and a source that trading needs
+        goes first. A page that finds something missing asks for a round (``after_entry.asked``); it never waits for it."""
+        time.sleep(240)   # after the first reconcile, and after the What-if round has begun
+        while True:
+            nap = 1800
+            try:
+                after_entry.asked.clear()
+                if not after_entry.refresh(cfg=state.load_config(), max_markets=3, pause=2.0)["done"]:
+                    nap = 300
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            time.sleep(60)
+            after_entry.asked.wait(nap)
+
     def reconcile_loop(self) -> None:
         """Check positions at the venues. The first round runs as the dashboard starts and reads
         every connection at once; after that each connection is read at its venue's own pace
         (``Trader.reconcile``). Every connection's last check, or why it failed, goes out in
         ``trading.checks``."""
         unsaved = False
+        self._round_done = time.monotonic()
         while True:
             try:
                 # the user's switch-off rules, also after a restart or a change of default
                 if self.trader.check_switch_off():
-                    self.publish("state", self.snapshot())
+                    self.push_state()
                 before = len(self.trader.positions())
                 checks = self.trader.checks()
                 self.live_positions = self.trader.reconcile()
@@ -1407,15 +1574,16 @@ class Live:
                     self.publish("positions", {"positions": self.live_positions})
                     self._refresh_bets()
                     if len(self.trader.positions()) != before or _check_view(self.trader.checks()) != _check_view(checks):
-                        self.publish("state", self.snapshot())
+                        self.push_state()
                 else:
                     self.live_positions = []
                     self._bets = None
                 if bool(kept.status()) != unsaved:   # the notice about the disk comes and goes with it
                     unsaved = not unsaved
-                    self.publish("state", self.snapshot())
+                    self.push_state()
                 # a round that really finished: the still-alive ping goes only while these come
                 alerts.beat("reconcile")
+                self._round_done = time.monotonic()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(15)
@@ -1425,7 +1593,7 @@ class Live:
         while True:
             try:
                 if self.trader.run_entry_retries():
-                    self.publish("state", self.snapshot())
+                    self.push_state()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(5)
@@ -1440,7 +1608,7 @@ class Live:
                 before = self.accounts.public_snapshot()
                 self.accounts.refresh_due()
                 if self.accounts.public_snapshot() != before:
-                    self.publish("state", self.snapshot())
+                    self.push_state()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             time.sleep(15)
@@ -1448,14 +1616,14 @@ class Live:
     def install_ccxt(self) -> None:
         from .adapters import ccxt_connector
         self.ccxt_status = {"installing": True, "error": None}
-        self.publish("state", self.snapshot())
+        self.push_state()
         try:
             ccxt_connector.ensure_ccxt()
             self.ccxt_status = {"installing": False, "error": None}
         except Exception as e:  # noqa: BLE001
             self.ccxt_status = {"installing": False, "error": str(e)}
         self._exchanges = None
-        self.publish("state", self.snapshot())
+        self.push_state()
 
     def exchanges(self) -> Dict:
         from .adapters import NATIVE_EXCHANGES, ccxt_connector, local_adapters
@@ -1492,7 +1660,7 @@ class Live:
                 if k not in ids:
                     del self.items[k]
             known = set(self.candles)
-        self.publish("state", self.snapshot())
+        self.push_state()
         for pair in sorted(pairs):
             try:
                 self._refresh_pair(*pair) if pair not in known else self._recompute(*pair)
@@ -1515,21 +1683,21 @@ class Live:
                 self.ws["streams"] = streams
             if self._sock:
                 self._sock.close()  # the stream loop reconnects with the new streams
-        self.publish("state", self.snapshot())
+        self.push_state()
 
     def _ids_for(self, source: str, symbol: str, timeframe: str) -> List[str]:
-        """Active items watching this pair. Caller holds the lock."""
+        """Active items watching this pair. It may read files, so the caller does not hold the lock."""
         out = []
-        for i, it in self.items.items():
-            if it.get("symbol") != symbol or it.get("timeframe") != timeframe:
-                continue
-            if it.get("sources") is not None:   # set by _recompute from the card's own version
-                if source in it["sources"]:
+        with self.lock:
+            here = [(i, it.get("sources"), it.get("strategy")) for i, it in self.items.items()
+                    if it.get("symbol") == symbol and it.get("timeframe") == timeframe]
+        for i, srcs, name in here:
+            if srcs is not None:   # set by _recompute from the card's own version
+                if source in srcs:
                     out.append(i)
                 continue
             try:
-                if source in entry_sources(spec.get(it["strategy"]), self.cfg,
-                                           _entry_for(it["strategy"], symbol)):
+                if source in entry_sources(spec.get(name), self.cfg, _entry_for(name, symbol)):
                     out.append(i)
             except spec.SpecError:
                 pass
@@ -1539,9 +1707,10 @@ class Live:
         """A new price for a pair: update the forming candle, fill simulated orders, push a tick."""
         now = time.time()
         filled: List[str] = []
+        ids = self._ids_for(source, symbol, tf)
         with self.lock:
             self.forming[(source, symbol, tf)] = candle
-            ids = self._ids_for(source, symbol, tf)
+            ids = [i for i in ids if i in self.items]   # stopped meanwhile
             for i in ids:
                 self.items[i]["candle"] = candle
                 self.items[i]["price_ts"] = candle.get("price_ts")
@@ -1551,13 +1720,15 @@ class Live:
                 if was_pending and not self.items[i].get("pending"):
                     filled.append(i)
         if filled:
-            self.publish("state", self.snapshot())
+            self.push_state()
             return
         for i in ids:
             if now - self._last_tick.get(i, 0) >= 0.5:
                 self._last_tick[i] = now
                 with self.lock:
-                    it = self.items[i]
+                    it = self.items.get(i)
+                    if it is None:
+                        continue
                     payload = {"id": i, "symbol": symbol, "price": it["price"],
                                "price_ts": candle.get("price_ts"), "candle": candle,
                                "open_trade": it.get("open_trade")}
@@ -1585,8 +1756,9 @@ class Live:
         """True if any strategy on this (source, symbol, timeframe) holds an open position,
         on paper or live. Paper shows up as an item's ``open_trade``; a live position shows up
         in the trader's book under a connection that trades on this source."""
+        ids = self._ids_for(source, symbol, tf)
         with self.lock:
-            for i in self._ids_for(source, symbol, tf):
+            for i in ids:
                 it = self.items.get(i) or {}
                 if it.get("open_trade") and it.get("timeframe") == tf:
                     return True
@@ -1623,7 +1795,7 @@ class Live:
                     buf = self.candles.get(pair) or []
                 last = buf[-1]["ts"] / 1000 if buf else now
                 st["next_close"] = last + 2 * tf_s + 2   # the bar after the last closed one
-                self.publish("state", self.snapshot())
+                self.push_state()
             if now >= st.get("next_price", 0):
                 did_work = True
                 tight = max(15.0, min(tf_s / 20, 60.0))
@@ -1679,7 +1851,15 @@ class Live:
             nm = (0.0, 0)
         if nm != self._news_mtime:
             self._news_mtime = nm
-            self.publish("state", self.snapshot())
+            self.push_state()
+        try:   # a price watch the command line added, or one that was just told
+            seen = market_alerts.signature()
+        except Exception:  # noqa: BLE001 - a damaged file costs this notice only
+            seen = self._market_seen
+        if seen != self._market_seen:
+            self._market_seen = seen
+            market_alerts.start_if_needed()
+            self.push_state()
         self._watch_remote()
 
     def _watch_remote(self) -> None:
@@ -1692,7 +1872,7 @@ class Live:
             return
         before, self._remote_seen = self._remote_seen, link
         if before is not None and before != link:
-            self.publish("state", self.snapshot())
+            self.push_state()
 
     def stream_loop(self) -> None:
         backoff = 1
@@ -1710,7 +1890,7 @@ class Live:
                 # catch up on candles that closed while disconnected
                 for sym, tf in {tuple(s.split("@kline_")) for s in key.split("/")}:
                     self._refresh_pair("binance", sym.upper(), tf)
-                self.publish("state", self.snapshot())
+                self.push_state()
                 for msg in self._sock.messages():
                     if key != self._streams_key:
                         break
@@ -1749,7 +1929,7 @@ class Live:
                     del buf[:-BARS]
                 self.forming.pop((source, symbol, tf), None)
             self._recompute(source, symbol, tf)
-            self.publish("state", self.snapshot())
+            self.push_state()
             return
         self._price_tick(source, symbol, tf, candle)
 
@@ -1766,7 +1946,19 @@ class Live:
                 late_signal.beat()
             except Exception:  # noqa: BLE001 - a missed beat only makes a signal look missed, never sent
                 pass
+            self._watch_position_check()
             time.sleep(late_signal.BEAT_SECONDS)
+
+    def _watch_position_check(self) -> None:
+        """From a loop that waits for no lock: when the position check is late, or on time again, say so."""
+        try:
+            c = busy.position_check(self.trader.checks(), self.trader.positions(), self._round_done)
+            if c["late"] != self._late_told:
+                self._late_told = c["late"]
+                print(json.dumps({"position_check": c["says"] or "on time again"}), flush=True)
+                self.push_state()
+        except Exception:  # noqa: BLE001 - only a notice
+            pass
 
     def start(self) -> None:
         try:   # the book check's budget room, set before the first candle close (book_check.py)
@@ -1781,6 +1973,7 @@ class Live:
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"late_signal": f"the start of this run could not be written ({e}); late signals are "
                                              f"entered as usual"}), flush=True)
+        self._pusher = busy.Pusher(lambda: self.publish("state", self.snapshot()))
         threading.Thread(target=self.awake_loop, daemon=True).start()
         threading.Thread(target=self.watch_active_file, daemon=True).start()
         threading.Thread(target=self.stream_loop, daemon=True).start()
@@ -1792,7 +1985,11 @@ class Live:
         threading.Thread(target=self.review_loop, daemon=True).start()
         threading.Thread(target=self.auto_ideas_loop, daemon=True, name="auto-ideas-clock").start()
         alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up
+        market_alerts.start_if_needed()   # price watches: no thread unless at least one is armed
         threading.Thread(target=self.whatif_loop, daemon=True).start()
+        # paper accounts under a rule set: played again as their bars close, never on a page request
+        threading.Thread(target=paper_account.Refresher().loop, daemon=True, name="paper-accounts").start()
+        threading.Thread(target=self.after_entry_loop, daemon=True, name="after-entry").start()
         threading.Thread(target=self.book_record_loop, daemon=True, name="book-record").start()
 
     def _book_markets(self) -> List[Tuple[str, str]]:
@@ -1861,6 +2058,12 @@ def _book_checks(limit: int = 20) -> List[Dict]:
     return out[-limit:]
 
 
+#: seconds an action on the page waits for its new state to be sent before it is answered anyway
+PUSH_WAIT = 1.5
+#: The answer when a second build is asked for without saying that the person said yes.
+SECOND_BUILD_UNCONFIRMED = "Ask the user first: a second build uses their own AI plan. After their yes, send yes: true."
+
+
 class _Handler(BaseHTTPRequestHandler):
     live: Live
     token: str = ""
@@ -1922,7 +2125,11 @@ class _Handler(BaseHTTPRequestHandler):
     def _from_page(self) -> bool:
         """A browser always sends one of these headers with a POST, a script does not. It stops an
         agent doing it by habit; a program that forges a browser is beyond any local check."""
-        return bool(self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site"))
+        return bool(self.headers.get("Origin") or self._fetch_site())
+
+    def _fetch_site(self) -> Optional[str]:
+        """Where the browser says a request comes from. No web page can set this header itself."""
+        return self.headers.get("Sec-Fetch-Site")
 
     def _not_the_page(self, why: Optional[str]) -> bool:
         """The one check for what only the user may do. ``why`` says what is refused and where the
@@ -1931,6 +2138,207 @@ class _Handler(BaseHTTPRequestHandler):
         if why is None or self._from_page():
             return False
         self._json(403, {"error": why})
+        return True
+
+    def _page_origin_ok(self) -> bool:
+        """A real same-origin browser request. Not presence alone: a Sec-Fetch-Site, if sent, must
+        say same-origin or none, and an Origin, if sent, must name this very page's host. One of the
+        two must be present (a browser always sends one; a plain script does not)."""
+        site = self._fetch_site()
+        if site is not None and site not in ("same-origin", "none"):
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            try:
+                netloc = urllib.parse.urlparse(origin).netloc.lower()
+            except ValueError:
+                return False
+            if netloc != (self.headers.get("Host") or "").lower():
+                return False
+        return bool(origin or site)
+
+    def _peer_loopback(self) -> bool:
+        """True only when the TCP peer is this same computer. With --host 0.0.0.0 anyone on the
+        network can load the page and read its token, so this, not the token, gates the chat.
+        Forwarded headers are ignored on purpose. A proxy or tunnel that runs on this computer
+        looks like this computer: do not put one in front of the dashboard. The remote link's own
+        listener (remote.py) is always another computer: its tunnel ends here, its visitor does not."""
+        if self.remote:
+            return False
+        ip = self.client_address[0] if self.client_address else ""
+        return ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    #: the chat is private to the computer running the dashboard
+    _REMOTE_CHAT = {"error": "Chat works only on the computer that runs the dashboard.", "remote": True}
+
+    def _chat_world(self):
+        """The dashboard's own view of what a chat action would act on, read fresh from disk:
+        the connections, the running strategies and the limits. Any part that cannot be read is
+        None, which makes the box refuse to run (fail closed), never guess."""
+        try:
+            conns = self.live.trader.connections()
+            conns = conns if isinstance(conns, dict) else None
+        except Exception:  # noqa: BLE001
+            conns = None
+        try:
+            deps = deployments.load()
+            deps = deps if isinstance(deps, list) else None
+        except Exception:  # noqa: BLE001
+            deps = None
+        try:
+            limits = dict(state.load_config().get("limits") or {})
+        except Exception:  # noqa: BLE001
+            limits = None
+        return conns, deps, limits
+
+    def _chat_accounts(self, conns=None) -> List[Dict[str, Any]]:
+        """The connected accounts with their ids and real-money flags (a missing practice flag
+        counts as real money). This is the source of truth for permissions, never the agent's text."""
+        if conns is None:
+            conns = self._chat_world()[0]
+        return chat_actions.accounts(conns) if isinstance(conns, dict) else []
+
+    def _chat_ready(self, p) -> Optional[Dict[str, Any]]:
+        """For taking a strategy live: the practice run's readiness, checked once per box (it reads
+        prices) and kept for that box only. A check that fails says why and counts as not ready."""
+        if p.get("kind") != "take_live":
+            return None
+        cache = getattr(self.live, "_chat_ready_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self.live._chat_ready_cache = cache
+        if p["id"] not in cache:
+            f = p.get("fields") or {}
+            try:
+                cfg = state.load_config()
+                r = paper.readiness(paper.track(f.get("strategy"), f.get("symbol"), cfg), cfg)
+                cache.clear()
+                cache[p["id"]] = {"ready": bool(r.get("ready")), "says": r.get("says")}
+            except Exception as e:  # noqa: BLE001 - shown in the box, and it counts as not ready
+                cache.clear()
+                cache[p["id"]] = {"ready": False, "error": str(e)[:200]}
+        return cache[p["id"]]
+
+    def _chat_box(self, world=None):
+        """The open permission box, built from the dashboard's own data: the account, practice or
+        real money, the venue, the market, what is on now, the risk per trade, the limits that apply
+        and, for taking live, the practice run's readiness."""
+        p = chat.current_proposal()
+        if not p:
+            return None
+        conns, deps, limits = world or self._chat_world()
+        return chat_actions.box_view(p, conns, deps, limits, self._chat_rules(p, deps), self._chat_ready(p),
+                                     cfg=self._chat_cfg(limits))
+
+    @staticmethod
+    def _chat_cfg(limits) -> Dict[str, Any]:
+        try:
+            return state.load_config()
+        except Exception:  # noqa: BLE001 - unreadable limits match nothing that was shown
+            return {"limits": limits}
+
+    def _chat_rules(self, p, deps) -> Optional[Dict[str, Any]]:
+        """The version that would run now. One that cannot be read is no version, which never matches
+        what the box showed, so the box blocks."""
+        try:
+            return chat_actions.rules(p["kind"], p.get("fields") or {}, p.get("target") or {}, deps, state.load_config())
+        except Exception:  # noqa: BLE001 - fail closed
+            return {"id": "unreadable"}
+
+    def _chat_decide(self, body) -> Dict[str, Any]:
+        """The user's answer to the box they saw, by its id. The target is resolved again from the
+        dashboard's own data and compared with what the box showed, under the chat lock; then
+        exactly the stored proposal returned by chat.decide is run here, with the engine's own
+        checks. Real money needs its one extra confirmation, a raise its loosening confirmation,
+        and going past a not-ready practice run the user's own tick."""
+        pid = str(body.get("id") or "")
+        choice = body.get("choice")
+        if choice not in ("allow_once", "always", "deny"):
+            return {"outcome": "error", "error": "bad choice"}
+        p = chat.current_proposal()
+        if not p:
+            return {"outcome": "none"}       # no box is open: nothing to answer
+        if p.get("id") != pid:
+            return {"outcome": "stale"}      # the click was on a box that is no longer the open one
+        kind = p["kind"]
+        world = self._chat_world()
+        conns, deps, limits = world
+        try:
+            f = p.get("fields") or {}
+            cur = chat_actions.bound_to(kind, f, chat_actions.resolve_target(kind, f, conns, deps), deps,
+                                        self._chat_cfg(limits))
+        except Exception:  # noqa: BLE001 - what cannot be read matches nothing that was shown
+            cur = None
+        anyway = False
+        if choice != "deny":
+            t = p.get("target") or {}
+            if chat_actions.needs_real_confirm(kind, choice, t.get("real")) and not body.get("confirm_real"):
+                return {"outcome": "confirm_real", "id": pid}
+            if kind == "raise_limit" and not body.get("confirm_loosen"):
+                return {"outcome": "confirm_loosen", "id": pid}
+            if kind == "take_live":
+                ready = self._chat_ready(p) or {}
+                if not ready.get("ready"):
+                    if not body.get("anyway"):
+                        return {"outcome": "needs_tick", "id": pid}
+                    anyway = True
+        dec = chat.decide(pid, choice, cur)
+        if dec.get("outcome") != "run":
+            return dec
+        run = dec["proposal"]
+        try:
+            res = chat_actions.execute(run["kind"], run.get("fields") or {}, run.get("target") or {},
+                                       {"source": "dashboard"}, approved=run.get("snapshot"),
+                                       allow_loosen=(run["kind"] == "raise_limit"),
+                                       anyway=anyway)
+        except Exception as e:  # noqa: BLE001 - the engine's own check refused or failed
+            text = chat.scrub_secrets(str(e))
+            try:
+                chat.record_outcome(run["id"], False, error=text)
+            except OSError:
+                pass   # it stays "running" and is reported as unclear, never run again
+            return {"outcome": "error", "error": text}
+        out = {"outcome": "ran", "id": run["id"]}
+        try:   # it ran: a failure from here on is about the record, and must never read as "it did not run"
+            chat.record_outcome(run["id"], True, result=res.get("result"))
+        except Exception as e:  # noqa: BLE001
+            out["warning"] = (f"It was done, but that could not be written in the chat ({e}). "
+                              "Check the page before you ask again.")
+        try:
+            self.live.publish("state", self.live.snapshot())
+        except Exception:  # noqa: BLE001 - the page asks for the state again by itself
+            traceback.print_exc()
+        return out
+
+    def _chat_perm(self, body) -> Dict[str, Any]:
+        """A change to the permissions, from the settings view. Returns the settings view, or an
+        ``outcome`` asking for the one extra real-money confirmation."""
+        accts = self._chat_accounts()
+        out = {"outcome": "ok"}
+        if body.get("group"):
+            out = chat.set_group(body["group"], accts, body.get("accounts") or [], bool(body.get("confirm_real")))
+        elif body.get("add_grant"):
+            g = body["add_grant"]
+            out = chat.add_grant(g["kind"], g["id"], accts, bool(body.get("confirm_real")))
+        elif body.get("remove_grant"):
+            g = body["remove_grant"]
+            out = chat.remove_grant(g["kind"], g["id"])
+        else:
+            chat.set_permission(body["kind"], body["mode"])
+        if out.get("outcome") != "ok":
+            return out
+        return {"outcome": "ok", **chat.settings_view(accts)}
+
+    def _chat_write_ok(self) -> bool:
+        """A chat message, clearing, a permission change or a box click: only from a peer on this
+        computer (the token is readable by anyone the page is served to), with a real same-origin
+        browser POST. On refusal it writes the 403 and returns False."""
+        if not self._peer_loopback():
+            self._json(403, self._REMOTE_CHAT)
+            return False
+        if not self._page_origin_ok():
+            self._json(403, {"error": "this is the user's own step: do it on the dashboard page"})
+            return False
         return True
 
     def log_message(self, *args):
@@ -1955,15 +2363,33 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, code: int, obj) -> None:
-        body = json.dumps(plain_words.payload(obj), default=str).encode()
+    def _bytes_cached(self, code: int, body: bytes, ctype: str, cache: str) -> None:
+        # Like _bytes but with a real Cache-Control, for immutable assets (ticker brand marks).
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(body)
 
+    def _json(self, code: int, obj) -> None:
+        self._text(code, json.dumps(plain_words.payload(obj), default=str).encode())
+
+    _in_gate = False                 # while this request holds a place among those that work at once (busy.py)
+    _kept: Optional[List] = None     # set while an answer is worked out for all who wait for it (busy.py)
+
+    def _text(self, code: int, body: bytes) -> None:
+        if self._kept is not None:
+            self._kept.append((code, body))
+        else:
+            self._bytes(code, body, "application/json")
+
+    def _state_text(self) -> str:
+        """The state as text. An old one says so: ``behind_s``."""
+        snap, old = self.live.state_for_page()
+        return json.dumps(plain_words.payload({**snap, "behind_s": old}), default=str) if old else snap.text()
+
+    @busy.reads
     def do_GET(self):
         if not self._host_ok():
             return self._json(403, {"error": "forbidden"})
@@ -1988,8 +2414,12 @@ class _Handler(BaseHTTPRequestHandler):
             # console instead of a dead frame.
             name = u.path[len("/static/"):]
             f = STATIC / name
-            # top-level files, plus the venues/ logo subfolder (venue brand marks).
-            ok_name = bool(re.fullmatch(r"[\w.-]+", name) or re.fullmatch(r"venues/[\w.-]+", name))
+            # top-level files, the venues/ logo subfolder (venue brand marks), and the assets/
+            # tree: its manifest at assets/manifest.js, and a per-class folder of ticker marks
+            # (assets/<class>/<file>). Only these shapes, and no "..", so nothing else is reached.
+            ok_name = bool(re.fullmatch(r"[\w.-]+", name) or re.fullmatch(r"venues/[\w.-]+", name)
+                           or re.fullmatch(r"assets/[\w.-]+", name)
+                           or re.fullmatch(r"assets/[\w.-]+/[\w.-]+", name))
             if not name or ".." in name or not ok_name or not f.is_file():
                 return self._json(404, {"error": "not found"})
             types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -2000,11 +2430,15 @@ class _Handler(BaseHTTPRequestHandler):
                 # changes the URL of every module that reaches it. no-store should be enough
                 # on its own; this makes "did it reload?" a question nobody has to ask.
                 body = _stamp_imports(body.decode())
+            if name.startswith("assets/") and f.suffix in (".svg", ".png"):
+                # A ticker's brand mark is immutable: its name does not change, and a replacement
+                # gets a new name. So it may be cached, unlike the page's code (no-store, above).
+                return self._bytes_cached(200, body, types[f.suffix], "public, max-age=86400")
             self._bytes(200, body, types.get(f.suffix, "application/octet-stream"))
         elif u.path == "/icon.svg":
             self._bytes(200, ICON.encode(), "image/svg+xml")
         elif u.path == "/api/state":
-            self._json(200, self.live.snapshot())
+            self._text(200, self._state_text().encode())
         elif u.path == "/api/deployments":
             self._json(200, {"deployments": versions.annotate(switchoff.annotate(deployments.summary()), self.live.cfg)})
         elif u.path == "/api/version":
@@ -2050,12 +2484,22 @@ class _Handler(BaseHTTPRequestHandler):
             if q.get("account") and q["account"] != "all":
                 rows = accounts.scope(accounts.attribute(rows), q["account"])
             self._json(200, desk_stats.scorecards(rows))
+        elif u.path == "/api/activity":
+            # the whole activity record, for the pages of older events: the snapshot has the newest only
+            self._json(200, activity_record())
         elif u.path == "/api/accounts":
             self._json(200, self.live.trader.accounts_view())
         elif u.path == "/api/paper":
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
             self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
+        elif u.path == "/api/paper-account":
+            # Paper accounts, saved replays and (``?group=ID``) one paper group, from their saved files
+            # only: no price is read, nothing is played and no order can come from here.
+            if q.get("group"):
+                self._json(200, paper_group.page(q))
+            else:
+                self._json(200, {**paper_account.view(), "groups": paper_group.summaries()})
         elif u.path == "/api/live-check":
             # Live vs backtest, computed ON DEMAND when the detail page opens, never on the
             # 2-second state poll. Cached by (last journal row, bar) so a page reopen is free
@@ -2075,6 +2519,47 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/review/latest":
             # The most recent stored journal review, or an empty marker. Read-only.
             self._json(200, review.latest() or {"review": None})
+        elif u.path == "/api/whatif-size":
+            # "A different trade size": the basis pool sizes and the loss-limit chance at two risk
+            # sizes, taken straight from floor_odds (never a new formula). Computed on request, off
+            # the trading loop, with a short cache; it makes no venue call in this path.
+            try:
+                from . import whatif_scenario
+                risk = round(float(q.get("risk") or 0), 4)
+                basis = q.get("basis") or None
+                ready = self.live.whatif_pools()
+                if ready is None:   # being worked out: the page asks again in a moment
+                    return self._json(200, {"loading": True})
+                pool = whatif_scenario.pools(self.live.cfg, self.live.trader, q.get("account") or "current", ready)
+                # room to the loss limit of the account IN VIEW: the connection asked for, else the
+                # connection of the current account; not the first one that happens to have a room.
+                fo = (self.live._floor_odds or {}).get("connections") or {}
+                conn = q.get("connection")
+                if not conn:
+                    try:
+                        data = accounts.load(strict=False)
+                        conns = (data.get("connections") or {})
+                        conn = next((cn for cn, c in conns.items() if c.get("current")), None)
+                    except Exception:  # noqa: BLE001
+                        conn = None
+                rep = fo.get(conn) if conn else None
+                room = (rep or {}).get("room_left_usd")
+                # When the live venue room is not on hand (offline, or before the first floor loop),
+                # fall back to the local account record.
+                if room is None:
+                    room = whatif_scenario.account_room(self.live.cfg, "current")
+                if (q.get("account") or "current") != "current":
+                    room = None   # an ended account, or all of them: today's room says nothing about it
+                # "now" risk is the risk the real trades carried; the cap is only a labelled fallback
+                real_now = pool.get("now_risk_real")
+                cap = (self.live.cfg.get("limits") or {}).get("max_risk_per_trade_usd")
+                now_risk = real_now if real_now is not None else cap
+                self._json(200, whatif_scenario.size_report(
+                    risk_usd=risk, now_risk_usd=now_risk, now_risk_is_cap=(real_now is None),
+                    room_left_usd=room, room_known=(room is not None),
+                    pools_dated=pool, basis=basis))
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/whatif":
             # How the signals that were NOT traded would have ended. Read-only, from the
             # journal and the signal log plus the background price cache; it never calls a
@@ -2089,6 +2574,28 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, {**got, "parked_ideas": auto_ideas.learned().get("forward")})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
+        elif u.path == "/api/after-entry":
+            # Where the price went after each entry, live and paper apart. From the journal and what the slow thread kept
+            # (after_entry.py), never a venue; something missing asks that thread for a round.
+            try:
+                kinds = (q["kind"],) if q.get("kind") in after_entry.KINDS else after_entry.KINDS
+                got = after_entry.build(q.get("strategy"), q.get("symbol"), kinds, q.get("account") or "current")
+                if got["catching_up"]:
+                    after_entry.asked.set()
+                self._json(200, got)
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
+        elif u.path == "/api/late-entry":
+            # The last "If you enter late" of a strategy and market, and whether one is being worked out: files only.
+            name, symbol = q.get("strategy", ""), q.get("symbol", "").upper()
+            try:
+                spec.get(name)          # a name that is no strategy never reaches the file
+                self._json(200, {"strategy": name, "symbol": symbol, "result": late_entry.saved(name, symbol),
+                                 "job": job_status(f"late-entry {name} {symbol}")})
+            except spec.SpecError as e:
+                self._json(404, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/strategy":
             # The strategy's own page: local files only, never a venue. An unknown name (or a
             # path-traversal attempt, which is never a discovered strategy) is a 404.
@@ -2100,6 +2607,22 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(e)})
         elif u.path == "/api/alerts":
             self._json(200, alerts.status())
+        elif u.path == "/api/market-alerts":
+            # The "tell me when" price watches: names and state only, local file. No venue call.
+            self._json(200, market_alerts.status())
+        elif u.path == "/api/market-alerts/price":
+            # One read of a market's latest price, for the add dialog to show while the user types.
+            # This reaches a public source, so it carries the page token the way the POSTs do: a
+            # GET has no such check by default here, and another website open in the user's browser
+            # must not be able to drive price reads on this computer. The page already sends it.
+            if not self._token_ok():
+                return self._json(403, {"ok": False, "says": "forbidden"})
+            # The source is checked the same way, so this cannot be used to read a local file.
+            q = dict(urllib.parse.parse_qsl(u.query))
+            try:
+                self._json(200, market_alerts.price_now(q.get("market"), q.get("source")))
+            except market_alerts.AlertError as e:
+                self._json(400, {"ok": False, "says": str(e)})
         elif u.path == "/api/screen":
             # The last screen run on this computer, and whether one is running: never a request.
             from . import screen as screen_mod
@@ -2124,6 +2647,22 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/log-check":
             # Is the activity log as it was written (logchain.py). Local files only.
             self._json(200, logchain.check())
+        elif u.path == "/api/funds":
+            # Big fund holdings for one stock, from what is built here: never a request.
+            try:
+                self._json(200, funds_view(str(q.get("symbol", ""))[:12]))
+            except Exception as e:  # noqa: BLE001 - a data source can never break a page
+                self._json(200, {"error": str(e)[:200], "says": "Could not read the 13F data built here."})
+        elif u.path == "/api/mood":
+            # News and crypto mood from what is stored here: never a request.
+            try:
+                from . import mood as mood_mod
+                self._json(200, mood_mod.read(str(q.get("symbol", ""))[:24] or None,
+                                              str(q.get("phrase", ""))[:120] or None, fetch=False))
+            except ValueError as e:
+                self._json(400, {"error": str(e)[:200]})
+            except Exception as e:  # noqa: BLE001
+                self._json(200, {"error": str(e)[:200], "says": "Could not read the stored mood."})
         elif u.path == "/api/news-checks":
             # what was held back, and what it would have done since. Reads prices, so on request only
             try:
@@ -2227,6 +2766,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(e)})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
+        elif u.path == "/api/size-rule":
+            # what happens to the size while losing, and where each account stands (from the slow
+            # floor read, so a poll of this asks no venue)
+            self._json(200, {"size_while_losing": size_rule.status(),
+                             "now": size_rule.now_for(self.live._floors_read)})
         elif u.path in ("/api/ideas", "/api/ideas/next"):
             # Which kinds of ideas pass, from the runs, deployments, journal and lessons on file. Read
             # only; paper results are not read here (they need prices). next: a suggestion, seedable.
@@ -2262,6 +2806,16 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": str(e)})
             except ValueError as e:
                 self._json(404, {"error": str(e)})
+        elif u.path == "/api/auto-ideas/second-build":
+            # Whether the code does what its words say (second_build.py): ?strategy= for all of one strategy, ?id= for one
+            # with its code as text. Local files only, nothing runs.
+            try:
+                if q.get("id"):
+                    self._json(200, second_build.one(q["id"]))
+                else:
+                    self._json(200, second_build.of(q.get("strategy", "")))
+            except ValueError as e:
+                self._json(404, {"error": str(e)})
         elif u.path == "/api/auto-ideas/how":
             self._json(200, auto_ideas.HOW)
         elif u.path == "/api/auto-ideas/learned":
@@ -2288,11 +2842,28 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, finish_setup(self.live.trader, q["name"], self.live.cfg))
             except Exception as e:  # noqa: BLE001
                 self._json(400, certs.fields(e, _stored_values(q.get("name", "")), key=True))
+        elif u.path == "/api/chat":
+            # The conversation is private to this computer, so a peer on the network may not read it,
+            # and only the page (its token) may.
+            if not self._token_ok():
+                return self._json(403, {"error": "this page is out of date. Reload the dashboard page and try again"})
+            if not self._peer_loopback():
+                return self._json(403, self._REMOTE_CHAT)
+            # The chat panel polls this only while it is open. Read-only: the recent messages, the
+            # derived state, the permission settings, and the open permission box (built here from
+            # the dashboard's OWN account and limit data, never from the agent's text).
+            chat.sweep()   # an action left "running" by a stopped process is reported as unclear
+            world = self._chat_world()
+            self._json(200, {**chat.history(last=min(int(q.get("last", 100)), 500)),
+                             "summary": chat.summary(), "given": chat.given(),
+                             "perms": chat.settings_view(self._chat_accounts(world[0])),
+                             "proposal": self._chat_box(world)})
         elif u.path == "/api/events":
             self._events()
         else:
             self._json(404, {"error": "not found"})
 
+    @busy.changes
     def do_POST(self):
         if not (self._host_ok() and self._token_ok()):
             return self._json(403, {"error": "this page is out of date. Reload the dashboard page and try again"})
@@ -2361,7 +2932,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # The Data page's one door, token-checked like every other action: with no id it
                 # returns the source list (which reveals settings, so it is not a plain GET); with
                 # an id it switches a source on/off, sets a contact, or tests it. A key would be
-                # entered only here and stored with dashboard.secrets; these two sources need none.
+                # entered only here and stored with dashboard.secrets; these sources need none.
                 sid = body.get("id", "")
                 if not sid:
                     return self._json(200, sources.list_sources())
@@ -2412,6 +2983,80 @@ class _Handler(BaseHTTPRequestHandler):
                 except screen_mod.ScreenError as e:
                     return self._json(400, {"error": str(e)})
                 return self._json(200, _start_job("screen", lambda **steps: screen_mod.run(**kw, **steps), steps=True))
+            elif u.path == "/api/insiders":
+                # Open-market insider purchases for one symbol, POST and token-checked like filings:
+                # only on a user/agent action, never a poll; a failure is a plain error, never fatal.
+                try:
+                    if not sources.is_on(sec_form4.SOURCE):
+                        return self._json(200, {"on": False, "says": "Insider buying is off. Switch it on under Data."})
+                    contact = sources.contact_of(sec_form4.SOURCE)
+                    if not contact:
+                        return self._json(200, {"on": True, "ready": False,
+                                                "says": "Insider buying needs the SEC contact under Data."})
+                    days = max(1, min(int(body.get("days", 90)), 365))
+                    return self._json(200, {"on": True, "ready": True,
+                                            **sec_form4.insider_summary(body.get("symbol", ""), contact, days)})
+                except Exception as e:  # noqa: BLE001 - a data source can never break a page
+                    return self._json(200, {"on": True, "ready": True, "error": str(e)[:200],
+                                            "says": "Could not reach SEC EDGAR this time."})
+            elif u.path == "/api/positioning":
+                # CFTC large-speculator positioning for one commodity, POST and token-checked like
+                # filings: only on a user/agent action, never a poll; a failure is a plain error.
+                try:
+                    if not sources.is_on(cftc.SOURCE):
+                        return self._json(200, {"on": False, "says": "Big traders' positions is off. Switch it on under Data."})
+                    return self._json(200, {"on": True, "ready": True,
+                                            **cftc.positioning_summary(body.get("symbol", ""))})
+                except Exception as e:  # noqa: BLE001 - a data source can never break a page
+                    return self._json(200, {"on": True, "ready": True, "error": str(e)[:200],
+                                            "says": "Could not reach the CFTC this time."})
+            elif u.path == "/api/funds":
+                # Build 13F data for one stock: a deliberate action (POST, token-checked), never a
+                # poll. Without confirm it only answers the download plan and its size.
+                sym = sec_edgar.normalize_symbol(str(body.get("symbol", ""))[:12])
+                if sym and not sec_13f._TICKER_RE.match(sym):
+                    return self._json(400, {"error": "give a stock ticker such as AAPL"})
+                if not sources.is_on(sec_13f.SOURCE):
+                    return self._json(200, {"on": False, "says": "Big fund holdings is off. Switch it on under Data."})
+                contact = sources.contact_of(sec_13f.SOURCE)
+                if not contact:
+                    return self._json(200, {"on": True, "ready": False,
+                                            "says": "Big fund holdings needs the SEC contact under Data."})
+                if not sym:
+                    return self._json(400, {"error": "give a stock ticker"})
+                try:
+                    quarters = max(1, min(int(body.get("quarters", sec_13f.DEFAULT_QUARTERS)), sec_13f.MAX_QUARTERS))
+                except (TypeError, ValueError):
+                    return self._json(400, {"error": "quarters must be a whole number"})
+                if body.get("confirm") is not True:
+                    try:
+                        return self._json(200, {"on": True, "ready": True, "needs_confirm": True,
+                                                "plan": sec_13f.plan_for(sym, quarters, sec_13f.list_windows(contact))})
+                    except Exception as e:  # noqa: BLE001
+                        return self._json(200, {"on": True, "error": str(e)[:200],
+                                                "says": "Could not read the SEC's 13F page this time."})
+
+                def build_job():
+                    m = sec_13f.load_map()
+                    if not m.get("built_at") or time.time() - m["built_at"] > 14 * 86400:
+                        sec_13f.build_map(contact)
+                    cs = sec_13f.cusips_for(sym)["cusips"]
+                    res = sec_13f.build(contact, quarters, focus={sym: set(cs)} if cs else {},
+                                        rebuild_focus=bool(cs))
+                    if res["failed"]:      # said on the page as the job's error, never as "not built yet"
+                        raise RuntimeError(sec_13f.failed_says(res))
+                    return res
+                return self._json(200, {"on": True, "ready": True, **_start_job("funds", build_job)})
+            elif u.path == "/api/mood":
+                # Read news mood and crypto mood once now (POST, token-checked, never a poll).
+                try:
+                    from . import mood as mood_mod
+                    return self._json(200, mood_mod.read(str(body.get("symbol", ""))[:24] or None,
+                                                         str(body.get("phrase", ""))[:120] or None, fetch=True))
+                except ValueError as e:
+                    return self._json(400, {"error": str(e)[:200]})
+                except Exception as e:  # noqa: BLE001
+                    return self._json(200, {"error": str(e)[:200], "says": "Could not read the mood sources this time."})
             elif u.path == "/api/rates":
                 # Latest known US Treasury rates, token-checked for the same reason as filings.
                 # The timing rule still holds: a day's rate is used only from the day after it was set.
@@ -2459,7 +3104,7 @@ class _Handler(BaseHTTPRequestHandler):
                                               checked=ready["track"].get("fingerprint"))
                 else:
                     res = deployments.send_to_paper(body["strategy"], body["symbol"], tags=who)
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, {"promoted": res, "deployments": deployments.summary()})
             elif u.path == "/api/news-sources":
                 # Stricter from anywhere (two sources, a site off the official list); back to one source, or a
@@ -2480,7 +3125,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if body.get("answer") == "go" and step == "paper" and body.get("start"):
                     started = deployments.send_to_paper(s.name, symbol, tags=self._tags())
                     threading.Thread(target=self.live.sync_active, daemon=True).start()
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, {"answer": res, "started": started,
                                         "status": newsgate.status(s.news_check, s.name, symbol, step)})
             elif u.path.startswith("/api/alerts/"):
@@ -2508,6 +3153,30 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     return self._json(404, {"error": "not found"})
                 return self._json(200, res)
+            elif u.path.startswith("/api/market-alerts/"):
+                # Tell me when: add, remove, check, clear a price watch, and turn the kind on or
+                # off per away channel. No key, no address, no trading. A read-only remote visitor
+                # cannot reach these (remote.POST_RIGHTS); the local page and the CLI can.
+                act = u.path[len("/api/market-alerts/"):]
+                try:
+                    if act == "add":
+                        res = market_alerts.add(body, confirm_true=body.get("confirm") is True,
+                                                tags=deployments.DASHBOARD)
+                        market_alerts.start_if_needed()   # begin watching at once from the dashboard
+                    elif act == "remove":
+                        res = market_alerts.remove(str(body.get("id") or ""), tags=deployments.DASHBOARD)
+                    elif act == "check":
+                        res = market_alerts.check_now(body)
+                    elif act == "clear":
+                        res = market_alerts.clear_done(tags=deployments.DASHBOARD)
+                    elif act == "channel":
+                        res = alerts.set_channel_market(str(body.get("name") or ""),
+                                                        body.get("on") is True, tags=deployments.DASHBOARD)
+                    else:
+                        return self._json(404, {"error": "not found"})
+                except (market_alerts.AlertError, alerts.AlertError, ValueError) as e:
+                    return self._json(400, {"error": str(e)})
+                return self._json(200, res)
             elif u.path == "/api/version/switch":
                 # The user's own choice, on the page; an agent switches from the CLI, with --confirm-switch
                 # after the user said yes. The live checks are the same either way (versions.switch).
@@ -2522,15 +3191,31 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(409, {"error": str(e), "refused": True, "missing": e.missing,
                                             "can_anyway": all(m.get("escapable") for m in e.missing)})
                 threading.Thread(target=self.live.sync_active, daemon=True).start()
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, res)
+            elif u.path in ("/api/chat/send", "/api/chat/clear", "/api/chat/perm", "/api/chat/decide"):
+                # These steer an agent that runs commands, or answer it, so they are gated harder than
+                # the other steps of the user (``_chat_write_ok``). No command does any of them.
+                if self._not_the_page("this is the user's own step: do it on the dashboard page") \
+                        or not self._chat_write_ok():
+                    return
+                if u.path == "/api/chat/send":
+                    try:
+                        return self._json(200, {"sent": chat.send_user(body.get("text", ""), page=body.get("page"))})
+                    except chat.KeyRefused as e:   # nothing was stored, and the message is not in the answer
+                        return self._json(422, {"error": str(e), "refused": "looks_like_key"})
+                if u.path == "/api/chat/clear":
+                    return self._json(200, chat.clear())
+                if u.path == "/api/chat/perm":
+                    return self._json(200, self._chat_perm(body))
+                return self._json(200, self._chat_decide(body))
             elif u.path == "/api/stop":
                 res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"), tags=who)
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, {"stopped": res, "deployments": deployments.summary()})
             elif u.path == "/api/discard":
                 res = deployments.discard(body["strategy"], body.get("symbol"), tags=who)
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, {"discarded": res, "deployments": deployments.summary()})
             elif u.path == "/api/profile":
                 # The same six questions the chat asks. One definition, two places to
@@ -2552,7 +3237,7 @@ class _Handler(BaseHTTPRequestHandler):
                             release_raised_floor(state.load_config()["limits"].get(k), self.live)
                 if {state.AMOUNT, "goal", "max_total_loss_usd"} & set(answers):
                     auto_ideas.ask_view()
-                    self.live.publish("state", self.live.snapshot())     # the goal line on every open page is made from it
+                    self.live.push_state(wait=PUSH_WAIT)     # the goal line on every open page is made from it
                 return self._json(200, {**state.onboarding(), "goal_targets": auto_ideas.view().get("accounts") or []})
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which
@@ -2577,7 +3262,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 res = self.live.set_trade_settings(body["strategy"], body["symbol"], body.get("connection"),
                                                    body.get("mode", "off"), source=who["source"])
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, res)
             elif u.path in ("/api/accounts/start", "/api/accounts/keep", "/api/accounts/reopen"):
                 # Trading on a new account, taking back an end that was wrong, and how a balance
@@ -2594,11 +3279,11 @@ class _Handler(BaseHTTPRequestHandler):
                     res = T.start_account(body["connection"], body.get("floor_usd"), body.get("choices") or [],
                                           account=body.get("account"), positions=body.get("positions") or {},
                                           source=self.source)
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, res)
             elif u.path == "/api/accounts/label":
                 res = accounts.set_label(body["key"], body.get("label", ""))
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, {k: res.get(k) for k in ("key", "label")})
             elif u.path == "/api/approvals/decide":
                 # Approving places the order, so it is the user's answer; skipping one places nothing.
@@ -2606,7 +3291,7 @@ class _Handler(BaseHTTPRequestHandler):
                                       "dashboard page" if body.get("approve") else None):
                     return
                 res = T.decide(body["id"], bool(body.get("approve")))
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, res)
             elif u.path == "/api/kill":
                 # Stopping needs no check; turning trading back on is the user's own step.
@@ -2615,7 +3300,7 @@ class _Handler(BaseHTTPRequestHandler):
                                       "on the dashboard page"):
                     return
                 res = T.kill(bool(body.get("on")), source=who["source"], link_full=self._link_full())
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, res)
             elif u.path == "/api/practice":
                 # A practice run: the exact order the real account would place for this strategy's
@@ -2697,6 +3382,13 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/event-calendar/refresh":
                 # Reads the official pages of the event sources the user switched on, and no other.
                 return self._json(200, events.refresh(body.get("source")))
+            elif u.path == "/api/late-entry":
+                # Repeat a strategy's own test with the entry late (late_entry.py). It is no run and no try, and it changes
+                # nothing; the GET of this route has the result.
+                s, symbol = spec.get(str(body.get("strategy") or "")), str(body.get("symbol") or "").upper()
+                if symbol not in sceptic.markets_of(s):
+                    return self._json(400, {"error": f"{s.name} has no test on {symbol or 'that market'}"})
+                return self._json(200, _start_job(f"late-entry {s.name} {symbol}", lambda: late_entry.in_child(s.name, symbol)))
             elif u.path == "/api/sceptic/setting":
                 # Stricter from anywhere; looser (a lower mode, fewer steps held) is the user's own step.
                 change = {k: body[k] for k in ("mode", "before") if k in body}
@@ -2734,6 +3426,15 @@ class _Handler(BaseHTTPRequestHandler):
                 if act == "remove":
                     return self._json(200, lessons.remove(body.get("id"), added_by=me))
                 raise ValueError("unknown lessons action")
+            elif u.path == "/api/size-rule":
+                # Risking less while losing may be asked by anyone with the token; anything that risks more
+                # at any loss level is the user's own step, and bigger needs confirm_bigger on top.
+                rule = size_rule.validate({"mode": body.get("mode"), "steps": body.get("steps")})
+                if self._not_the_page(size_rule.needs_page(rule)):
+                    return
+                return self._json(200, {"ok": True, "size_while_losing": size_rule.set_rule(
+                    rule, source=who["source"], page=self._from_page(),
+                    confirm_bigger=body.get("confirm_bigger") is True)})
             # The remote link's ceiling and passphrase. Raising, unlocking and the passphrase need
             # a browser and the passphrase; lowering and ending sessions need neither. Clearing a
             # forgotten passphrase needs a browser on this computer, and lowers the link to read.
@@ -2774,7 +3475,7 @@ class _Handler(BaseHTTPRequestHandler):
                     res = T.set_stop_entries(on, dur, source=who["source"], link_full=self._link_full())
                 except trader.TradeError as e:
                     return self._json(400, {"error": str(e)})
-                self.live.publish("state", self.live.snapshot())
+                self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, res)
             elif u.path == "/api/auto-ideas/read":
                 # The person has read the code of one auto idea (page only). It still runs locked. "code" is
@@ -2800,6 +3501,11 @@ class _Handler(BaseHTTPRequestHandler):
                 if body.get("action") == "start" and not self._from_page() and body.get("yes") is not True:
                     return self._json(409, {"error": "Ask the user first: it uses their own AI plan. After their yes in the chat, send yes: true."})
                 return self._auto_ideas(lambda: first_run.act(body.get("action"), who["source"], body.get("over_limit_ok")))
+            elif u.path == "/api/auto-ideas/second-build":
+                # start (after a yes that saw what it uses of the AI plan) or stop. It only informs: no verdict, paper or trade.
+                if body.get("action") == "start" and body.get("yes") is not True:
+                    return self._json(409, {"error": SECOND_BUILD_UNCONFIRMED, "cost": second_build.COST})
+                return self._auto_ideas(lambda: second_build.act(body.get("action"), body.get("strategy"), body.get("symbol"), who["source"]))
             elif u.path == "/api/auto-ideas/lesson":
                 # done by a child, so no work of it is in this process and no lock is held while it waits
                 return self._json(200, auto_ideas.in_child("lesson", {**{k: body.get(k) for k in ("id", "act", "text")}, "source": who["source"]}))
@@ -2836,6 +3542,8 @@ class _Handler(BaseHTTPRequestHandler):
         return self._json(200, auto_ideas.status())
 
     def _events(self):
+        if self._in_gate:     # it never ends, so it would keep its place for good
+            return self._json(503, busy.told())
         q: queue.Queue = queue.Queue(maxsize=500)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -2845,8 +3553,10 @@ class _Handler(BaseHTTPRequestHandler):
         with self.live.lock:
             self.live.subscribers.append(q)
         try:
-            # the same words, with the same keys hidden, as /api/state: this first copy is what the page shows
-            first = f"event: state\ndata: {json.dumps(plain_words.payload(self.live.snapshot()), default=str)}\n\n"
+            try:    # the same words, with the same keys hidden, as /api/state: this first copy is what the page shows
+                first = f"event: state\ndata: {self._state_text()}\n\n"
+            except busy.Busy:       # the next state is on its way to every page
+                first = ": busy\n\n"
             self.wfile.write(first.encode())
             self.wfile.flush()
             while True:
@@ -2922,7 +3632,6 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool, remote_opts: Opti
         if open_browser:
             webbrowser.open(url)
         return
-    server.daemon_threads = True
     runner = None
     if remote_opts is not None:
         from . import remote

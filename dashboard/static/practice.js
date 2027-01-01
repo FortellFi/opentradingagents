@@ -4,6 +4,7 @@
  *  (PR / prun*) because the render test inlines page modules into one scope.
  */
 import {esc, isNum} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {post} from "./app.js";
 import {fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {canGoLive} from "./detail.js";
@@ -118,7 +119,7 @@ function prunOrder(o, fresh){
   const notional = isNum(o.notional_usd) ? ` <small>about ${esc(fmtUsd(o.notional_usd))}</small>` : "";
   const note = o.size_note ? `<div class="prun-risk-sub">${esc(o.size_note)}</div>` : "";   // your own size settings
   return `<div class="prun-sec">${esc(title)}</div>
-    <div class="prun-order">${prunSide(o.side)} ${esc(fmtQtyPR(qty))} ${esc(baseOf(o.symbol))}${notional}</div>${note}
+    <div class="prun-order">${prunSide(o.side)} ${esc(fmtQtyPR(qty))} ${assetMark(o.symbol)}${esc(baseOf(o.symbol))}${notional}</div>${note}
     <div class="btv-pg prun-pg">${cells.map(([k, v]) =>
       `<div class="btv-pcell"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`).join("")}</div>`;
 }
@@ -141,7 +142,7 @@ function baseOf(sym){ return String(sym || "").replace(/USDT$|USD$|PERP$/i, "") 
 
 /** The whole dialog body for a given state. Pure: the render test calls this directly. */
 export function prunDialogHTML(st){
-  const who = `<b>${esc(st.strategy)}</b> · ${esc(st.symbol)}`;
+  const who = `<b>${esc(st.strategy)}</b> · ${assetMark(st.symbol)}${esc(st.symbol)}`;
   const top = `<div class="prun-top"><h3 id="prun-t">Practice run</h3>
       <span class="prun-badge"><i></i>Nothing is sent</span></div>`;
   if (st.phase === "loading"){

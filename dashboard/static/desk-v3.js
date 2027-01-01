@@ -13,7 +13,9 @@
 import {esc, friendlyError, fmtPct, isNum, marketHoursLine, setHTML, joinParts, joinWords, PART_SEP, bareWords, orderWords} from "./util.js";
 import {detailsButton} from "./details.js";
 import {S, remoteCan, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
-import {D, actorOf, agentIcon, agentOf, claudeLine, costed, focusAgentTab, isClaudeAction, loadPaper, openStopOf, paperReady, stratHref} from "./desk.js";
+import {D, actorOf, agentIcon, agentOf, claudeLine, costed, focusAgentTab, fundingOf, isClaudeAction, loadPaper, openStopOf, paperReady, stratHref} from "./desk.js";
+import {assetMark} from "./assetmark.js";
+import {AGENT_MARKS, agentBrand} from "./agentmarks.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {versionLine} from "./version.js";
 import {logCheckLine} from "./logcheck.js";
@@ -21,7 +23,10 @@ import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHT
 import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctScope, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
+import {ensurePaperAccounts, paperTestCount, paperTestSection} from "./paperaccounts.js";
+import {LPG_WAIT, lpgAfter, lpgBar, lpgCut, lpgEnsure, lpgKeepFocus, lpgListAttrs, lpgRecord, lpgState, lpgTop, lpgUpto, lpgWhole} from "./paging.js";
 import {AI, aiCard, aiTileLine, aiCodeNotice} from "./autoideas.js";
+import {aeOverviewCard} from "./afterentry.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
 
@@ -32,7 +37,7 @@ if (typeof wireWhatif === "function") wireWhatif();
 const DV = {stageFilter: "live", actShowAll: false, actFilter: "all", posSort: "stop",
             search: "", sort: {idea: "name", backtest: "steadiness", paper: "verdict", live: "stop"},
             ap: {type: "all", strat: "", mkt: "", ven: "", q: "", when: "all", from: "", to: "", cal: {open: false, view: ""}},
-            cp: {type: "all", q: "", when: "all"}, cpSel: null, hilite: "", modal: null,
+            cp: {type: "all", q: "", when: "all"}, cpSel: null, apSel: null, apScroll: 0, hilite: "", modal: null,
             pos: {ven: "", strat: "", mkt: "", side: "", kind: "", q: "", trade: ""},
             gv: "all", gvMenu: false, deskTab: "overview", agentModal: null, heroMode: "real", modeOpen: {},
             eqTab: "equity", eqRange: "all", posTab: "open"};
@@ -106,7 +111,16 @@ const esc2 = v => esc(String(v == null ? "" : v));
 /* ── reading the snapshot ─────────────────────────────────────────────────── */
 // the trading snapshot as the chosen account view sees it (accounts.js): the accounts trading now by
 // default, one ended account, or all of them
-function tr(){ return acctTrading((S.data && S.data.trading) || {}); }
+function tr(){ return REC.on ? REC.on.trading : acctTrading((S.data && S.data.trading) || {}); }
+/* The Activity and Agents pages read the whole record (paging.js), not only the newest rows the
+   snapshot carries. Inside withRecord the trading view and the signals are that record, with the same
+   account view applied; everywhere else on the dashboard they stay the snapshot's own. */
+const REC = {on: null};
+function withRecord(rec, fn){
+  const was = REC.on;
+  REC.on = {signals: rec.signals, trading: acctTrading({...((S.data && S.data.trading) || {}), journal: rec.journal})};
+  try { return fn(); } finally { REC.on = was; }
+}
 // The venue a connection belongs to, as one grouping key: two connections of the same venue
 // share it, so the venue menu lists the venue once and a venue scope
 // covers them all. Matches the brand key the Connect entries use.
@@ -1124,7 +1138,7 @@ function modalRows(pos, linkOrders){
     const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7;
     const prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
     return `<tr${DV.hilite && p.symbol === DV.hilite ? ' class="hl"' : ""}>
-      <td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}${marketHoursLine(p.market_hours)}</td>
+      <td class="pm-mkt" data-label="Market">${assetMark(p.symbol)}${esc(shortSym(p.symbol))}${marketHoursLine(p.market_hours)}</td>
       <td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}</td>
       <td data-label="Strategy"><a class="pm-strat" href="${stratHref(p.strategy, p.symbol)}">${esc(p.strategy)}</a></td>
       <td class="mut" data-label="Venue">${esc(venueTabName(p.connection || "") || "n/a")}</td>
@@ -1177,7 +1191,7 @@ function posPanelRow(p){
                  p.openedAt ? `opened ${ago(p.openedAt)}` : ""].filter(Boolean).join(", ");
   const dist = isNum(p.distPct) ? `${p.distPct.toFixed(1)}%` : "";
   return `<div class="pp-row" data-m-tone="${p.side === "short" ? "red" : "green"}" title="${esc(title)}">
-    <div class="pp-mkt"><span class="pp-sym">${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}<span class="pp-strat">${esc(p.strategy)}${ven ? PART_SEP + esc(ven) : ""}</span></div>
+    <div class="pp-mkt"><span class="pp-sym">${assetMark(p.symbol)}${esc(shortSym(p.symbol))}</span><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}<span class="pp-strat">${esc(p.strategy)}${ven ? PART_SEP + esc(ven) : ""}</span></div>
     <div class="pp-stop" title="${dist ? dist + " to stop" : "no stop distance"}"><div class="pp-bar ${barCls}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pp-dist">${dist || "n/a"}</span></div>
     <div class="pp-rt"><span class="pp-pnl ${toneOf(p.openPnl)}">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</span>${isNum(p.riskUsd) ? `<span class="pp-risk">${fmtUsd(p.riskUsd)}</span>` : ""}</div>${marketHoursLine(p.market_hours)}</div>`;
 }
@@ -1223,6 +1237,7 @@ function pipeline(pos){
   // "needs code". The tile's number is still exactly the sum of its hover rows.
   const nLive = liveStrats.length, nNoCode = nDesc - nDescCode;
   const nRuleOff = firedStrategies().filter(x => !liveStrats.includes(x)).length;
+  const nTest = typeof paperTestCount === "function" ? paperTestCount() : 0;   // solo accounts of a paper test, apart from the tracks
   const tiles = [
     {k: "idea", lab: "Describe", c: nDesc, sub: nDesc ? `${nDescCode} with code` : "tell your agent",
      status: nDesc === 0 ? "grey" : nNoCode ? "amber" : "neutral", word: nNoCode ? "needs code" : "",
@@ -1230,10 +1245,10 @@ function pipeline(pos){
     {k: "backtest", lab: "Backtest", c: nBt, sub: nRunning ? `${nRunning} running now` : nBt ? `${nBt} tested, ${nPass} passed` : "none tested",
      status: nBt === 0 && !nRunning ? "grey" : nFail ? "amber" : "green", word: nBt === 0 && !nRunning ? "" : nFail ? "some failed" : "all passed",
      kv: [["Passed", nPass], ["Failed", nFail]]},
-    {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "",
-     sub: !paperReady() ? "loading…" : nPaper ? `${pReady} ready` : "none on paper",
+    {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "", sub: (!paperReady() ? "loading…" : nPaper ? `${pReady} ready` : "none on paper") + (nTest ? `, ${nTest.toLocaleString("en-US")} in test` : ""),
      status: !paperReady() || nPaper === 0 ? "grey" : pDrift ? "amber" : "green", word: !paperReady() || nPaper === 0 ? "" : pDrift ? "needs a look" : "ready",
-     kv: paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]]},
+     kv: (paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]])
+       .concat(nTest ? [["In the paper test", nTest.toLocaleString("en-US")]] : [])},
     // the count stays what is switched on; a strategy its own rule switched off is named in the small line
     {k: "live", lab: "Live", c: nLive, sub: `${inTrade} position${inTrade === 1 ? "" : "s"} open${nRuleOff ? `, ${nRuleOff} switched off by your rule` : ""}`,
      status: nLive === 0 ? "grey" : lAttn ? "red" : lSkip ? "amber" : "green", word: nLive === 0 ? "" : lAttn ? "needs attention" : lSkip ? "skipped" : "running",
@@ -1284,7 +1299,7 @@ function runInfo(btRun, runsAll){
   }
   const c = btRun.costs;
   let cost, amber = false;
-  if (costed(btRun)) cost = `costs ${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps${openStopOf(btRun) ? `, ${openStopOf(btRun).text}` : ""}`;
+  if (costed(btRun)) cost = `costs ${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps, ${fundingOf(btRun).text}${openStopOf(btRun) ? `, ${openStopOf(btRun).text}` : ""}`;
   else if (c){ cost = "no costs charged"; amber = true; }
   else cost = "costs not recorded";
   return {which, cost, amber};
@@ -1371,6 +1386,7 @@ function stageState(s, pos){
             ["Market", btSyms.length ? `${btSyms.slice(0, 2).map(shortSym).join(", ")}${tf ? " " + tf : ""}` : null],
             ["From", ri ? ri.which : null],
             ["Costs", shown.costs ? (costed(shown) ? `${bps(shown.costs.fee_bps)} + ${bps(shown.costs.slippage_bps)} bps${shown.costs.venue ? `, ${shown.costs.venue}` : shown.costs.assumed ? ", assumed" : ""}` : "none charged") : "not recorded"],
+            ["Funding", shown.costs ? fundingOf(shown).text : null],
             ...(openStopOf(shown) ? [["Stops at the open", openStopOf(shown).word]] : [])];
     btNote = !btPass && reason ? reason : (!btOnMkt && liveMkts.size ? "Tested on another market" : "");
   }
@@ -1942,7 +1958,7 @@ function ideaCards(pos){
   return stageHint(`${rows.length} idea${rows.length === 1 ? "" : "s"}, ${nCode} with code written`) + toolbar("idea") + `<div class="d3-ggrid">${sorted.map(s => {
     const mk = (s.markets || []);
     const chips = `<span class="ichip">${esc(s.timeframe || "no timeframe")}</span>`
-      + mk.slice(0, 3).map(m => `<span class="ichip">${esc(shortSym(m))}</span>`).join("")
+      + mk.slice(0, 3).map(m => `<span class="ichip">${assetMark(m)}${esc(shortSym(m))}</span>`).join("")
       + (mk.length > 3 ? `<span class="ichip mut">+${mk.length - 3}</span>` : "");
     // the idea card reads the same run the Desk and Backtest cards do (st.btRun / st.btCurve), so its
     // number, sparkline and the "which run" line below never come from a different, rosier try
@@ -1980,16 +1996,17 @@ function comparedWith(run){
   if (!run) return null;
   const tag = isNum(run.n) ? `try ${run.n}` : "last run";
   const c = run.costs;
-  return `${tag}, ${costed(run) ? `${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps${openStopOf(run) ? `, ${openStopOf(run).text}` : ""}` : c ? "no costs" : "costs not recorded"}`;
+  return `${tag}, ${costed(run) ? `${bps(c.fee_bps)} + ${bps(c.slippage_bps)} bps, ${fundingOf(run).text}${openStopOf(run) ? `, ${openStopOf(run).text}` : ""}` : c ? "no costs" : "costs not recorded"}`;
 }
 function expectedFor(strategy, symbol){ const r = expectedRunFor(strategy, symbol); return r ? r.metrics : null; }
 const tsMs = t => isNum(t) ? (t < 1e12 ? t * 1000 : t) : Date.now();
 const sharedCosts = tracks => { const s = new Set(tracks.filter(t => isNum(t.fee_bps) || isNum(t.slippage_bps)).map(t => `${+t.fee_bps || 0}+${+t.slippage_bps || 0} bps`)); return s.size === 1 ? [...s][0] : ""; };
 function paperView(){
   if (!paperReady()) return `<div class="d3-paperload" role="status"><span class="bt-spin" aria-hidden="true"></span>Paper tracks are still loading. The rest of the Desk is ready.</div>`;
-  const tracks = (D.paper || []);
-  if (!tracks.length)
-    return stageEmpty("Nothing on paper", "Press “Try it on paper” on an idea that passed its backtest.");
+  const tracks = D.paper || [];
+  // a paper test (many solo accounts, paperaccounts.js) sits below the user's own tracks
+  const test = typeof paperTestSection === "function" ? paperTestSection() : "";
+  if (!tracks.length) return stageEmpty("Nothing on paper", "Press “Try it on paper” on an idea that passed its backtest.") + test;
   const models = tracks.map(paperModel);
   const paperSort = {
     verdict: (a, b) => (a.verdictIn ?? 1e9) - (b.verdictIn ?? 1e9),
@@ -2018,7 +2035,7 @@ function paperView(){
     } else cards.push(paperCard(m, byStrat, pos));
   });
   return stageHint(`Forward test, is each market behaving like its backtest?${costs ? ` Returns are after ${esc(costs)}${tracks.some(t => (t.costs || {}).assumed) ? ", assumed for lack of a known venue cost" : ""}.` : ""}`)
-    + toolbar("paper") + `<div class="d3-ggrid">${cards.join("")}</div>`;
+    + toolbar("paper") + `<div class="d3-ggrid">${cards.join("")}</div>` + test;
 }
 /* An Auto-ideas idea on trial across several markets, as one card: the name, how many markets, the
    trial progress over all of them (the slower gate, trades), the result over all, and the markets
@@ -2119,7 +2136,7 @@ function recentSide(rc, which){ if (!rc) return null; return rc[which] || rc; }
    The whole card opens the paper page; only the strategy name links to the strategy page. */
 function paperCard(r, byStrat, pos){
   if (r.error) return `<div class="d3-gcard pc" data-detopen="paper|${esc(r.strategy)}|${esc(r.symbol)}" data-search="${searchData(r.strategy, r.symbol)}">
-    <div class="gh"><b>${esc(r.strategy)}</b> <span class="sy">${esc(shortSym(r.symbol))}</span></div>
+    <div class="gh"><b>${esc(r.strategy)}</b> <span class="sy">${assetMark(r.symbol)}${esc(shortSym(r.symbol))}</span></div>
     <div class="pr-progl down">${esc(friendlyError(r.error))}</div></div>`;
   const [pw, pcls] = r.pill;
   // An example: the "Example" pill and its one sentence, a spark to watch, but no progress bar, no
@@ -2156,7 +2173,7 @@ function paperCard(r, byStrat, pos){
       ${r.paperWin != null ? `<span class="pr-win2" title="Win rate on paper${r.expWin != null ? `, vs the backtest's ${Math.round(r.expWin)}%` : ""}">${Math.round(r.paperWin)}% win</span>` : ""}</div>` : "";
   const st = stageState(byStrat[r.strategy] || {strategy: r.strategy}, pos);
   return `<div class="d3-gcard pc ${r.group}" data-detopen="paper|${esc(r.strategy)}|${esc(r.symbol)}" data-search="${searchData(r.strategy, r.symbol)}">
-    <div class="gh"><a class="snm" href="${stratHref(r.strategy, r.symbol)}">${esc(r.strategy)}</a> <span class="sy">${esc(shortSym(r.symbol))}</span><span class="rpill ${pcls} has-tip tip-r pc-pill">${pw}${pillTip}</span></div>
+    <div class="gh"><a class="snm" href="${stratHref(r.strategy, r.symbol)}">${esc(r.strategy)}</a> <span class="sy">${assetMark(r.symbol)}${esc(shortSym(r.symbol))}</span><span class="rpill ${pcls} has-tip tip-r pc-pill">${pw}${pillTip}</span></div>
     <div class="pr-prog has-tip"><div class="pbar"><i style="width:${r.fill.toFixed(0)}%"></i></div><div class="pr-progl">${esc(prog)}</div>${progTip}</div>
     ${dotsRow || hold || ref ? `<div class="pc-foot">${dotsRow}${hold}${ref}</div>` : ""}
     ${nums}${recentLine(recentSide(r.t && r.t.last_days, "paper"))}${newsCardLine(byStrat[r.strategy])}${versionLine(r.strategy, r.symbol, "paper")}${cardSpark(ps)}
@@ -2263,7 +2280,7 @@ function detOf(e){
    one comes, still shows as a warning. tests/test_event_lists.py fails on an engine event that is
    neither drawn below nor listed here. */
 const ACTIVITY_NOT_DRAWN = new Set(["approval_requested", "approvals_cancelled", "book_check_set", "book_record_set", "connection_added", "connection_removed",
-  "event_pause_set", "foreign_positions", "journal_unreadable", "kill_switch", "limits_set", "stop_moved", "switch_off_rule", "trade_settings", "weight_moved", "weights_set"]);
+  "event_pause_set", "foreign_positions", "journal_unreadable", "kill_switch", "limits_set", "size_rule_set", "stop_moved", "switch_off_rule", "trade_settings", "weight_moved", "weights_set"]);
 const ACCOUNT_WORDS = {account_seen: "account", account_ended: "account ended", account_changed: "new account",
                        account_started: "account started", account_reopened: "account not ended", account_balance_rose: "balance rose", account_kept: "account"};
 /* An account event as one short line. The server's full sentence is never dropped: it opens in the
@@ -2282,13 +2299,13 @@ function accountSay(e){
 }
 function activityItems(pos, withClaude){
   const out = [];
-  sigLog().forEach(s => {
+  (REC.on ? REC.on.signals : sigLog()).forEach(s => {
     const ts = s.logged_at ? s.logged_at * 1000 : s.bar_ts;
     const word = s.action === "long" ? "long" : s.action === "short" ? "short" : "exit";
-    out.push({type: "signal", ts, symbol: s.symbol, strategy: s.strategy, title: word, sub: s.reason || "", det: detOf(s)});
+    out.push({type: "signal", ts, symbol: s.symbol, strategy: s.strategy, title: word, sub: s.reason || "", det: detOf(s), ev: s});
   });
   (tr().journal || []).forEach(e => {
-    const ts = (e.at || 0) * 1000, base = {ts, symbol: e.symbol, strategy: e.strategy, venue: e.connection, det: detOf(e)};
+    const ts = (e.at || 0) * 1000, base = {ts, symbol: e.symbol, strategy: e.strategy, venue: e.connection, det: detOf(e), ev: e};
     if (e.event === "opened") out.push({...base, type: "fill", title: `${e.side || "opened"}`, sub: `${isNum(e.qty) ? fmtQty(e.qty) + " " : ""}@ ${isNum(e.entry) ? fmtP(e.entry) : "?"}`});
     else if (e.event === "closed") out.push({...base, type: "close", title: e.side || "", pnl: e.pnl, sub: e.exit_reason || e.reason || "exit"});
     // a failed CLOSE is not a refused order: nothing new opened, the position is still open and the
@@ -2424,40 +2441,34 @@ export function eventLine(x){
   out.lead = out.lead.trim();
   return out;
 }
-/* The row's plain sentence, no markup: the hover title and the Details window's first line, and what
-   the per-type test reads to hold every row to one short line. */
+/* The row's plain sentence, no markup: the hover title, the row's spoken name, the title of its details
+   page and the Details window's first line, and what the per-type test reads to hold every row to one
+   short line. */
 export function eventText(x){
   const p = eventLine(x);
   if (p.html != null) return p.html.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
   return `${p.lead}${p.word ? (p.lead ? " " : "") + p.word : ""}${p.tail || ""}`.trim();
 }
 /* The rendered row. `withFacts` (the Activity page) folds the structured facts into the one Details
-   window so they never sit inline as a grey block; the Overview feed leaves them out and stays lean. */
-function evLine(x, withFacts){
+   window so they never sit inline as a grey block. `short` (the Overview feed) leaves out the trailing
+   part of a plain fill, close, signal, skip or refusal ("ETH short closed", not the size, price, exit or
+   reason), never the market, side or state word: that part is read on the row's own details page. An
+   event with its own word (a fill confirmed or unknown, a floor event) keeps it, because it is the message. */
+const SHORT_TYPES = new Set(["fill", "close", "signal", "skipped", "refused"]);
+function evLine(x, withFacts, short){
   const p = eventLine(x);
   const cnt = x.count > 1 && x.type !== "skipped" ? ` <span class="d3-xn">×${x.count}</span>` : "";
   if (p.html != null) return p.html + cnt;
   const lead = p.lead ? esc(p.lead) : "";
-  const txt = (p.word ? `${lead ? lead + " " : ""}${kword(x.type, esc(p.word), p.wtone)}` : lead) + esc2(p.tail || "");
+  const txt = (p.word ? `${lead ? lead + " " : ""}${kword(x.type, esc(p.word), p.wtone)}` : lead) + (short && !x.word && SHORT_TYPES.has(x.type) ? "" : esc2(p.tail || ""));
   // one short line; the long story (structured facts, and the raw venue text when the server sent it)
   // opens in the shared Details window, a clear space after the sentence
   const facts = withFacts ? p.facts : [];
   // a "Details" button only when the window adds words (a refusal, venue text, a news reason); a
-  // plain signal or fill adds only its figures, so no button here: its whole row is made clickable
-  // in activityPage (evRowFacts) and opens the same window.
+  // plain signal or fill adds only its figures, so no button here: those are on the row's own
+  // details page, which a click anywhere else on the row opens.
   const det = p.detail ? " " + detailsButton(p.detail, "Details", eventText(x), facts) : "";
   return txt + det + cnt;
-}
-/* The Activity row's own attributes when a plain signal or fill carries only figures: the row opens
-   the shared Details window on click and on Enter/Space, so there is no noisy inline button. Empty
-   for a refusal/venue row (it keeps its button), an agent/news row, and a row with nothing extra. */
-function evRowFacts(x){
-  const p = eventLine(x);
-  if (p.detail || p.html != null) return "";
-  const facts = Array.isArray(p.facts) ? p.facts.filter(f => Array.isArray(f) && f.length >= 2) : [];
-  if (!facts.length) return "";
-  const say = eventText(x);
-  return ` role="button" tabindex="0" data-detailsfacts="${esc(JSON.stringify(facts))}" data-detailstitle="Details" data-detailssay="${esc(say)}" aria-label="${esc(say)}, open details"`;
 }
 function activityCard(pos){
   const all = activityItems(pos);
@@ -2466,8 +2477,11 @@ function activityCard(pos){
     const tt = evTitle(x);
     // the venue is shown so two fills/closes on different venues are not read as one duplicate (item h)
     const ven = x.venue ? `<span class="ev-ven">${esc(venueTabName(x.venue))}</span>` : "";
-    return `<div class="d3-ev" data-m-key="${mKeyOf(x)}" data-m-tone="${toneForEvent(x)}"${tt ? ` title="${esc(tt)}"` : ""}><span class="eglyph ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
-      <div class="etx">${evLine(x)}${ven}</div>${evPnl(x)}<span class="etm">${esc(ago(x.ts))}</span></div>`;
+    // every row opens the same activity details page the timeline opens, keyed by its stable mKey; a
+    // real link inside the row still wins (handled in app.js). The short form keeps the card lean.
+    const k = mKeyOf(x), say = eventText(x);
+    return `<div class="d3-ev d3-ev-click" data-m-key="${k}" data-m-tone="${toneForEvent(x)}" role="button" tabindex="0" data-apopen="${esc(k)}" aria-label="${esc(say)}, open details"${tt ? ` title="${esc(tt)}"` : ""}><span class="eglyph ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
+      <div class="etx">${x.symbol && say.startsWith(shortSym(x.symbol)) ? assetMark(x.symbol) : ""}${evLine(x, false, true)}${ven}</div>${evPnl(x)}<span class="etm">${esc(ago(x.ts))}</span></div>`;
   }).join("")
     : emptyState(EMPTY_ICONS.feed, "No activity yet", "Fills, closes and alerts appear here as they happen.");
   // item 6: the "all activity" link sits at the card's top right, the same style as the Agents card's
@@ -2506,7 +2520,10 @@ function apMatch(x){
   if (f.mkt && x.symbol !== f.mkt) return false;
   if (f.ven && x.venue !== f.ven) return false;
   const q = (f.q || "").trim().toLowerCase();
-  return !q || `${x.strategy || ""} ${x.symbol || ""} ${x.sub || ""} ${x.title || ""}`.toLowerCase().includes(q);
+  // the timeline shows an agent row as a short line, but search still reaches the full sentence the
+  // record holds (an idea's reason, a lesson's text), so nothing is lost to the shortening
+  const full = x.ev && (x.ev.says || x.ev.text) ? ` ${x.ev.says || ""} ${x.ev.text || ""}` : "";
+  return !q || `${x.strategy || ""} ${x.symbol || ""} ${x.sub || ""} ${x.title || ""}${full}`.toLowerCase().includes(q);
 }
 function apFilters(all){
   const types = ["all", "signal", "fill", "close", "skipped", "refused", "risk", "news", "claude"];
@@ -2573,43 +2590,171 @@ function apTimeRow(){
     </span>
   </div>`;
 }
-function activityPage(){
+const AP_KEEP = {signals: null, journal: null, view: "", lists: {}};
+function apRows(rec, part, upto){
+  const view = JSON.stringify([acctScope(), acctAll().map(a => [a.key, a.label, a.connection, a.current]), ((S.data.trading || {}).limits || {}).max_open_positions]);
+  if (AP_KEEP.signals !== rec.signals || AP_KEEP.journal !== rec.journal || AP_KEEP.view !== view)
+    Object.assign(AP_KEEP, {signals: rec.signals, journal: rec.journal, view, lists: {}});
   // builds and backtests are research, not trading: the Agents page lists them, and hundreds of
   // them here would bury the trades
   const research = x => x.type === "claude" && ["built", "backtest"].includes((x.ev || {}).event);
-  const all = activityItems(openPositions(), true).filter(x => isNum(x.ts) && !research(x)).sort((a, b) => b.ts - a.ts);
-  const items = all.filter(apMatch);
+  const key = part === "all" ? part : `${part}:${upto}`;
+  return AP_KEEP.lists[key] || (AP_KEEP.lists[key] = withRecord(part === "all" ? rec : lpgUpto(rec, upto, part === "new"),
+    () => activityItems(openPositions(), true).filter(x => isNum(x.ts) && !research(x)).sort((a, b) => b.ts - a.ts)));
+}
+function activityPage(){
+  lpgEnsure();
+  const f = DV.ap, rec = lpgRecord(), all = apRows(rec, "all"), live = all.filter(apMatch);
+  const pg = lpgState("ap", JSON.stringify([f.type, f.strat, f.mkt, f.ven, f.q, f.when, f.from, f.to, acctScope()]), rec);
+  // a later page is held on the rows that were there when it was opened; newer ones are only counted
+  const held = pg.p > 1 && rec.seq > pg.upto;
+  const items = held ? apRows(rec, "held", pg.upto).filter(apMatch) : live;
+  const fresh = held ? apRows(rec, "new", pg.upto).filter(apMatch).length : 0;
+  const cut = lpgCut("ap", items);
   const days = [];
   let cur = null;
-  items.forEach(x => { const key = new Date(x.ts).toDateString();
+  cut.rows.forEach(x => { const key = new Date(x.ts).toDateString();
     if (!cur || cur.key !== key){ cur = {key, label: dayLabel(x.ts), items: []}; days.push(cur); } cur.items.push(x); });
   const row = x => {
     // the quiet second line: strategy, market and venue as small tags, no " · " separators
     const tags = [];
     if (x.strategy) tags.push(`<a class="ap-tag ap-strat" href="${stratHref(x.strategy, x.symbol)}">${esc(x.strategy)}</a>`);
-    if (x.symbol) tags.push(`<span class="ap-tag ap-sym">${esc(shortSym(x.symbol))}</span>`);
+    if (x.symbol) tags.push(`<span class="ap-tag ap-sym">${assetMark(x.symbol)}${esc(shortSym(x.symbol))}</span>`);
     // an account-wide event (the loss floor) has no strategy or market: its venue alone says where
     if (x.venue) tags.push(`<span class="ap-tag ap-ven">${esc(venueTabName(x.venue))}</span>`);
     const meta = tags.length ? `<div class="ap-meta">${tags.join("")}</div>` : "";
-    // the stop, target, size and other figures are not a third row of boxes: they open in the one
-    // shared Details window (evLine with facts), so a row is one line plus the quiet tag line
+    // the stop, target, size and other figures are not a third row of boxes: they are on
+    // the row's own details page, so a row is one line plus the quiet tag line
     const tt = evTitle(x);
-    const rf = evRowFacts(x);
-    return `<div class="ap-item${rf ? " ap-click" : ""}" data-m-key="${mKeyOf(x)}" data-m-tone="${toneForEvent(x)}"${rf}><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
+    // every row opens its own details page (item 4): the whole row is a button, keyed by its stable
+    // mKey. A real link inside it (the strategy) still wins, handled in app.js. The one short line
+    // carries no inline figures; they are on the details page. A refusal keeps its Details button. An
+    // agent row shows the agent's own small brand logo on its icon (cpNode), the badge the Agents
+    // page uses, so the agent is recognised at a glance; every other row keeps its event glyph.
+    const k = mKeyOf(x), say = eventText(x);
+    const ic = (x.type === "claude" && isClaudeAction(x.ev)) ? cpNode(x.ev, claudeType(x.ev))
+      : `<span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>`;
+    return `<div class="ap-item ap-click" data-m-key="${k}" data-m-tone="${toneForEvent(x)}" role="button" tabindex="0" data-apopen="${esc(k)}" aria-label="${esc(say)}, open details">${ic}
       <div class="ap-tx"><div class="ap-line"${tt ? ` title="${esc(tt)}"` : ""}>${evLine(x, true)}</div>${meta}</div>
       <div class="ap-right">${evPnl(x)}<span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></div>`;
   };
-  const body = days.length ? days.map(d => `<section class="ap-day" data-m-list="pageact:${esc(d.label)}"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(row).join("")}</section>`).join("")
+  const body = days.length ? days.map(d => `<section class="ap-day" data-m-list="pageact:${cut.p > 1 ? `${cut.p}:` : ""}${esc(d.label)}"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(row).join("")}</section>`).join("")
+    : cut.wait ? LPG_WAIT
     : emptyState(EMPTY_ICONS.search, "No matching activity", "No events match these filters.");
   return `<div class="ap-wrap pagepad">
-    <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
+    <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${live.length === all.length ? `${all.length}` : `${live.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
     ${logCheckLine()}
     ${apFilters(all)}
-    <div class="ap-timeline">${body}</div></div>`;
+    ${lpgTop(cut, fresh)}
+    <div class="lpg-list"${lpgListAttrs(cut, "Events")}>
+    <div class="ap-timeline">${body}</div></div>${lpgBar(cut, "Events")}</div>`;
+}
+/* The same date and time, read in UTC, for the row's details page (local time sits beside it). */
+const utcDT = ts => isNum(ts) ? new Date(ts).toLocaleString("en-GB", {timeZone: "UTC", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}).replace(",", "") : "";
+// how long a position was open, in plain words, from the two times the record holds
+function apDur(secs){
+  if (!isNum(secs) || secs < 0) return "";
+  const s = Math.round(secs);
+  if (s < 90) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 90) return `${m} min`;
+  const h = Math.floor(m / 60), mm = m % 60;
+  if (h < 24) return mm ? `${h}h ${mm}m` : `${h}h`;
+  const d = Math.floor(h / 24), hh = h % 24;
+  return hh ? `${d}d ${hh}h` : `${d}d`;
+}
+const apAcctLabel = k => { const a = acctAll().find(x => x && x.key === k); return (a && a.label) || String(k); };
+/* The recorded figures for one activity row, in a sensible order, per kind. Only fields the record
+   actually holds are shown; nothing is computed that was not written down. `posTab` names the
+   Positions tab the row links to (a closed trade -> Past, an open fill -> the open list), or null. */
+function activityFacts(x){
+  const e = x.ev || {}, g = [];
+  const num = (lab, v, fmt, tone) => { if (isNum(v)) g.push([lab, fmt ? fmt(v) : String(v), tone || ""]); };
+  const r = isNum(e.net) ? e.net : isNum(e.r) ? e.r : null;
+  if (x.type === "close"){
+    if (isNum(e.pnl)) g.push(["Result", fmtUsdS(e.pnl), e.pnl >= 0 ? "up" : "down"]);
+    if (isNum(r)) g.push(["Return", `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`, r >= 0 ? "up" : "down"]);
+    const why = e.exit_reason || e.reason; if (why) g.push(["Why it closed", String(why)]);
+    const held = (isNum(e.at) && isNum(e.opened_at)) ? apDur(e.at - e.opened_at) : ""; if (held) g.push(["Held for", held]);
+    num("Entry", e.entry, fmtP); num("Exit", e.exit, fmtP); num("Size", e.qty, fmtQty); num("Fees", e.fee, fmtUsd);
+    if (e.account) g.push(["Account", apAcctLabel(e.account)]);
+    return {facts: g, posTab: "past"};
+  }
+  if (x.type === "fill"){
+    if (x.title || e.side) g.push(["Side", String(x.title || e.side)]);
+    num("Size", e.qty, fmtQty); num("Price", e.entry, fmtP); num("Stop", e.stop, fmtP); num("Target", e.target, fmtP);
+    const slip = isNum(e.slippage_usd) ? fmtUsd(e.slippage_usd) : isNum(e.slippage) ? fmtUsd(e.slippage) : isNum(e.slippage_bps) ? `${e.slippage_bps} bps` : "";
+    if (slip) g.push(["Slippage", slip]);
+    if (e.account) g.push(["Account", apAcctLabel(e.account)]);
+    return {facts: g, posTab: "open"};
+  }
+  if (x.type === "signal"){
+    num("Ref price", e.ref_price, fmtP); num("Stop", e.stop, fmtP); num("Target", e.target, fmtP);
+    if (e.reason) g.push(["Reason", String(e.reason)]);
+    return {facts: g, posTab: null};
+  }
+  if (x.type === "refused" || x.type === "skipped"){
+    const full = x.detail || x.raw || x.sub || ""; if (full) g.push(["Reason", String(full)]);
+    return {facts: g, posTab: null};
+  }
+  return {facts: Array.isArray(x.det) ? x.det : [], posTab: null};
+}
+/* The details page for one activity row (item 4): the full sentence, the figures it recorded, its
+   strategy, market, venue, who ran it where known, and the time in local and UTC. An agent's row
+   reuses the agent action page, with Back to Activity. If the row is no longer in the loaded data,
+   it says so plainly. Only recorded fields; nothing invented. */
+function activityDetail(key){
+  const back = `<button class="d3-back2" data-apback>‹ Activity</button>`;
+  // a row of a later page is in the whole record (paging.js), not in the newest events of the state
+  lpgEnsure();
+  const x = apRows(lpgRecord(), "all").find(r => mKeyOf(r) === key)
+    || activityItems(openPositions(), true).filter(r => isNum(r.ts)).find(r => mKeyOf(r) === key);
+  if (!x) return `<div class="ap-wrap pagepad"><div class="ap-top">${back}<h1>Activity details</h1></div>
+    <div class="d3-emptyfeed" style="padding:30px 20px">This entry is no longer in the activity log that is loaded here. Go back and open it from the timeline.</div></div>`;
+  // an agent action opens the agent action page, with Back to Activity
+  if (x.type === "claude" && isClaudeAction(x.ev)) return claudeDetail(claudeKey(x.ev), back);
+  const say = eventText(x);
+  // the time is read once, here, in local and UTC: there is no second "Time (UTC)" row in the grid
+  const head = `<span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
+    <div class="cd-ttx"><div class="cd-title">${esc(say)}</div>
+      <div class="cd-when">${esc(fmtDT(x.ts))}${PART_SEP}${esc(utcDT(x.ts))} UTC</div></div>`;
+  const grid = [];
+  if (x.strategy) grid.push(["Strategy", x.strategy]);
+  if (x.symbol) grid.push(["Market", shortSym(x.symbol)]);
+  if (x.venue) grid.push(["Venue", venueTabName(x.venue)]);
+  // the recorded figures this kind of row holds (result, return, why it closed, how long it was held,
+  // the fill side/size/price/stop/target/slippage, a signal's levels, a refusal's full reason)
+  const af = activityFacts(x);
+  af.facts.forEach(f => { if (Array.isArray(f) && f.length >= 2 && f[1] != null && f[1] !== "") grid.push([String(f[0]), String(f[1]), f[2] || ""]); });
+  // what the Details window of this row holds and is not above yet: its other figures, and the whole text
+  const held = new Set(grid.map(g => g[0])), told = new Set(grid.map(g => g[1]));
+  (Array.isArray(x.det) ? x.det : []).forEach(([k, v]) => { if (!held.has(k) && v != null && v !== "" && !told.has(String(v))) grid.push([k, String(v)]); });
+  if (x.detail && !told.has(x.detail)) grid.push(["Full text", String(x.detail)]);
+  // who ran it, only where the record names someone (an agent on a news check, or your own change)
+  const who = actorOf(x.ev); if (who) grid.push(["Who", agentBrand(who).name]);
+  // only say a strategy is gone once the stage list is actually loaded (null means the Desk has not
+  // answered yet, so a fresh open of this page must not wrongly call a live strategy gone)
+  const stagesKnown = Array.isArray(D.stages);
+  const gone = x.strategy && stagesKnown && !D.stages.find(s => s.strategy === x.strategy);
+  const links = [];
+  if (x.strategy) links.push(gone ? `<p class="cd-gone">The ${esc(x.strategy)} strategy no longer exists.</p>`
+    : `<a class="dbtn" href="${stratHref(x.strategy, x.symbol)}">Open the ${esc(x.strategy)} strategy →</a>`);
+  // a link straight to the trade in Positions, for a fill or a close
+  if (af.posTab) links.push(`<a class="dbtn" href="#positions${af.posTab === "open" ? "" : "/" + af.posTab}">See it in Positions →</a>`);
+  return `<div class="ap-wrap pagepad"><div class="ap-top">${back}<h1>Activity details</h1></div>
+    <div class="cd">
+      <div class="cd-hd">${head}</div>
+      <div class="cd-grid">${grid.map(([k, v, tone]) => `<div class="cd-kv"><span class="cd-k">${esc(k)}</span><span class="cd-v ${tone || ""}">${k === "Market" ? assetMark(x.symbol) : ""}${esc(v)}</span></div>`).join("")}</div>
+      ${links.length ? `<div class="cd-link">${links.join("")}</div>` : ""}
+    </div></div>`;
 }
 export function paintActivity(){
   const el = document.getElementById("v-activity");
-  if (el) el.innerHTML = activityPage();
+  if (!el) return;
+  if (DV.apSel){ el.innerHTML = activityDetail(DV.apSel); return; }
+  const refocus = lpgKeepFocus(el);
+  el.innerHTML = activityPage();
+  refocus(); lpgAfter("ap");
 }
 /* ── item C: the Positions page. Four tabs over the data we already have (positions state + the
    journal), scoped by the same global venue selector and Real | Paper switch as Overview. No new
@@ -2636,7 +2781,7 @@ function openPositionsTable(pos){
   if (!pos.length) return posActive() ? posNoMatch() : posEmpty("No open positions", "Nothing is open in this scope right now.");
   const sorted = pos.slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
   const cards = sorted.map(p => mcard(
-    `${esc(shortSym(p.symbol))} ${sideBadge(p.side)}${fillUnknownTag(p)}${liqPosTag(p)} <span class="pc-strat">${esc(p.strategy || "")}</span>`,
+    `${assetMark(p.symbol)}${esc(shortSym(p.symbol))} ${sideBadge(p.side)}${fillUnknownTag(p)}${liqPosTag(p)} <span class="pc-strat">${esc(p.strategy || "")}</span>`,
     `${isNum(p.entry) ? esc(fmtP(p.entry)) : "n/a"} → ${isNum(p.price) ? esc(fmtP(p.price)) : "n/a"} <span class="${toneOf(p.openPnl)}">${isNum(p.openPnl) ? esc(fmtUsdS(p.openPnl)) : "n/a"}</span>`,
     joinDot([isNum(p.stop) ? `stop ${fmtP(p.stop)}` : "", isNum(p.distPct) ? `${p.distPct.toFixed(1)}% to stop` : "", venueTabName(p.connection || "") || "", p.openedAt ? ago(p.openedAt) : ""])
       + (p.order_id ? ` <button type="button" class="po-tradelink" data-ordersof="${esc(p.order_id)}">Orders</button>` : "") + marketHoursLine(p.market_hours)
@@ -2711,8 +2856,35 @@ function pastPositions(){
   rows.sort((a, b) => (b.e.at || 0) - (a.e.at || 0));                  // newest first
   return rows;
 }
-function pastPositionsTable(){
-  const rows = pastPositions().filter(({e}) => posMatch({strategy: e.strategy, symbol: e.symbol, side: e.side, connection: e.connection}));
+/* The rows of Past positions ("past") and Order history ("history") over the whole record (paging.js),
+   kept until a row is added or the view changes, as apRows does. An open and its close are paired over
+   the whole record, so a trade finds its partner whatever page either would be on. */
+const POS_KEEP = {signals: null, journal: null, view: "", lists: {}};
+function posRows(kind, rec, upto){
+  const view = JSON.stringify([acctScope(), acctAll().map(a => [a.key, a.connection, a.current]), DV.gv, conns().map(c => c.name),
+    scopedPositions().map(p => [p.connection, p.strategy, p.symbol, p.entry, p.openedAt])]);
+  if (POS_KEEP.journal !== rec.journal || POS_KEEP.view !== view) Object.assign(POS_KEEP, {journal: rec.journal, view, lists: {}});
+  const key = `${kind}:${upto === undefined ? "all" : upto}`;
+  return POS_KEEP.lists[key] || (POS_KEEP.lists[key] = withRecord(upto === undefined ? rec : lpgUpto(rec, upto),
+    () => kind === "past" ? pastPositions() : orderHistoryItems(scopedJournal())));
+}
+const pastMatch = ({e}) => posMatch({strategy: e.strategy, symbol: e.symbol, side: e.side, connection: e.connection});
+const orderMatch = x => posMatch({strategy: x.strategy, symbol: x.symbol, side: x.side, connection: x.connection})
+  && (!DV.pos.kind || x.label === DV.pos.kind) && (!DV.pos.trade || x.trade === DV.pos.trade);
+/* One page of either list, with the line above it and the bar under it. The rows of one trade that
+   follow each other in Order history (the entry, its stop, its take profit) stay on one page. */
+function posPaged(kind, table){
+  const id = kind === "past" ? "pp" : "ph", what = kind === "past" ? "Past positions" : "Orders", match = kind === "past" ? pastMatch : orderMatch;
+  lpgEnsure();
+  const f = DV.pos, rec = lpgRecord(), all = posRows(kind, rec).filter(match);
+  const pg = lpgState(id, JSON.stringify([f.ven, f.strat, f.mkt, f.side, f.kind, f.q, f.trade, DV.gv, acctScope()]), rec);
+  const held = pg.p > 1 && rec.seq > pg.upto;
+  const items = held ? posRows(kind, rec, pg.upto).filter(match) : all;
+  const seen = held ? new Set(items.map(x => x.e)) : null, fresh = held ? all.filter(x => !seen.has(x.e)).length : 0;
+  const cut = lpgCut(id, items, kind === "past" ? null : (a, b) => !!a.trade && a.trade === b.trade);
+  return `${lpgTop(cut, fresh)}<div class="lpg-list"${lpgListAttrs(cut, what)}>${cut.wait ? LPG_WAIT : table(cut.rows)}</div>${lpgBar(cut, what)}`;
+}
+function pastPositionsTable(rows){
   if (!rows.length) return posActive() ? posNoMatch() : posEmpty("No closed positions yet", "Closed trades show here as they settle.");
   const body = rows.map(({e, op}) => {
     const openedMs = op ? (op.opened_at != null ? tsMs(op.opened_at) : (op.at != null ? tsMs(op.at) : null)) : null;
@@ -2723,7 +2895,7 @@ function pastPositionsTable(){
     const tradeId = e.open_order_id || (op && op.order_id) || "";
     const ordersLink = tradeId ? ` <button type="button" class="po-tradelink" data-ordersof="${esc(tradeId)}" title="See this trade's orders">Orders</button>` : "";
     return `<tr>
-      <td class="pm-mkt" data-label="Market">${esc(shortSym(e.symbol || ""))}</td>
+      <td class="pm-mkt" data-label="Market">${assetMark(e.symbol || "")}${esc(shortSym(e.symbol || ""))}</td>
       <td data-label="Side">${e.side ? `<span class="pp-side ${e.side === "short" ? "s" : "l"}">${esc(e.side)}</span>` : "n/a"}</td>
       <td data-label="Strategy">${e.strategy ? `<a class="pm-strat" href="${stratHref(e.strategy, e.symbol)}">${esc(e.strategy)}</a>` : "n/a"}</td>
       <td class="mut" data-label="Venue">${esc(venueTabName(e.connection || "") || "n/a")}</td>
@@ -2742,7 +2914,7 @@ function pastPositionsTable(){
     const est = e.estimated === true ? ` <span class="pp-est" title="Estimated, not a venue fill">est.</span>` : "";
     const pnl = noFill || !isNum(e.pnl) ? `<span class="mut">n/a</span>` : `<span class="${toneOf(e.pnl)}">${esc(fmtUsdS(e.pnl))}</span>`;
     return mcard(
-      `${esc(shortSym(e.symbol || ""))} ${sideBadge(e.side)} <span class="pc-strat">${esc(e.strategy || "")}</span>`,
+      `${assetMark(e.symbol || "")}${esc(shortSym(e.symbol || ""))} ${sideBadge(e.side)} <span class="pc-strat">${esc(e.strategy || "")}</span>`,
       `${isNum(e.entry) ? esc(fmtP(e.entry)) : "n/a"} to ${noFill ? "no fill recorded" : (isNum(e.exit) ? esc(fmtP(e.exit)) : "n/a")}  ${pnl}${est}`,
       joinDot([closedLabel(e, op), `held ${held}`, venueTabName(e.connection || "") || ""])
       + ((e.open_order_id || (op && op.order_id)) ? ` <button type="button" class="po-tradelink" data-ordersof="${esc(e.open_order_id || op.order_id)}">Orders</button>` : "")
@@ -2770,7 +2942,7 @@ function posFilterBar(tab, rows, kinds){
   // Venue options cover every connected venue and every venue that appears in this tab's rows or the
   // journal, so a venue that shows only in Order history is still selectable.
   const venOpts = [...new Set([...conns().map(c => c.name), ...rows.map(x => x.connection).filter(Boolean),
-    ...scopedJournal().map(e => e.connection).filter(Boolean)])];
+    ...(tab === "past" || tab === "history" ? withRecord(lpgRecord(), scopedJournal) : scopedJournal()).map(e => e.connection).filter(Boolean)])];
   const sideSel = (tab === "open" || tab === "past") ? posSel("side", f.side, uniq("side"), "Side") : "";
   const kindSel = (tab === "orders" || tab === "history") ? posSel("kind", f.kind, kinds || [], "Kind") : "";
   const label = (tab === "orders" || tab === "history") ? "orders" : "positions";
@@ -2898,7 +3070,7 @@ function openOrdersTable(pos){
           ? `The venue lists no stop for this position.${isNum(o.recordStop) ? ` OTA's record has a stop at ${esc(fmtP(o.recordStop))}.` : ""}`
           : "This position is not protected by a stop OTA placed.";
         rows.push(`<tr class="po-missing"><td data-label="Kind"><span class="pos-kind nostop">${esc(label)}</span></td><td class="mut" colspan="5" data-label="Detail">${detail}</td></tr>`);
-        cards.push(mcard(`${esc(shortSym(p.symbol))} <span class="pos-kind nostop">${esc(label)}</span>`, detail, joinDot([p.strategy || "", venueTabName(p.connection || "")])));
+        cards.push(mcard(`${assetMark(p.symbol)}${esc(shortSym(p.symbol))} <span class="pos-kind nostop">${esc(label)}</span>`, detail, joinDot([p.strategy || "", venueTabName(p.connection || "")])));
         return;
       }
       const tags = orderTags(o);
@@ -2910,7 +3082,7 @@ function openOrdersTable(pos){
         <td data-label="Strategy">${p.strategy ? `<a class="pm-strat" href="${stratHref(p.strategy, p.symbol)}">${esc(p.strategy)}</a>` : "n/a"}</td>
         <td class="mut" data-label="Placed">${p.openedAt ? esc(ago(p.openedAt)) : "n/a"}</td></tr>`);
       cards.push(mcard(
-        `${esc(shortSym(p.symbol))} <span class="pos-kind ${o.cls}">${esc(o.kind)}</span>${tags}`,
+        `${assetMark(p.symbol)}${esc(shortSym(p.symbol))} <span class="pos-kind ${o.cls}">${esc(o.kind)}</span>${tags}`,
         `trigger ${isNum(o.trig) ? esc(fmtP(o.trig)) : "n/a"}${isNum(o.d) ? PART_SEP + `${o.d.toFixed(1)}% away` : ""}${isNum(o.qty) ? PART_SEP + `size ${esc(fmtQty(o.qty))}` : ""}`,
         joinDot([p.strategy || "", p.side || "", venueTabName(p.connection || ""), p.openedAt ? ago(p.openedAt) : ""])));
     });
@@ -2986,11 +3158,9 @@ function orderHistoryItems(journal){
   });
   return rows.sort((a, b) => (b.at || 0) - (a.at || 0) || (b.ord || 0) - (a.ord || 0));
 }
-function orderHistoryTable(journal){
-  const srcCount = journal.filter(e => ORDER_EVENTS[e.event]).length;
-  let items = orderHistoryItems(journal).filter(x => posMatch({strategy: x.strategy, symbol: x.symbol, side: x.side, connection: x.connection}) && (!DV.pos.kind || x.label === DV.pos.kind));
+function orderHistoryTable(items){
+  const srcCount = lpgWhole() ? 0 : scopedJournal().filter(e => ORDER_EVENTS[e.event]).length;   // the whole record has no cap
   const trade = DV.pos.trade || "";
-  if (trade) items = items.filter(x => x.trade === trade);
   if (!items.length) return posActive() ? posNoMatch() : posEmpty("No order events yet", "Entries, stops, take profits, closes, rejects and skips show here.");
   const cut = srcCount >= ORDER_CAP ? ` <span class="pos-cap-note">Showing the most recent ${ORDER_CAP} order records.</span>` : "";
   const tradeBar = trade ? `<div class="pos-cap">Showing one trade's orders. <button type="button" class="pos-clear" data-posclear>Show all</button></div>` : "";
@@ -3001,7 +3171,7 @@ function orderHistoryTable(journal){
     const pnl = isNum(x.pnl) ? `<span class="${toneOf(x.pnl)}">${esc(fmtUsdS(x.pnl))}</span>${x.estimated ? ` <span class="pp-est" title="Estimated, not a venue fill">est.</span>` : ""}` : "";
     return `<tr class="po-hist${x.trade ? " po-haslink" : ""}"${x.trade ? ` data-tradefilter="${esc(x.trade)}"` : ""}>
       <td data-label="Event"><span class="pos-ev ${x.tone}">${esc(x.label)}</span></td>
-      <td class="pm-mkt" data-label="Market">${x.symbol ? esc(shortSym(x.symbol)) : blank}</td>
+      <td class="pm-mkt" data-label="Market">${x.symbol ? assetMark(x.symbol)+esc(shortSym(x.symbol)) : blank}</td>
       <td data-label="Side">${x.side ? sideBadge(x.side) : blank}</td>
       <td class="num" data-label="Price">${isNum(x.price) ? esc(fmtP(x.price)) : blank}</td>
       <td class="num" data-label="Size">${isNum(x.size) ? esc(fmtQty(x.size)) : blank}</td>
@@ -3013,7 +3183,7 @@ function orderHistoryTable(journal){
       <td data-label="">${tradeLink(x)}</td></tr>`;
   }).join("");
   const cards = items.map(x => mcard(
-    `<span class="pos-ev ${x.tone}">${esc(x.label)}</span> ${x.symbol ? esc(shortSym(x.symbol)) : ""} ${x.side ? sideBadge(x.side) : ""}`,
+    `<span class="pos-ev ${x.tone}">${esc(x.label)}</span> ${x.symbol ? assetMark(x.symbol) + esc(shortSym(x.symbol)) : ""} ${x.side ? sideBadge(x.side) : ""}`,
     `${x.reason ? esc(x.reason) : ""}${x.e.detail ? " " + detailsButton(x.e.detail, "Why it was refused", x.reason) : ""}${isNum(x.pnl) ? ` <span class="${toneOf(x.pnl)}">${esc(fmtUsdS(x.pnl))}</span>` : ""}`.trim() || `<span class="mut">no detail</span>`,
     joinDot([x.strategy || "", isNum(x.price) ? "price " + fmtP(x.price) : "", isNum(x.size) ? "size " + fmtQty(x.size) : "", venueTabName(x.connection || ""), x.at ? ago(tsMs(x.at)) : ""]) + (x.trade ? ` <button type="button" class="po-tradelink" data-tradefilter="${esc(x.trade)}">Trade</button>` : ""))).join("");
   return tradeBar + cap + posView(`<th>Event</th><th>Market</th><th>Side</th><th class="num">Price</th><th class="num">Size</th><th class="num">P&amp;L</th><th>Strategy</th><th>Venue</th><th>Reason</th><th>When</th><th></th>`, body, cards, "po-hist-tbl");
@@ -3023,7 +3193,6 @@ export function positionsPage(){
   const paper = DV.heroMode === "paper", pt = paperTotals();
   const tab = ["open", "orders", "past", "history"].includes(DV.posTab) ? DV.posTab : "open";
   const pos = (paper ? paperPositions() : scopedPositions()).filter(posMatch);
-  const journal = scopedJournal();
   const simCap = `<div class="pos-cap">Paper tracks are simulated, so they keep no venue orders or order journal.</div>`;
   // four tabs answering different questions: what you hold now (Open positions), the resting orders on
   // those holdings (Open orders), closed trades (Past positions), and the journal of every order event
@@ -3036,12 +3205,12 @@ export function positionsPage(){
     kinds = openOrdersKinds(pos);
     body = paper ? simCap + posEmpty("No orders on paper", "Paper tracks place no venue orders.") : openOrdersTable(pos);
   } else if (tab === "past"){
-    filterRows = pastPositions().map(r => ({strategy: r.e.strategy, symbol: r.e.symbol, side: r.e.side, connection: r.e.connection}));
-    body = paper ? simCap + posEmpty("No closed paper positions here", "Follow a track on the Desk Paper stage for its trades.") : pastPositionsTable();
+    filterRows = posRows("past", lpgRecord()).map(r => ({strategy: r.e.strategy, symbol: r.e.symbol, side: r.e.side, connection: r.e.connection}));
+    body = paper ? simCap + posEmpty("No closed paper positions here", "Follow a track on the Desk Paper stage for its trades.") : posPaged("past", pastPositionsTable);
   } else if (tab === "history"){
-    const items = orderHistoryItems(journal);
+    const items = posRows("history", lpgRecord());
     filterRows = items; kinds = [...new Set(items.map(x => x.label))];
-    body = paper ? simCap + posEmpty("No order journal on paper", "Paper tracks keep no order journal.") : orderHistoryTable(journal);
+    body = paper ? simCap + posEmpty("No order journal on paper", "Paper tracks keep no order journal.") : posPaged("history", orderHistoryTable);
   } else {
     body = openPositionsTable(pos);
   }
@@ -3061,8 +3230,11 @@ export function paintPositions(){
   const act = document.activeElement;
   const had = act && act.matches && act.matches("[data-possearch]");
   const caret = had ? [act.selectionStart, act.selectionEnd] : null;
+  const refocus = lpgKeepFocus(el);
   el.innerHTML = positionsPage();
   if (had){ const box = el.querySelector("[data-possearch]"); if (box){ box.focus(); if (caret && caret[0] != null){ try { box.setSelectionRange(caret[0], caret[1]); } catch (e){ /* no selection API */ } } } }
+  refocus();
+  if (DV.posTab === "past" || DV.posTab === "history") lpgAfter(DV.posTab === "past" ? "pp" : "ph");
 }
 /* ── the Claude actions page (item 64): every action Claude took, in one place, filterable by type,
    searchable and date-filtered, newest first, with the same colour-coded icons and keywords as the
@@ -3073,7 +3245,7 @@ export function claudeType(e){
   if (e.event === "backtest") return "backtest";
   if (e.event === "deployment"){ const k = e.event_kind || e.kind; return k === "stopped" ? "stopped" : k === "live" ? "live" : "paper"; }
   if (e.event === "trade_settings") return "trade settings";
-  if (e.event === "limits_set" || e.event === "event_pause_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
+  if (e.event === "limits_set" || e.event === "event_pause_set" || e.event === "size_rule_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
   if (e.event === "kill_switch") return "kill";
   if (e.event === "stop_entries") return "entries";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";
@@ -3128,30 +3300,9 @@ function cpMatch(it){
 /* ── item D: the Agents roster. Which agents (Claude, Codex, Grok, others) can drive this desk, each
    with its own brand mark, whether it has connected (acted), when it was last seen, and the model it
    reported (OPENTRADINGAGENTS_MODEL). "Connect" shows install steps, NEVER a key. ── */
-// Item 5: the agents' original brand marks, inlined from Simple Icons (CC0). Claude in its clay
-// brand colour; OpenAI and X are monochrome brands drawn in the current text colour so they read in
-// both themes. A generic robot stands in for any other agent.
-const SI_CLAUDE = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>`;
-const SI_OPENAI = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>`;
-// GrokBot's mark (xAI), the exact SVG from Fortell's own connect page (data-brand="grok"), inlined
-// monochrome in the current text colour so it reads in both themes.
-const SI_GROKBOT = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"/></svg>`;
-// Other agent: the lucide "plug" mark from Fortell's connect page (data-brand="unknown").
-const LOGO_PLUG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`;
-// Antigravity (Google): the official brand mark from antigravity.google (its /favicon.svg), inlined
-// with its original colours. Kept ready so the def can carry the real logo if Antigravity is added
-// to the roster later.
-const LOGO_ANTIGRAV = `<svg viewBox="0 0 136 136" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><circle cx="68" cy="68" r="65" fill="#FFFFFF"/><g transform="translate(12 10)"><path d="M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z" fill="#3186FF"/><mask id="ag_fav_m" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="13" y="18" width="85" height="78"><path d="M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z" fill="black"/></mask><g mask="url(#ag_fav_m)"><g filter="url(#ag_fav_f0)"><ellipse cx="22.7873" cy="26.8098" rx="22.7873" ry="26.8098" transform="matrix(-0.112784 0.99362 -0.99362 -0.112781 66.2473 -15.5344)" fill="#FFE432"/></g><g filter="url(#ag_fav_f1)"><ellipse cx="96.491" cy="35.1231" rx="29.5007" ry="30.1492" transform="rotate(76.9243 96.491 35.1231)" fill="#FC413D"/></g><g filter="url(#ag_fav_f2)"><ellipse cx="9.02988" cy="41.6647" rx="30.832" ry="39.9417" transform="rotate(74.1257 9.02988 41.6647)" fill="#00B95C"/></g><g filter="url(#ag_fav_f3)"><ellipse cx="11.2212" cy="42.8915" rx="30.22" ry="33.2695" transform="rotate(45.6065 11.2212 42.8915)" fill="#00B95C"/></g><g filter="url(#ag_fav_f4)"><ellipse cx="75.7546" cy="104.822" rx="29.0177" ry="27.943" transform="rotate(76.9243 75.7546 104.822)" fill="#3186FF"/></g><g filter="url(#ag_fav_f5)"><ellipse cx="33.5661" cy="35.4043" rx="33.5661" ry="35.4043" transform="matrix(-0.409539 0.912293 -0.912294 -0.409537 101.25 -15.1674)" fill="#FBBC04"/></g><g filter="url(#ag_fav_f6)"><path d="M2.56802 149.695C-15.8116 142.48 15.5987 83.1163 23.4093 63.2203C31.22 43.3244 52.4514 33.0447 70.831 40.26C89.2107 47.4753 110.996 87.2162 103.185 107.112C95.3742 127.008 20.9477 156.91 2.56802 149.695Z" fill="#3186FF"/></g><g filter="url(#ag_fav_f7)"><path d="M113.934 75.8079C109.013 81.5509 96.1724 78.6224 85.253 69.2667C74.3335 59.911 69.4704 47.6711 74.391 41.928C79.3116 36.185 92.1525 39.1136 103.072 48.4692C113.991 57.8249 118.855 70.0648 113.934 75.8079Z" fill="#749BFF"/></g><g filter="url(#ag_fav_f8)"><ellipse cx="92.611" cy="23.7962" rx="44.2411" ry="27.5016" transform="rotate(34.0763 92.611 23.7962)" fill="#FC413D"/></g><g filter="url(#ag_fav_f9)"><ellipse cx="23.4949" cy="29.5887" rx="23.7071" ry="13.7869" transform="rotate(112.516 23.4949 29.5887)" fill="#FFEE48"/></g></g></g><defs><filter id="ag_fav_f0" x="2.49348" y="-26.5423" width="69.0899" height="61.2525" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="3.89034"/></filter><filter id="ag_fav_f1" x="28.7524" y="-32.0333" width="135.477" height="134.313" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="18.8078"/></filter><filter id="ag_fav_f2" x="-62.2884" y="-21.9253" width="142.637" height="127.18" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="15.9884"/></filter><filter id="ag_fav_f3" x="-52.5697" y="-20.8346" width="127.582" height="127.452" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="15.9884"/></filter><filter id="ag_fav_f4" x="17.3619" y="45.4646" width="116.786" height="118.715" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="15.1937"/></filter><filter id="ag_fav_f5" x="-7.44765" y="-60.4737" width="125.303" height="122.858" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="13.7698"/></filter><filter id="ag_fav_f6" x="-27.7086" y="13.3597" width="157.119" height="162.029" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="12.297"/></filter><filter id="ag_fav_f7" x="50.4638" y="16.981" width="87.3973" height="83.7738" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="11.0036"/></filter><filter id="ag_fav_f8" x="34.2604" y="-28.457" width="116.701" height="104.506" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="9.29385"/></filter><filter id="ag_fav_f9" x="-15.1522" y="-15.9493" width="77.2941" height="91.076" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="11.5027"/></filter></defs></svg>`;
-// nobody was recorded: a question mark, so it is not mistaken for the "other agent" plug
-const LOGO_NONE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8.5a4 4 0 1 1 5.6 3.7c-1.1.5-1.6 1.2-1.6 2.3v.5"/><path d="M12 19.5v.01"/></svg>`;
-const LOGO_AGENT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="8" width="14" height="10" rx="2.6"/><path d="M12 8V5M9.6 13h.01M14.4 13h.01"/></svg>`;
-// Gemini (Google): a generic four-point spark, drawn monochrome in the current text colour
-const LOGO_GEMINI = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c.35 5.1 4.9 9.65 10 10-5.1.35-9.65 4.9-10 10-.35-5.1-4.9-9.65-10-10 5.1-.35 9.65-4.9 10-10z"/></svg>`;
-// Cursor (Anysphere), GitHub Copilot and Windsurf: the exact marks from Simple Icons (CC0), drawn
-// monochrome in the current text colour so they read in both themes.
-const SI_CURSOR = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23"/></svg>`;
-const SI_COPILOT = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M23.922 16.997C23.061 18.492 18.063 22.02 12 22.02 5.937 22.02.939 18.492.078 16.997A.641.641 0 0 1 0 16.741v-2.869a.883.883 0 0 1 .053-.22c.372-.935 1.347-2.292 2.605-2.656.167-.429.414-1.055.644-1.517a10.098 10.098 0 0 1-.052-1.086c0-1.331.282-2.499 1.132-3.368.397-.406.89-.717 1.474-.952C7.255 2.937 9.248 1.98 11.978 1.98c2.731 0 4.767.957 6.166 2.093.584.235 1.077.546 1.474.952.85.869 1.132 2.037 1.132 3.368 0 .368-.014.733-.052 1.086.23.462.477 1.088.644 1.517 1.258.364 2.233 1.721 2.605 2.656a.841.841 0 0 1 .053.22v2.869a.641.641 0 0 1-.078.256Zm-11.75-5.992h-.344a4.359 4.359 0 0 1-.355.508c-.77.947-1.918 1.492-3.508 1.492-1.725 0-2.989-.359-3.782-1.259a2.137 2.137 0 0 1-.085-.104L4 11.746v6.585c1.435.779 4.514 2.179 8 2.179 3.486 0 6.565-1.4 8-2.179v-6.585l-.098-.104s-.033.045-.085.104c-.793.9-2.057 1.259-3.782 1.259-1.59 0-2.738-.545-3.508-1.492a4.359 4.359 0 0 1-.355-.508Zm2.328 3.25c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm-5 0c.549 0 1 .451 1 1v2c0 .549-.451 1-1 1-.549 0-1-.451-1-1v-2c0-.549.451-1 1-1Zm3.313-6.185c.136 1.057.403 1.913.878 2.497.442.544 1.134.938 2.344.938 1.573 0 2.292-.337 2.657-.751.384-.435.558-1.15.558-2.361 0-1.14-.243-1.847-.705-2.319-.477-.488-1.319-.862-2.824-1.025-1.487-.161-2.192.138-2.533.529-.269.307-.437.808-.438 1.578v.021c0 .265.021.562.063.893Zm-1.626 0c.042-.331.063-.628.063-.894v-.02c-.001-.77-.169-1.271-.438-1.578-.341-.391-1.046-.69-2.533-.529-1.505.163-2.347.537-2.824 1.025-.462.472-.705 1.179-.705 2.319 0 1.211.175 1.926.558 2.361.365.414 1.084.751 2.657.751 1.21 0 1.902-.394 2.344-.938.475-.584.742-1.44.878-2.497Z"/></svg>`;
-const SI_WINDSURF = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M23.55 5.067c-1.2038-.002-2.1806.973-2.1806 2.1765v4.8676c0 .972-.8035 1.7594-1.7597 1.7594-.568 0-1.1352-.286-1.4718-.7659l-4.9713-7.1003c-.4125-.5896-1.0837-.941-1.8103-.941-1.1334 0-2.1533.9635-2.1533 2.153v4.8957c0 .972-.7969 1.7594-1.7596 1.7594-.57 0-1.1363-.286-1.4728-.7658L.4076 5.1598C.2822 4.9798 0 5.0688 0 5.2882v4.2452c0 .2147.0656.4228.1884.599l5.4748 7.8183c.3234.462.8006.8052 1.3509.9298 1.3771.313 2.6446-.747 2.6446-2.0977v-4.893c0-.972.7875-1.7593 1.7596-1.7593h.003a1.798 1.798 0 0 1 1.4718.7658l4.9723 7.0994c.4135.5905 1.05.941 1.8093.941 1.1587 0 2.1515-.9645 2.1515-2.153v-4.8948c0-.972.7875-1.7594 1.7596-1.7594h.194a.22.22 0 0 0 .2204-.2202v-4.622a.22.22 0 0 0-.2203-.2203Z"/></svg>`;
+// Item 5: the agents' brand marks and the agentBrand lookup now live in agentmarks.js, so every
+// surface (roster, agent actions, activity marks, agentIcon) draws the same logo. Only the
+// per-agent install steps are page-specific, so they stay here and join the marks by key below.
 // each install step is a short line plus an optional copyable command block, for the Connect modal
 const STEP_IC = {
   install: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/></svg>',
@@ -3176,61 +3327,46 @@ const AGENT_HOW_GENERIC = [
   {ic: "tag", text: "Name it once so the desk credits its actions. Fill in a short name.", cmd: "python3 bin/opentradingagents agent --set <name>", note: NAME_NOTE},
   {ic: "chat", text: "Ask it: what can opentradingagents do? The right answer confirms it."},
 ];
-// The roster: any agent that can run this desk's commands can drive it. Each journal source maps to
-// the first entry whose `re` matches, so specific entries precede the "other" catch-all. The legacy
-// journal value "claude" maps to Claude Code; a missing source is credited to no one, never Claude.
-const AGENT_DEFS = [
-  {key: "claudecode", name: "Claude Code", by: "Anthropic", re: /claude|anthropic/, color: "#d97757", logo: SI_CLAUDE,
-   how: [{ic: "install", text: "In Claude Code, add the opentradingagents marketplace.", cmd: "/plugin marketplace add FortellFi/opentradingagents"},
+// each agent's connect steps, keyed to the shared marks in agentmarks.js. The marks (name, maker,
+// colour, brand logo, journal pattern) live there and are reused across the app; only the install
+// steps are page-specific, so they stay here and are joined to the marks by key below.
+const AGENT_HOW = {
+  claudecode: [{ic: "install", text: "In Claude Code, add the opentradingagents marketplace.", cmd: "/plugin marketplace add FortellFi/opentradingagents"},
          {ic: "install", text: "Then install the plugin.", cmd: "/plugin install opentradingagents@opentradingagents"},
-         {ic: "chat", text: "Start a new conversation and ask: what can opentradingagents do? The plugin loads only in a new conversation. Claude Code is named for itself, so no name step is needed."}]},
-  {key: "codex", name: "Codex", by: "OpenAI", re: /codex/, color: "", mono: true, logo: SI_OPENAI,
-   how: [{ic: "install", text: "Ask Codex to clone this repo. It reads AGENTS.md from the cloned folder.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
+         {ic: "chat", text: "Start a new conversation and ask: what can opentradingagents do? The plugin loads only in a new conversation. Claude Code is named for itself, so no name step is needed."}],
+  codex: [{ic: "install", text: "Ask Codex to clone this repo. It reads AGENTS.md from the cloned folder.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
          {ic: "folder", text: "Open the folder and start Codex in it.", cmd: "cd opentradingagents && codex"},
          {ic: "tag", text: "Name it once so the desk credits its actions to Codex.", cmd: "python3 bin/opentradingagents agent --set codex", note: NAME_NOTE},
-         {ic: "chat", text: "Ask it: what can opentradingagents do? The right answer confirms it."}]},
-  {key: "cursor", name: "Cursor", by: "Anysphere", re: /cursor/, color: "", mono: true, logo: SI_CURSOR,
-   how: [{ic: "install", text: "Clone this repo. Cursor reads AGENTS.md from the cloned folder.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
+         {ic: "chat", text: "Ask it: what can opentradingagents do? The right answer confirms it."}],
+  cursor: [{ic: "install", text: "Clone this repo. Cursor reads AGENTS.md from the cloned folder.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
          {ic: "folder", text: "Open the cloned folder in Cursor with File then Open Folder."},
          {ic: "tag", text: "Name it once so the desk credits its actions to Cursor.", cmd: "python3 bin/opentradingagents agent --set cursor", note: NAME_NOTE},
-         {ic: "chat", text: "In Agent chat, ask: what can opentradingagents do? The right answer confirms it."}]},
-  {key: "gemini-cli", name: "Gemini CLI", by: "Google", re: /gemini/, color: "", mono: true, logo: LOGO_GEMINI,
-   how: [{ic: "install", text: "Clone this repo. Gemini CLI reads GEMINI.md, which points to AGENTS.md.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
+         {ic: "chat", text: "In Agent chat, ask: what can opentradingagents do? The right answer confirms it."}],
+  "gemini-cli": [{ic: "install", text: "Clone this repo. Gemini CLI reads GEMINI.md, which points to AGENTS.md.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
          {ic: "folder", text: "Open the folder and start Gemini CLI in it.", cmd: "cd opentradingagents && gemini"},
          {ic: "tag", text: "Name it once so the desk credits its actions to Gemini CLI.", cmd: "python3 bin/opentradingagents agent --set gemini-cli", note: NAME_NOTE},
-         {ic: "chat", text: "Ask it: what can opentradingagents do? The right answer confirms it."}]},
-  {key: "copilot", name: "GitHub Copilot", by: "GitHub", re: /copilot/, color: "", mono: true, logo: SI_COPILOT,
-   how: [{ic: "install", text: "Clone this repo. Copilot reads .github/copilot-instructions.md, which points to AGENTS.md.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
+         {ic: "chat", text: "Ask it: what can opentradingagents do? The right answer confirms it."}],
+  copilot: [{ic: "install", text: "Clone this repo. Copilot reads .github/copilot-instructions.md, which points to AGENTS.md.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
          {ic: "folder", text: "Open the cloned folder in VS Code with File then Open Folder."},
          {ic: "tag", text: "Name it once so the desk credits its actions to Copilot.", cmd: "python3 bin/opentradingagents agent --set copilot", note: NAME_NOTE},
-         {ic: "chat", text: "In Copilot Chat, ask: what can opentradingagents do? The right answer confirms it."}]},
-  {key: "windsurf", name: "Windsurf", by: "Windsurf", re: /windsurf/, color: "", mono: true, logo: SI_WINDSURF,
-   how: [{ic: "install", text: "Clone this repo. Windsurf reads AGENTS.md from the cloned folder.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
+         {ic: "chat", text: "In Copilot Chat, ask: what can opentradingagents do? The right answer confirms it."}],
+  windsurf: [{ic: "install", text: "Clone this repo. Windsurf reads AGENTS.md from the cloned folder.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
          {ic: "folder", text: "Open the cloned folder in Windsurf with File then Open Folder."},
          {ic: "tag", text: "Name it once so the desk credits its actions to Windsurf.", cmd: "python3 bin/opentradingagents agent --set windsurf", note: NAME_NOTE},
-         {ic: "chat", text: "Ask Cascade: what can opentradingagents do? The right answer confirms it."}]},
-  {key: "grokbot", name: "GrokBot", by: "xAI", re: /grok|xai/, color: "", mono: true, logo: SI_GROKBOT,
-   how: [{ic: "install", text: "Ask GrokBot to clone this repo and read AGENTS.md.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
+         {ic: "chat", text: "Ask Cascade: what can opentradingagents do? The right answer confirms it."}],
+  grokbot: [{ic: "install", text: "Ask GrokBot to clone this repo and read AGENTS.md.", cmd: "git clone https://github.com/FortellFi/opentradingagents.git"},
          {ic: "tag", text: "Name it once so its actions are credited to GrokBot.", cmd: "python3 bin/opentradingagents agent --set grokbot"},
-         {ic: "chat", text: "GrokBot runs on its own cloud computer, so to see its dashboard from your own browser follow \"See the dashboard from another device\" in INSTALL.md."}]},
-  // a command typed with no agent marker: we cannot tell whether a person or an agent ran it, so it
-  // reads "Command line", never a named agent
-  {key: "cli", name: "Command line", by: "", re: /^cli$/, color: "", mono: true, logo: LOGO_AGENT, how: AGENT_HOW_GENERIC},
-  {key: "other", name: "Other agent", by: "", re: /./, color: "", mono: true, logo: LOGO_PLUG, how: AGENT_HOW_GENERIC},
-];
+         {ic: "chat", text: "GrokBot runs on its own cloud computer, so to see its dashboard from your own browser follow \"See the dashboard from another device\" in INSTALL.md."}],
+  cli: AGENT_HOW_GENERIC,
+  other: AGENT_HOW_GENERIC,
+};
+// the roster: the shared brand marks joined to each agent's connect steps, in the same order. Each
+// journal source maps to the first mark whose `re` matches (agentBrand), so specific entries precede
+// the "cli" and "other" catch-alls.
+const AGENT_DEFS = AGENT_MARKS.map(m => ({...m, how: AGENT_HOW[m.key] || AGENT_HOW_GENERIC}));
 // the agents offered in the Connect window's chooser row: every def except the bare command line,
 // which is not an agent anyone connects.
 const AGENT_TAB_DEFS = AGENT_DEFS.filter(d => d.key !== "cli");
-const AGENT_GENERIC = {key: "other", name: "Agent", by: "", color: "", mono: true, logo: LOGO_AGENT, how: AGENT_HOW_GENERIC};
-// map a journal source to its brand definition (or a generic agent), for marks, badges and the modal.
-// A missing source is credited to no one: it reads "Not recorded", never Claude. The legacy literal
-// "claude" still reads as Claude Code (its def's `re` matches).
-function agentBrand(src){ const s = String(src || "").toLowerCase();
-  if (!s) return {...AGENT_GENERIC, name: "Not recorded", logo: LOGO_NONE};
-  // the user's own hand, never an agent: a data-source change made on the page or over the remote link
-  if (s === "dashboard") return {...AGENT_GENERIC, name: "You", logo: LOGO_NONE};
-  if (s === "remote") return {...AGENT_GENERIC, name: "Remote link", logo: LOGO_NONE};
-  return AGENT_DEFS.find(d => d.re.test(s)) || {...AGENT_GENERIC, name: src}; }
 function agentRoster(){
   const journal = (tr().journal || []).filter(isClaudeAction);
   const rows = AGENT_DEFS.map(d => ({...d, events: []}));
@@ -3335,6 +3471,10 @@ export function paintAgentModal(){
   if (steps) steps.innerHTML = acmStepsHTML(a);
 }
 function claudePage(){
+  lpgEnsure();
+  return withRecord(lpgRecord(), claudeListPage);
+}
+function claudeListPage(){
   const all = claudeActionItems().sort((a, b) => b.ts - a.ts);
   // one count per type over the whole log, so the chips carry a count and the empty ones can be hidden
   const counts = all.reduce((m, x) => { m[x.type] = (m[x.type] || 0) + 1; return m; }, {});
@@ -3342,7 +3482,11 @@ function claudePage(){
   // a filter that no longer has any matching type (its chip would be hidden) falls back to Everything
   const liveKeys = new Set(["all", ...(riskN ? ["risk"] : []), ...CP_TYPE_CHIPS.filter(([k]) => counts[k]).map(([k]) => k)]);
   if (!liveKeys.has(DV.cp.type)) DV.cp.type = "all";
-  const items = cpCollapse(all.filter(cpMatch));
+  const rec = lpgRecord(), pg = lpgState("cp", JSON.stringify([DV.cp.type, DV.cp.q, DV.cp.when]), rec);
+  const held = pg.p > 1 && rec.seq > pg.upto;   // as on the Activity page: a later page does not move
+  const matching = part => withRecord(lpgUpto(rec, pg.upto, part), () => cpCollapse(claudeActionItems().sort((a, b) => b.ts - a.ts).filter(cpMatch)));
+  const items = held ? matching(false) : cpCollapse(all.filter(cpMatch));
+  const fresh = held ? matching(true).length : 0, cut = lpgCut("cp", items);
   // chips: Everything, then one per type that has actions (with its count), then Risk changes last
   const chip = (k, l, extra) => `<button class="d3-chip${DV.cp.type === k ? " on" : ""}${extra || ""}" data-cpfilter="${esc(k)}" aria-pressed="${DV.cp.type === k}">${esc(l)}</button>`;
   const typeChips = CP_TYPE_CHIPS.filter(([k]) => counts[k]).map(([k, l]) => chip(k, `${l} ${counts[k]}`)).join("");
@@ -3355,11 +3499,12 @@ function claudePage(){
   const pinned = (DV.cp.type === "all" && risk.length)
     ? `<div class="ap-pinned"><div class="ap-pinh">Pinned risk changes</div>${risk.map(claudeRowHTML).join("")}</div>` : "";
   const days = []; let cur = null;
-  items.forEach(x => { const key = new Date(x.ts).toDateString();
+  cut.rows.forEach(x => { const key = new Date(x.ts).toDateString();
     if (!cur || cur.key !== key){ cur = {key, label: dayLabel(x.ts), items: []}; days.push(cur); } cur.items.push(x); });
   // nothing logged at all reads differently from a real filter miss: with no filter and an empty log,
   // say there are no actions yet; only when the log has entries that the filters hide say "no match".
-  const body = days.length ? days.map(d => `<section class="ap-day"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(claudeRowHTML).join("")}</section>`).join("")
+  const body = days.length ? days.map(d => `<section class="ap-day"${cut.p > 1 ? ` data-m-list="pagecp:${cut.p}:${esc(d.label)}"` : ""}><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(claudeRowHTML).join("")}</section>`).join("")
+    : cut.wait ? LPG_WAIT
     : all.length === 0
       ? emptyState(EMPTY_ICONS.spark, "No agent actions yet", "When an agent builds, backtests or changes a limit at the command line, it shows here.")
       : emptyState(EMPTY_ICONS.search, "No matching actions", "No agent actions match these filters.");
@@ -3374,7 +3519,9 @@ function claudePage(){
       <div class="ap-time"><span class="ap-timel">When</span>${whenChips}</div>
     </div>
     ${pinned}
-    <div class="ap-timeline">${body}</div>
+    ${lpgTop(cut, fresh)}
+    <div class="lpg-list"${lpgListAttrs(cut, "Actions")}>
+    <div class="ap-timeline">${body}</div></div>${lpgBar(cut, "Actions")}
     ${lessonsModalHTML()}
     ${DV.agentModal ? agentConnectModal() : ""}</div>`;
 }
@@ -3430,7 +3577,7 @@ function cpTitle(e, t){
   // the strategy name links straight to its own page and uses the app-wide name style (.snm), not a
   // raw underlined link; the click handler lets this link win over the row's action-detail open
   const strat = e.strategy ? ` <a class="snm" href="${stratHref(e.strategy, e.symbol)}" title="Open the ${esc(e.strategy)} strategy page">${esc(e.strategy)}</a>` : "";
-  const mkt = e.symbol ? ` <span class="cp-mkt">${esc(shortSym(e.symbol))}</span>` : "";
+  const mkt = e.symbol ? ` <span class="cp-mkt">${assetMark(e.symbol)}${esc(shortSym(e.symbol))}</span>` : "";
   return `<b class="cp-verb">${esc(cpWord(e, t))}</b>${strat}${mkt}`;
 }
 /* Small badges beside the action line: the trading mode, a backtest's pass/fail and its return. */
@@ -3475,8 +3622,10 @@ function claudeRowHTML(x){
 }
 /* The detail page for one Claude action (item 65): what it did, when, its parameters and its result,
    with a link out to the related page. If that related thing no longer exists, it says so calmly. */
-function claudeDetail(key){
-  const back = `<button class="d3-back2" data-cpback>‹ Agents</button>`;
+function claudeDetail(key, back){
+  // from the Agents page the crumb goes back to Agents; the Activity details page passes its own
+  // "‹ Activity" crumb so the agent action opens in place and Back returns to the timeline
+  back = back || `<button class="d3-back2" data-cpback>‹ Agents</button>`;
   const e = (tr().journal || []).filter(isClaudeAction).find(x => claudeKey(x) === key);
   if (!e) return `<div class="ap-wrap pagepad"><div class="ap-top">${back}<h1>Agent action</h1></div>
     <div class="d3-emptyfeed" style="padding:30px 20px">This action is no longer in the journal.</div></div>`;
@@ -3501,7 +3650,7 @@ function claudeDetail(key){
   grid.push(["When", fmtDT((e.at || 0) * 1000)]);
   // the title: the action node, verb + strategy (its own hover style) + market chip + the result badge
   const strat = e.strategy ? ` <a class="snm" href="${stratHref(e.strategy, e.symbol)}" title="Open the ${esc(e.strategy)} strategy page">${esc(e.strategy)}</a>` : "";
-  const mkt = e.symbol ? ` <span class="cp-mkt">${esc(shortSym(e.symbol))}</span>` : "";
+  const mkt = e.symbol ? ` <span class="cp-mkt">${assetMark(e.symbol)}${esc(shortSym(e.symbol))}</span>` : "";
   const title = `${cpNode(e, t)}<div class="cd-ttx"><div class="cd-title"><b class="cp-verb">${esc(cpWord(e, t))}</b>${strat}${mkt}${cpBadges(e)}</div>
     <div class="cd-when">${esc(br.name)}${e.model ? PART_SEP + esc(e.model) : ""}${PART_SEP}${esc(fmtDT((e.at || 0) * 1000))}</div></div>`;
   const known = (D.stages || []).find(s => s.strategy === e.strategy);
@@ -3522,9 +3671,11 @@ export function paintClaude(){
   const putFormBack = lessonsKeepForm();     // a lesson being typed survives the repaint
   const putModalBack = lessonsKeepModal();   // the open Lessons window is kept as the same node (no flicker)
   const el = document.getElementById("v-agents");
-  if (el) el.innerHTML = DV.cpSel ? claudeDetail(DV.cpSel) : claudePage();
+  const refocus = lpgKeepFocus(el);
+  if (el) el.innerHTML = withRecord(lpgRecord(), () => DV.cpSel ? claudeDetail(DV.cpSel) : claudePage());
   putModalBack();
   putFormBack();
+  refocus(); lpgAfter("cp");
   lessonsEnsure();   // loads the list, and again now and then so an agent's new lesson shows
 }
 /* The live detail page for one strategy: its open positions, where it trades (venue, mode, what
@@ -3706,7 +3857,7 @@ export function liveDetail(strategy, det, streakRowHTML){
       <th>Market</th><th>Side</th><th>Venue</th><th class="num">Entry</th><th class="num">Now</th><th class="num">Stop</th><th>To stop</th><th class="num">Risk</th><th class="num">P&amp;L</th><th class="num">Age</th></tr></thead>
     <tbody>${mine.map(p => {
       const near = isNum(p.distPct) && p.distPct <= 1.5, mid = isNum(p.distPct) && p.distPct <= 7, prox = isNum(p.distPct) ? clamp(100 - Math.min(p.distPct, 10) / 10 * 100) : 0;
-      return `<tr${hl && p.symbol === hl ? ' class="hl"' : ""}><td class="pm-mkt" data-label="Market">${esc(shortSym(p.symbol))}${marketHoursLine(p.market_hours)}</td><td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}</td>
+      return `<tr${hl && p.symbol === hl ? ' class="hl"' : ""}><td class="pm-mkt" data-label="Market">${assetMark(p.symbol)}${esc(shortSym(p.symbol))}${marketHoursLine(p.market_hours)}</td><td data-label="Side"><span class="pp-side ${p.side === "short" ? "s" : "l"}">${esc(p.side || "")}</span>${fillUnknownTag(p)}${liqPosTag(p)}</td>
         <td class="mut" data-label="Venue">${esc(venueTabName(p.connection || "") || "n/a")}</td>
         <td class="num" data-label="Entry">${isNum(p.entry) ? fmtP(p.entry) : "n/a"}</td><td class="num" data-label="Now">${isNum(p.price) ? fmtP(p.price) : "n/a"}</td><td class="num" data-label="Stop">${isNum(p.stop) ? fmtP(p.stop) : "n/a"}</td>
         <td class="pm-stopc" data-label="To stop"><div class="pp-bar ${near ? "down" : mid ? "warn" : "ok"}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pm-dist">${isNum(p.distPct) ? p.distPct.toFixed(1) + "%" : "n/a"}</span></td>
@@ -3880,6 +4031,7 @@ function nextCheckLine(strat, syms){
    summary; Pipeline is the four idea -> backtest -> paper -> live steps. A new user lands on Overview
    and does not see the whole pipeline until they switch to it. */
 export function renderDeskV3(){
+  if (typeof ensurePaperAccounts === "function") ensurePaperAccounts();   // saved files, at most every 30 seconds
   // with no real venue connected the account is paper only, so default the Real | Paper view to Paper
   // (the Overview then shows the paper account instead of "No account yet")
   if (!conns().length && DV.heroMode === "real") DV.heroMode = "paper";
@@ -3910,7 +4062,7 @@ export function renderDeskV3(){
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
       ${acctWith("current", () => limitBreachAlerts(scopedPositions()))}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>
-      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}<div class="ov-limcol">${limitsCard(pos)}</div></div></div>
+      <div class="d3-body ov"><div class="d3-right wide">${activityCard(pos)}${claudeCard()}<div class="ov-limcol">${limitsCard(pos)}</div>${typeof aeOverviewCard === "function" ? aeOverviewCard() : ""}</div></div>
     </section>
     <section class="d3-sub d3-pl"${overview ? " hidden" : ""} aria-label="Desk">
       <div class="d3-body pl">

@@ -343,8 +343,35 @@ def answer(plan_id: str, choice: Any, source: str = "dashboard") -> Dict:
 
 _WORD = {"timeframe": "timeframe", "bars": "bars of history", "data_source": "price source",
          "holdout_pct": "percent held back", "oos_gap": "gap before the untuned part"}
-_COST = {"venue": "costs of", "fee_bps": "fee bps", "slippage_bps": "slippage bps", "funding_bps": "funding bps",
+_COST = {"venue": "costs of", "fee_bps": "fee bps", "slippage_bps": "slippage bps",
+         "stop_slippage_bps": "stop slippage bps", "funding_bps": "flat funding bps",
          "open_stop_r": "extra loss in R of a stop at the US open"}
+#: A cost read from the user's own fills moves a little with each fill; that is not a changed plan.
+MEASURED_BPS = 1.0
+
+
+def cost_terms(charged: Dict) -> Dict:
+    """The costs a run is charged (``costs.charge``), as a plan keeps them. ``funding_bps`` is the flat
+    rate that was typed, or None for the venue's own funding. ``open_stop_r`` is added by the caller, for a
+    market that has it (``cli._plan_now``)."""
+    return {**{k: charged.get(k) for k in ("venue", "fee_bps", "slippage_bps", "stop_slippage_bps")},
+            "measured": any("measured" in str(v) for v in charged["from"].values()),
+            "funding_bps": charged["funding"]["typed_bps"]}
+
+
+def _cost_differences(now: Dict, want: Dict) -> List[str]:
+    """The costs that are not the plan's. A plan locked before a cost existed says nothing on it."""
+    out = []
+    for k, word in _COST.items():
+        if k not in want:
+            continue
+        x, y = now.get(k), want[k]
+        both = now.get("measured") and want.get("measured") and k.endswith("slippage_bps")
+        if x == y or (both and abs(x - y) <= MEASURED_BPS):
+            continue
+        none = "the venue's own" if k == "funding_bps" else None
+        out.append(f"{word} {none if x is None else x}, the plan says {none if y is None else y}")
+    return out
 
 
 def differences(plan: Dict, s: Any, now: Dict, params: Dict) -> List[str]:
@@ -369,9 +396,7 @@ def differences(plan: Dict, s: Any, now: Dict, params: Dict) -> List[str]:
             out.append(f"{word}: {now.get(k)}, the plan says {want.get(k)}")
     a, b = now["costs"].get(market_word(mk)) or {}, want["costs"].get(market_word(mk))
     if b is not None:
-        # a plan locked before this cost existed says nothing about it, so it is not held against a run
-        a = {k: v for k, v in a.items() if k != "open_stop_r" or k in b}
-        out += [f"{word} {a.get(k)}, the plan says {b.get(k)}" for k, word in _COST.items() if a.get(k) != b.get(k)]
+        out += _cost_differences(a, b)
     if (now.get("event_pause") or {}).get(market_word(mk)) != (want.get("event_pause") or {}).get(market_word(mk)):
         out.append("the event pause is not the one in the plan")
     if now.get("exits") != want.get("exits"):

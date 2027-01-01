@@ -36,7 +36,7 @@ Three different things a user means by "stop", kept distinct because they are:
 """
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from . import locked_code, newsgate, sceptic, state, versions
 
@@ -98,7 +98,23 @@ def universe_refusal(strategy: str) -> str:
             f"cannot run that kind of strategy yet. You can backtest it with --symbols.")
 
 
-def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Dict:
+def paper_start(strategy, symbol: str, now: int) -> Dict:
+    """What a paper record that starts now carries. It charges every cost, funding included
+    (``paper.track`` reads ``costs_model``), and on a stock that trades 24/7 a stop at the US open as
+    the setting stands now (``sessions.paper_mark``). One already running keeps the costs it started
+    with. A start and a switch to another version both begin here, so neither forgets a cost."""
+    from . import sessions
+    from .backtest import COSTS_MODEL
+    return {"since": now, "costs_model": COSTS_MODEL, **sessions.paper_mark(strategy, symbol)}
+
+
+#: ``still`` below: a last look by the caller, called under the lock right before anything is written,
+#: with the version about to run (None when nothing starts). It raises when that, or anything on the
+#: disk, is no longer what was agreed to.
+Still = Callable[[Optional[str]], None]
+
+
+def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None, still: Optional[Still] = None) -> Dict:
     """Start forward-testing on live prices, on paper. Nothing to connect, nothing
     at risk, so this asks the user for nothing.
 
@@ -124,6 +140,8 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
         items = load()
         found = next((d for d in items if _same(d, want)), None)
         if found:
+            if still:   # already running: fine when it is the version that was agreed to
+                still(found.get("fingerprint"))
             return found
         spec.refuse_unclear_names(s.path, strategy)
         newsgate.hold(s.news_check, strategy, symbol, "paper")
@@ -136,10 +154,11 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
         # between the two cannot slip past it (a copy left by a refusal is tidied away later). A strategy
         # already on paper returned above and is never stopped by it.
         sceptic.may_start(strategy, symbol, "paper", fp)
+        if still:
+            still(fp)
         now = int(time.time())
-        entry = {**want, "since": now, **versions.lock_fields(fp, "start", now),
-                 # a stock that trades 24/7: what a stop at the US open costs, as set when this run started
-                 **sessions.paper_mark(s, symbol)}
+        # what a stop at the US open costs is kept as set now (sessions.paper_mark), funding by the cost model
+        entry = {**want, **paper_start(s, symbol, now), **versions.lock_fields(fp, "start", now)}
         items.append(entry)
         _save(items)
     state.journal("deployment", event_kind="paper", strategy=strategy, symbol=symbol,
@@ -149,7 +168,7 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
 
 def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = None,
             approval: str = "ask", switch_off: Optional[Dict] = None, tags: Optional[Dict] = None,
-            checked: Optional[str] = None) -> Dict:
+            checked: Optional[str] = None, still: Optional[Still] = None) -> Dict:
     """Trade this strategy with real money on one venue, leaving paper running underneath.
 
     ``checked`` is the version whose paper record was just checked (``paper.check_ready``): a new
@@ -240,6 +259,8 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
             # The version that would trade: the paper row's for a new live row, the row's own otherwise.
             sceptic.may_start(strategy, symbol, "live", tested.fingerprint if tested is not None
                               else versions.for_row(found, cfg)["fingerprint"])
+        if still:
+            still(runs.fingerprint if found is None else versions.for_row(found, cfg)["fingerprint"])
         if found:
             if found.get("approval") != approval:
                 found["changed_at"] = now   # an entry waiting to be tried again ends (entry_retry.py)
@@ -326,7 +347,7 @@ def _cannot_trail(strategy: str, venue: str, conn: Dict, cfg: Dict, s=None) -> O
 
 
 def stop_live(strategy: str, symbol: str, venue: Optional[str] = None,
-              tags: Optional[Dict] = None) -> List[Dict]:
+              tags: Optional[Dict] = None, still: Optional[Still] = None) -> List[Dict]:
     """Stop opening real trades. Paper carries on, because that is what makes the next live
     run comparable to this one.
 
@@ -342,6 +363,8 @@ def stop_live(strategy: str, symbol: str, venue: Optional[str] = None,
                and (venue is None or d["venue"] == venue)]
         if not off:
             raise ValueError(f"{strategy} is not trading real money on {symbol}")
+        if still:
+            still(None)
         for d in off:
             d.update(approval="off", changed_at=int(time.time()))
         _save(items)
@@ -369,6 +392,32 @@ def discard(strategy: str, symbol: Optional[str] = None, tags: Optional[Dict] = 
     return gone
 
 
+def discard_paper(strategy: str, symbol: str, tags: Optional[Dict] = None,
+                  still: Optional[Still] = None) -> List[Dict]:
+    """Remove only the paper run of one strategy on one market, for the dashboard chat's "Stop a
+    paper run". It never touches a live deployment: when one exists on that market (even one
+    switched off, whose venue a held position's exit still needs), it is refused, and the user
+    switches trading off or discards it in the dashboard instead."""
+    if not symbol:
+        raise ValueError("name the market whose paper run should stop")
+    symbol = symbol.upper()
+    with versions.edit_lock():   # another program may be writing the same file
+        items = load()
+        mine = [d for d in items if d["strategy"] == strategy and d["symbol"] == symbol]
+        if any(d["mode"] == "live" for d in mine):
+            raise ValueError(f"{strategy} on {symbol} also has a live deployment, so its paper run was "
+                             f"not stopped. Switch trading off, or discard it in the dashboard.")
+        gone = [d for d in mine if d["mode"] == "paper"]
+        if not gone:
+            raise ValueError(f"{strategy} is not running on paper on {symbol}")
+        if still:
+            still(None)
+        _save([d for d in items if d not in gone])
+    state.journal("deployment", event_kind="discarded", strategy=strategy, symbol=symbol,
+                  count=len(gone), paper_only=True, **(tags or {}))
+    return gone
+
+
 #: The four steps, in order. ``discarded`` is off to one side: an idea deliberately dropped,
 #: which is worth saying out loud -- finding out cheaply that something does not work is
 #: most of what this is for.
@@ -381,7 +430,7 @@ def stages() -> List[Dict]:
     the strip can never disagree with what is actually running."""
     from . import spec
     runs: Dict[str, List[dict]] = {}
-    for r in state.read_runs():
+    for r in state.runs_light():     # never the whole file: this is part of every state the page gets
         runs.setdefault(r["strategy"], []).append(r)
     # One definition of what step a strategy is on, taken from summary(), so a venue
     # switched off cannot read as live here and as paper there.

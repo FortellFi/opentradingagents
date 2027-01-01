@@ -1,0 +1,30 @@
+# A made-up rule set, to copy and change. The numbers belong to no real account.
+#
+# Your own rule sets go in the folder paper-account/rules of your data folder
+# (~/.opentradingagents/paper-account/rules/NAME.yaml), one file per rule set. Check every number
+# against the rules of the account you have in mind: a wrong limit gives a wrong answer.
+
+name: example-evaluation
+start_balance: 1000
+profit_target_pct: 20                # passed at 1,200
+
+max_loss: {pct: 10, kind: static}    # ended at 900. "trailing" follows the highest equity instead
+daily_loss: {pct: 4, base: day_start_balance, reset_utc: "00:00"}   # or day_start_equity, or null
+on_equity: true                      # open trades count toward both limits
+
+leverage:                            # the most notional per dollar of margin
+  classes: {crypto: 4, equity: 4, index: 8, commodity: 8, fx: 8}
+  markets: {BTC: 6}                  # one market's own cap
+
+fee_bps: 5                           # per fill: 5 is 0.05%
+fees: {classes: {index: 2, fx: 2}}   # a class or a market with a fee of its own
+slippage_bps: venue                  # the usual figure of the price source, or a number
+funding: true                        # charged when the price source has a history of it
+min_order_usd: 10
+price_source: hyperliquid
+
+# Two rules some accounts have. Take the # away to use them:
+# target_on: balance                 # the target counts closed trades only
+# best_day_pct: 30                   # no pass while the best day is over 30% of all profitable days
+
+sources: {all: made up for this example}

@@ -449,6 +449,17 @@ def home() -> Path:
     return p
 
 
+def safe_name(s: str) -> str:
+    """A symbol made safe to drop inside a cache file name: no directory separator and no ``..`` to
+    climb out of the cache folder, and no control character. A normal ticker (letters, digits and
+    ``.``, ``:``, ``-``) is unchanged, so cache files written before are still found."""
+    s = str(s).replace("\\", "/")
+    s = "".join("_" if (ch == "/" or ord(ch) < 32) else ch for ch in s)
+    while ".." in s:
+        s = s.replace("..", "_")
+    return s or "_"
+
+
 def _deep_merge(base: dict, extra: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (extra or {}).items():
@@ -1431,6 +1442,27 @@ def read_runs(strategy: Optional[str] = None) -> List[dict]:
     if not p.exists():
         return []
     return [r for r in _entries(p) if strategy is None or r.get("strategy") == strategy]
+
+
+_light: Dict[str, Any] = {"key": None, "rows": []}
+_light_lock = threading.Lock()
+
+
+def runs_light() -> List[dict]:
+    """The saved runs as ``read_runs`` gives them, without their trades and equity curve. The file can be
+    tens of megabytes, and the page's state needs the runs at every update: it is read again only when it
+    changed. Each row is the caller's own; what is inside it is not."""
+    p = home() / RUNS
+    try:
+        st = os.stat(p)
+    except FileNotFoundError:
+        return []
+    key = (str(p), st.st_size, st.st_mtime_ns, st.st_ino)
+    with _light_lock:
+        if _light["key"] != key:
+            _light["rows"] = [{k: v for k, v in r.items() if k not in ("trades", "equity_curve")} for r in read_runs()]
+            _light["key"] = key
+        return [dict(r) for r in _light["rows"]]
 
 
 # ---------------------------------------------------------------- share offer memory

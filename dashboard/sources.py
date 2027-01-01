@@ -29,7 +29,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from . import certs, ratelimit, state
-from .providers import bls_calendar, fed_calendar, polite, sec_edgar, treasury
+from .providers import bls_calendar, cftc, fear_greed, fed_calendar, gdelt, polite, sec_13f, sec_edgar, sec_form4, treasury
 
 SETTINGS_FILE = "sources.json"
 MAX_CONTACT = 200
@@ -45,6 +45,17 @@ GROUP_LABELS = {
 
 #: ``needs`` values: what a source wants before it is ready.
 NEEDS = ("nothing", "contact", "key")
+
+#: Which outside source each fixed-source strategy input comes from (mirrors
+#: :data:`dashboard.inputs.FIXED_INPUT_SOURCE`), so the page can list the strategies that use it.
+_FIXED_INPUT_SOURCE = {
+    "insider_buy_usd": sec_form4.SOURCE, "insider_buyers": sec_form4.SOURCE,
+    "spec_net_pct": "cftc", "spec_net_pct_rank": "cftc",
+    "fund_holders": sec_13f.SOURCE, "fund_holders_chg": sec_13f.SOURCE,
+    "fund_shares_chg_pct": sec_13f.SOURCE,
+    "news_tone": gdelt.SOURCE, "news_tone_z": gdelt.SOURCE,
+    "crypto_mood": fear_greed.SOURCE,
+}
 
 #: The outside sources. One dict each: this is the whole plug-in surface. ``test`` names a function
 #: run by :func:`test`. ``contact_why`` is shown next to the contact field.
@@ -64,6 +75,98 @@ _OUTSIDE: List[Dict[str, Any]] = [
                   "asks us to slow down.",
         "covers": "US stocks",
         "used_by": "the news check, for US stocks",
+    },
+    {
+        "id": sec_form4.SOURCE, "group": "filings", "name": "Insider buying",
+        "gives": "Open-market share purchases by a US company's own officers, directors and "
+                 "ten-percent owners, from Form 4. Dollars bought and how many distinct insiders "
+                 "bought, over the last 90 days. Sales are kept separate. A strategy reads it "
+                 "as insider_buy_usd and insider_buyers.",
+        "short": "Company insiders buying their own shares.",
+        "needs": "contact",
+        # The SEC asks for one contact per client; this shares the one entered for SEC EDGAR rather
+        # than asking for it twice. Switching this on or off is its own, independent of SEC EDGAR.
+        "shares_contact_with": sec_edgar.SOURCE,
+        "contact_why": "Uses the same SEC contact as SEC EDGAR, sent only to the SEC.",
+        "official_url": "https://www.sec.gov/about/forms/form4.pdf",
+        "terms_note": "EDGAR filing content is free to reuse. Open-market purchases only (code P); "
+                      "the acceptance time of the filing, never the trade date, is when it is known. "
+                      "It holds the most recent filings, not deep history.",
+        "limits": "One submissions request, then each recent Form 4 XML, capped and paced under the "
+                  "SEC's limit, one at a time, with a back-off if the SEC asks us to slow down.",
+        "covers": "US stocks",
+        "used_by": "No strategy yet",
+    },
+    {
+        "id": cftc.SOURCE, "group": "market_data", "name": "Big traders' positions",
+        "gives": "How one-sided the large speculators are in commodity futures, from the Commitments "
+                 "of Traders report. A strategy reads it as spec_net_pct and spec_net_pct_rank.",
+        "short": "How one-sided the big traders are in commodities.",
+        "needs": "nothing",
+        "official_url": "https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm",
+        "terms_note": "Public US government data, from 1986. No key. Net speculator position as a percent of open "
+                      "interest, and its place in the trailing three-year range. Used only from the "
+                      "day it is published (Friday weekly, now Wednesday and Friday; later around "
+                      "holidays and shutdowns), never from the position date.",
+        "limits": "One small request per market, paced to at most two a second, with a back-off if "
+                  "the CFTC asks us to slow down.",
+        "covers": "gold, silver, copper, oil, natural gas",
+        "used_by": "No strategy yet",
+    },
+    {
+        "id": sec_13f.SOURCE, "group": "filings", "name": "Big fund holdings",
+        "gives": "How many investment managers held a US stock at each quarter end, and the change "
+                 "from the quarter before, from the SEC's quarterly Form 13F data sets. A strategy "
+                 "reads it as fund_holders, fund_holders_chg and fund_shares_chg_pct.",
+        "short": "How many big funds hold a US stock, quarter by quarter.",
+        "needs": "contact",
+        "shares_contact_with": sec_edgar.SOURCE,
+        "contact_why": "Uses the same SEC contact as SEC EDGAR, sent only to the SEC.",
+        "official_url": sec_13f.LIST_URL,
+        "terms_note": "EDGAR filing content is free to reuse. Long positions only (shorts are not "
+                      "reported); options and bonds left out. A quarter is used only from "
+                      f"{sec_13f.POSTED_LAG_DAYS} days after its data set's filing window closed, "
+                      "never from the quarter end or a filing date. Tickers come from the SEC's "
+                      "fails-to-deliver files; a ticker not found there is unknown, never guessed.",
+        "limits": "Only when you run funds --build: one data set of about 75 to 105 MB per quarter, "
+                  "downloaded one at a time, read, and deleted at once; free space is checked first. "
+                  "A strategy never starts a download.",
+        "covers": "US stocks and ETFs, from mid 2013",
+        "used_by": "No strategy yet",
+    },
+    {
+        "id": gdelt.SOURCE, "group": "news", "name": "News mood",
+        "gives": "The daily tone of news articles that match words you choose, from the GDELT "
+                 "Project, and how many articles there were. A strategy reads it as news_tone and "
+                 "news_tone_z, with news_phrase set to the exact words to search.",
+        "short": "How positive or negative the news is about words you choose.",
+        "needs": "nothing",
+        "official_url": "https://www.gdeltproject.org",
+        "terms_note": "GDELT has stated its data are free for any use, commercial use included, if "
+                      "the GDELT Project is cited with a link. Its about page now redirects, so that "
+                      "wording was read from copies of the page; check it before sharing results. "
+                      "A day counts only once it is over plus 6 hours; a day with no articles is "
+                      "unknown, never neutral. The search words are always yours, never a bare ticker.",
+        "limits": "One request every 10 seconds at most, one at a time, with a back-off if GDELT "
+                  "asks us to slow down.",
+        "covers": "any words, about three years back",
+        "used_by": "No strategy yet",
+    },
+    {
+        "id": fear_greed.SOURCE, "group": "market_data", "name": "Crypto mood",
+        "gives": "The Crypto Fear and Greed Index, 0 (extreme fear) to 100 (extreme greed), daily. "
+                 "It is one mood for the whole crypto market, computed from Bitcoin, not a reading "
+                 "of any single coin. A strategy reads it as crypto_mood.",
+        "short": "The crypto market's fear or greed, 0 to 100, from Bitcoin.",
+        "needs": "nothing",
+        "official_url": "https://alternative.me/crypto/fear-and-greed-index/",
+        "terms_note": "Free to use, commercial use included, if alternative.me is named right next "
+                      "to the data; the source line is shown beside every value. Daily from 1 "
+                      "February 2018; a day's value is used only from 02:00 UTC that day.",
+        "limits": "One small request for the whole history, at most one every 2 seconds, re-read at "
+                  "most every 6 hours by a strategy.",
+        "covers": "the crypto market, from 2018",
+        "used_by": "No strategy yet",
     },
     {
         "id": treasury.SOURCE, "group": "economy", "name": "US Treasury rates",
@@ -123,9 +226,14 @@ _EVENT_KINDS = {fed_calendar.SOURCE: ("us-fomc",), bls_calendar.SOURCE: ("us-cpi
 
 _TESTS: Dict[str, Callable[[Dict], Dict]] = {
     sec_edgar.SOURCE: lambda cfg: sec_edgar.test(cfg.get("contact") or ""),
+    sec_form4.SOURCE: lambda cfg: sec_form4.test(cfg.get("contact") or ""),
+    cftc.SOURCE: lambda cfg: cftc.test(),
     treasury.SOURCE: lambda cfg: treasury.test(),
     fed_calendar.SOURCE: lambda cfg: fed_calendar.test(),
     bls_calendar.SOURCE: lambda cfg: bls_calendar.test(cfg.get("contact") or ""),
+    sec_13f.SOURCE: lambda cfg: sec_13f.test(cfg.get("contact") or ""),
+    gdelt.SOURCE: lambda cfg: gdelt.test(),
+    fear_greed.SOURCE: lambda cfg: fear_greed.test(),
 }
 
 
@@ -211,9 +319,17 @@ def _entry(source_id: str) -> Optional[Dict]:
     return next((e for e in _OUTSIDE if e["id"] == source_id), None)
 
 
+def _contact_id(source_id: str) -> str:
+    """Where a source's contact lives: its own id, or the source it shares a contact with (a source
+    that sets ``shares_contact_with`` keeps no contact of its own, so the user types it once)."""
+    e = _entry(source_id)
+    return (e or {}).get("shares_contact_with") or source_id
+
+
 def settings_for(source_id: str) -> Dict:
     s = _load().get(source_id) or {}
-    return {"on": bool(s.get("on")), "contact": str(s.get("contact") or ""),
+    contact = str((_load().get(_contact_id(source_id)) or {}).get("contact") or "")
+    return {"on": bool(s.get("on")), "contact": contact,
             "last_ok": s.get("last_ok"), "last_error": s.get("last_error")}
 
 
@@ -222,9 +338,10 @@ def is_on(source_id: str) -> bool:
 
 
 def contact_of(source_id: str) -> str:
-    """The full contact, for the request's ``User-Agent`` only. Never put this in a response, a
-    log, the journal or an error text; show :func:`mask_contact` of it instead."""
-    return str((_load().get(source_id) or {}).get("contact") or "")
+    """The full contact, for the request's ``User-Agent`` only. Reads the shared source's contact
+    for a source that shares one. Never put this in a response, a log, the journal or an error text;
+    show :func:`mask_contact` of it instead."""
+    return str((_load().get(_contact_id(source_id)) or {}).get("contact") or "")
 
 
 def _update(source_id: str, **fields) -> Dict:
@@ -257,14 +374,16 @@ def change(source_id: str, *, on: Optional[bool] = None, contact: Optional[str] 
     if contact is not None:
         if e["needs"] != "contact":
             raise ValueError(f"{e['name']} does not take a contact")
-        fields["contact"] = valid_contact(contact)
+        # A shared contact is written once, on the source it is shared with, so the two never drift.
+        _update(_contact_id(source_id), contact=valid_contact(contact))
     if on is not None:
         if not isinstance(on, bool):
             raise ValueError("on must be true or false")
         fields["on"] = on
-    if not fields:
+    if contact is None and on is None:
         raise ValueError("nothing to change: pass on/off or a contact")
-    _update(source_id, **fields)
+    if fields:
+        _update(source_id, **fields)
     tags = {"by": by} if by else {}
     state.journal("data_source", source=source_id,
                   change=("on" if on else "off") if on is not None else "contact",
@@ -369,6 +488,10 @@ def _strategies_by_source() -> Dict[str, List[str]]:
             if s.event_pause:   # its own event pause reads the event calendar
                 out.setdefault(fed_calendar.SOURCE, []).append(s.name)
                 out.setdefault(bls_calendar.SOURCE, []).append(s.name)
+            for inp in getattr(s, "inputs", None) or []:
+                fixed = _FIXED_INPUT_SOURCE.get(inp)
+                if fixed:
+                    out.setdefault(fixed, []).append(s.name)
     except Exception:  # noqa: BLE001
         pass
     return {k: sorted(set(v)) for k, v in out.items()}

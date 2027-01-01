@@ -17,7 +17,7 @@ import subprocess
 
 import pytest
 
-from test_desk_v3_render import HARNESS, accounts_source, news_source, open_stop_source
+from test_desk_v3_render import HARNESS, accounts_source, funding_of_source, news_source, open_stop_source
 from test_desk_render import fmt_source, module
 
 pytestmark = pytest.mark.skipif(not shutil.which("node"),
@@ -115,6 +115,9 @@ def _run() -> dict:
     src = (HARNESS
            .replace("__NEWS__", news_source()).replace("__OPENSTOP__", open_stop_source())
            .replace("__ACCOUNTS__", accounts_source())
+           .replace("__FUNDINGOF__", funding_of_source())
+           .replace("__PAGING__", module("paging"))
+           .replace("__AGENTMARKS__", module("agentmarks"))
            .replace("__VERSION__", module("version"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps({"trading": {}}))

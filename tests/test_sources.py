@@ -160,3 +160,59 @@ def test_api_filings_off_makes_no_request(api, monkeypatch):
     monkeypatch.setattr(polite, "get", boom)
     code, body = api("/api/filings", {"symbol": "AAPL"})
     assert code == 200 and body["on"] is False
+
+
+# ---------------------------------------------------------- insider buying (SEC Form 4) source
+
+def test_insider_source_is_registered_in_filings_off_by_default():
+    ls = sources.list_sources()
+    ids = {r["id"] for r in ls["sources"]}
+    assert "sec-insiders" in ids
+    row = next(r for r in ls["sources"] if r["id"] == "sec-insiders")
+    assert row["group"] == "filings" and row["needs"] == "contact" and row["state"] == "off"
+
+
+def test_insider_shares_the_sec_edgar_contact():
+    # the contact is entered once, on SEC EDGAR, and insider buying uses it without asking again
+    sources.change("sec-edgar", on=True, contact="you@example.com")
+    sources.change("sec-insiders", on=True)
+    s = sources.status("sec-insiders")
+    assert s["state"] == "ready" and s["has_contact"] and s["contact_masked"] == "y***@example.com"
+    assert "contact" not in s                                   # never the full value
+    assert sources.contact_of("sec-insiders") == "you@example.com"
+
+
+def test_setting_the_contact_via_insider_writes_it_on_sec_edgar():
+    sources.change("sec-insiders", on=True, contact="d***@example.com".replace("***", "esk"))
+    assert sources.contact_of("sec-edgar") == "desk@example.com"   # shared store, not a second copy
+    assert sources.status("sec-insiders")["state"] == "ready"
+
+
+def test_insider_test_needs_on_and_a_contact():
+    with pytest.raises(ValueError, match="off"):
+        sources.test("sec-insiders")
+    sources.change("sec-insiders", on=True)
+    with pytest.raises(ValueError, match="contact"):
+        sources.test("sec-insiders")
+
+
+# ---------------------------------------------------------- positioning (CFTC) source
+
+def test_cftc_source_registered_in_market_data_off_by_default():
+    ls = sources.list_sources()
+    row = next((r for r in ls["sources"] if r["id"] == "cftc"), None)
+    assert row is not None and row["group"] == "market_data"
+    assert row["needs"] == "nothing" and row["state"] == "off"
+
+
+def test_cftc_ready_when_on_no_contact():
+    sources.change("cftc", on=True)
+    s = sources.status("cftc")
+    assert s["state"] == "ready" and s["has_contact"] is False
+
+
+def test_api_positioning_off_makes_no_request(api, monkeypatch):
+    from dashboard.providers import cftc
+    monkeypatch.setattr(cftc, "report_series", lambda *a, **k: (_ for _ in ()).throw(AssertionError("off")))
+    code, body = api("/api/positioning", {"symbol": "GOLD"})
+    assert code == 200 and body["on"] is False
