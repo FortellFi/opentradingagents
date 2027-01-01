@@ -449,6 +449,17 @@ def home() -> Path:
     return p
 
 
+def safe_name(s: str) -> str:
+    """A symbol made safe to drop inside a cache file name: no directory separator and no ``..`` to
+    climb out of the cache folder, and no control character. A normal ticker (letters, digits and
+    ``.``, ``:``, ``-``) is unchanged, so cache files written before are still found."""
+    s = str(s).replace("\\", "/")
+    s = "".join("_" if (ch == "/" or ord(ch) < 32) else ch for ch in s)
+    while ".." in s:
+        s = s.replace("..", "_")
+    return s or "_"
+
+
 def _deep_merge(base: dict, extra: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (extra or {}).items():

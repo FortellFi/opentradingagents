@@ -201,6 +201,9 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/sources": "never",
     "/api/filings": "never",
     "/api/rates": "never",
+    # tell me when (price watches): adding reads a public price, so like the Data page it is this
+    # computer's own page and the CLI only; a viewer may read the list of watches but not change it.
+    "/api/market-alerts/": "never",
     "/api/weights": "never",      # the size of a new trade: set on this computer's own page
 }
 
@@ -233,6 +236,8 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/book-check": "view",
     "/api/book-record": "view",
     "/api/late-signal": "view",
+    "/api/market-alerts": "view",  # the price watches: names and state only, no address, no key
+    "/api/market-alerts/price": "never",  # a live read; off over the link so a viewer cannot drive reads
     "/": "view",
     "/index.html": "view",
     "/manifest.webmanifest": "view",

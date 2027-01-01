@@ -37,7 +37,7 @@ from . import (accounts, adapters, agent_models, alerts, backtest, book_check, b
                review, risk, sceptic, sessions, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import auto_ideas, busy, first_run, ideas, kept, late_signal, locked_code, plain_words, secrets, weights
+from . import auto_ideas, busy, first_run, ideas, kept, late_signal, locked_code, market_alerts, plain_words, secrets, weights
 from .busy import ThreadingHTTPServer
 from .wsclient import WebSocket
 
@@ -895,6 +895,7 @@ class Live:
         self._poll: Dict[Tuple[str, str, str], Dict] = {}   # pairs whose source has no stream
         self._active_mtime = 0.0
         self._news_mtime = (0.0, 0)   # (mtime, size) of the news-checks file, watched for CLI changes
+        self._market_seen: Tuple = ()   # the price watches' signature, watched for CLI changes
         self._remote_seen: Optional[Dict] = None   # the remote link as last told to the page
         self._last_tick: Dict[str, float] = {}
         # Which (connection, strategy, symbol, action) was last dispatched, and on which bar,
@@ -1369,6 +1370,11 @@ class Live:
             summ["alerts"] = alerts.status()
         except Exception:  # noqa: BLE001 - a status card is never worth breaking the snapshot
             summ["alerts"] = None
+        try:   # the "tell me when" price watches: names and state only, no address, no key
+            summ["market_alerts"] = market_alerts.status()
+            market_alerts.start_if_needed()   # pick up a watch the command line just added
+        except Exception:  # noqa: BLE001 - a status card is never worth breaking the snapshot
+            summ["market_alerts"] = None
         # The agent's own actions (builds, backtests, deployments) are written to the STATE journal, not
         # the trade journal -- the trade journal must stay trades only, because the risk gate counts
         # today's closes and this hour's opens from its last rows. Merge those agent actions in here,
@@ -1753,6 +1759,14 @@ class Live:
         if nm != self._news_mtime:
             self._news_mtime = nm
             self.push_state()
+        try:   # a price watch the command line added, or one that was just told
+            seen = market_alerts.signature()
+        except Exception:  # noqa: BLE001 - a damaged file costs this notice only
+            seen = self._market_seen
+        if seen != self._market_seen:
+            self._market_seen = seen
+            market_alerts.start_if_needed()
+            self.push_state()
         self._watch_remote()
 
     def _watch_remote(self) -> None:
@@ -1878,6 +1892,7 @@ class Live:
         threading.Thread(target=self.review_loop, daemon=True).start()
         threading.Thread(target=self.auto_ideas_loop, daemon=True, name="auto-ideas-clock").start()
         alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up
+        market_alerts.start_if_needed()   # price watches: no thread unless at least one is armed
         threading.Thread(target=self.whatif_loop, daemon=True).start()
         # paper accounts under a rule set: played again as their bars close, never on a page request
         threading.Thread(target=paper_account.Refresher().loop, daemon=True, name="paper-accounts").start()
@@ -2211,6 +2226,22 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(e)})
         elif u.path == "/api/alerts":
             self._json(200, alerts.status())
+        elif u.path == "/api/market-alerts":
+            # The "tell me when" price watches: names and state only, local file. No venue call.
+            self._json(200, market_alerts.status())
+        elif u.path == "/api/market-alerts/price":
+            # One read of a market's latest price, for the add dialog to show while the user types.
+            # This reaches a public source, so it carries the page token the way the POSTs do: a
+            # GET has no such check by default here, and another website open in the user's browser
+            # must not be able to drive price reads on this computer. The page already sends it.
+            if not self._token_ok():
+                return self._json(403, {"ok": False, "says": "forbidden"})
+            # The source is checked the same way, so this cannot be used to read a local file.
+            q = dict(urllib.parse.parse_qsl(u.query))
+            try:
+                self._json(200, market_alerts.price_now(q.get("market"), q.get("source")))
+            except market_alerts.AlertError as e:
+                self._json(400, {"ok": False, "says": str(e)})
         elif u.path == "/api/screen":
             # The last screen run on this computer, and whether one is running: never a request.
             from . import screen as screen_mod
@@ -2619,6 +2650,30 @@ class _Handler(BaseHTTPRequestHandler):
                            else alerts.set_ping(body, deployments.DASHBOARD))
                 else:
                     return self._json(404, {"error": "not found"})
+                return self._json(200, res)
+            elif u.path.startswith("/api/market-alerts/"):
+                # Tell me when: add, remove, check, clear a price watch, and turn the kind on or
+                # off per away channel. No key, no address, no trading. A read-only remote visitor
+                # cannot reach these (remote.POST_RIGHTS); the local page and the CLI can.
+                act = u.path[len("/api/market-alerts/"):]
+                try:
+                    if act == "add":
+                        res = market_alerts.add(body, confirm_true=body.get("confirm") is True,
+                                                tags=deployments.DASHBOARD)
+                        market_alerts.start_if_needed()   # begin watching at once from the dashboard
+                    elif act == "remove":
+                        res = market_alerts.remove(str(body.get("id") or ""), tags=deployments.DASHBOARD)
+                    elif act == "check":
+                        res = market_alerts.check_now(body)
+                    elif act == "clear":
+                        res = market_alerts.clear_done(tags=deployments.DASHBOARD)
+                    elif act == "channel":
+                        res = alerts.set_channel_market(str(body.get("name") or ""),
+                                                        body.get("on") is True, tags=deployments.DASHBOARD)
+                    else:
+                        return self._json(404, {"error": "not found"})
+                except (market_alerts.AlertError, alerts.AlertError, ValueError) as e:
+                    return self._json(400, {"error": str(e)})
                 return self._json(200, res)
             elif u.path == "/api/version/switch":
                 # The user's own choice, on the page; an agent switches from the CLI, with --confirm-switch

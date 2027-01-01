@@ -8,11 +8,11 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, busy, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
                fewtrades, fingerprint, first_run, floor_odds, ideas, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
-               live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, paper_account, paper_group, pauses, pooled,
+               live_accounts, live_check, logchain, losing_streak, market_alerts, markets, nearby, news_sources, newsgate, odds, paper, paper_account, paper_group, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
                trader, universes, variants, versions, weights, whatif)
 from . import plain_words
@@ -2642,6 +2642,82 @@ def cmd_alerts(args) -> None:
     _print(res)
 
 
+def _until_epoch(text: str) -> int:
+    """An end date for a watch: a plain epoch second, or YYYY-MM-DD (this computer's local
+    midnight at the end of that day)."""
+    s = str(text).strip()
+    if re.fullmatch(r"\d{10,}", s):
+        return int(s)
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if not m:
+        raise ValueError("the end date is YYYY-MM-DD, for example 2027-01-15")
+    y, mo, da = (int(x) for x in m.groups())
+    return int(time.mktime((y, mo, da, 23, 59, 59, 0, 0, -1)))
+
+
+def cmd_market_alert(args) -> None:
+    """Tell me when: a plain-word price watch that never trades (dashboard/market_alerts.py).
+
+    The agent turns the user's words into one of these. Examples:
+      market-alert add --market SPY --above 800
+      market-alert add --market BTC --down 5 --window 1d
+      market-alert add --market ZEPH --up 10 --window 6h --repeat --quiet 2h
+      market-alert check --market SPY --above 800
+      market-alert list
+      market-alert remove <id>
+    """
+    act = args.action
+    try:
+        if act == "list":
+            _print(market_alerts.status())
+            return
+        if act == "clear":
+            _print(market_alerts.clear_done())
+            return
+        if act == "remove":
+            if not args.id:
+                _print({"error": "give the watch id: market-alert remove ID (see list)"})
+                sys.exit(2)
+            _print(market_alerts.remove(args.id))
+            return
+        # add and check build the same body from the flags
+        body: Dict = {"market": args.market, "source": args.source}
+        picked = [(k, v) for k, v in (("above", args.above), ("below", args.below),
+                                      ("up", args.up), ("down", args.down)) if v is not None]
+        if len(picked) != 1:
+            _print({"error": "choose exactly one of --above, --below, --up or --down"})
+            sys.exit(2)
+        kind, value = picked[0]
+        body["kind"] = kind
+        if kind in ("above", "below"):
+            body["level"] = value
+        else:
+            body["percent"] = value
+            if not args.window:
+                _print({"error": "a move watch needs --window, e.g. --window 1d (1 hour to 7 days)"})
+                sys.exit(2)
+            body["window"] = args.window
+        if args.repeat:
+            body["repeat"] = True
+            if args.quiet:
+                body["quiet"] = args.quiet
+        if args.until:
+            body["until"] = _until_epoch(args.until)
+        if act == "check":
+            _print(market_alerts.check_now(body))
+            return
+        # act == "add"
+        res = market_alerts.add(body, confirm_true=bool(args.confirm))
+        _print(res)
+        return
+    except market_alerts.AlertError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+    except ValueError as e:
+        _print({"error": str(e)})
+        sys.exit(2)
+
+
 def cmd_kill(args) -> None:
     res = trader.Trader(state.load_config()).kill(True, **state.agent_tags())
     _print({**res, "says": "All trading is stopped until you press Resume trading in the dashboard."})
@@ -3504,6 +3580,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("name", nargs="?", help="the channel's name (for daily: the time, HH:MM local)")
     sp.add_argument("--set", metavar="LEVELS",
                     help="for levels: the ones to keep on, e.g. urgent,decisions (or none)")
+    sp = add("market-alert", cmd_market_alert,
+             "tell me when: a plain-word price watch that never trades (add, list, remove, check, clear)")
+    sp.add_argument("action", nargs="?", default="list",
+                    choices=("list", "add", "remove", "check", "clear"))
+    sp.add_argument("id", nargs="?", help="the watch id, for remove")
+    sp.add_argument("--market", metavar="SYMBOL", help="the market, e.g. SPY or BTC")
+    sp.add_argument("--source", help="the public candle source (default phoenix); never Fortell")
+    sp.add_argument("--above", type=float, metavar="PRICE", help="tell me at or above this price")
+    sp.add_argument("--below", type=float, metavar="PRICE", help="tell me at or below this price")
+    sp.add_argument("--up", type=float, metavar="PCT", help="tell me when it moves up this percent")
+    sp.add_argument("--down", type=float, metavar="PCT", help="tell me when it moves down this percent")
+    sp.add_argument("--window", metavar="DURATION", help="for a move: the time, e.g. 6h or 2d (1 hour to 7 days)")
+    sp.add_argument("--repeat", action="store_true", help="tell each time, not once")
+    sp.add_argument("--quiet", metavar="DURATION", help="for repeat: the quiet period between, e.g. 2h")
+    sp.add_argument("--until", metavar="DATE", help="end date, YYYY-MM-DD, after which it stops on its own")
+    sp.add_argument("--confirm", action="store_true", help="add even if the condition is already true now")
     sp = add("stop-entries", cmd_stop_entries,
              "stop opening NEW positions; everything open keeps its stop, target and exits "
              "(allowing them again is the user's step in the dashboard)")

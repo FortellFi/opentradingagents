@@ -8,6 +8,7 @@
 import {$, esc, isNum, setHTML} from "./util.js";
 import {S, fmtUsd} from "./state.js";
 import {paintAlertsSection} from "./alerts.js";
+import {paintMarket} from "./marketalerts.js";
 import {floorFor} from "./trading.js";
 import {motionSetting, setMotion} from "./motion.js";
 
@@ -41,7 +42,8 @@ function sectionHead(id, title, note){
 /* ── Alerts ── */
 function alertsBody(){
   return `<div class="dcard set-card">${sectionHead("alerts", "Alerts", "What this computer tells you")}
-      <div class="set-cbody"><div id="set-alerts-body"></div></div></div>`;
+      <div class="set-cbody"><div id="set-alerts-body"></div></div></div>
+    <div id="set-market"></div>`;
 }
 
 /* ── Appearance (reuses the switch styles the controls had on Your profile) ── */
@@ -126,7 +128,7 @@ export function paintSettings(){
     </div>`;
   setHTML(el, html);
   // fill the sections that other modules own
-  if (sec === "alerts") paintAlertsSection();
+  if (sec === "alerts"){ paintAlertsSection(); paintMarket(); }
 }
 
 /* ── Appearance controls (moved here from Your profile) ──

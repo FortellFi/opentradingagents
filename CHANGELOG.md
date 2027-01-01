@@ -28,6 +28,16 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   rows still while new events arrive (counted as "3 new"). The whole record is read once from
   `GET /api/activity` while one of these pages is open; if that read fails, the newest rows still
   page and a note says the older ones could not be loaded. Works down to 390px.
+- **Market alerts ("tell me when")**: plain-word price watches that never trade. The user tells
+  their agent "tell me when SPY hits $800" or "tell me if BTC drops 5% in a day" and
+  `opentradingagents market-alert add` turns it into one watch for a level (`--above`/`--below`) or a
+  move over a window (`--up`/`--down --window`). The dashboard watches public candles (never the
+  user's exchange key, never the Fortell source) in one light background thread, shows a notice when
+  a watch is reached and, if the user turned a channel's switch on, sends the same away message.
+  A watch tells once by default, can repeat with a quiet gap or carry an end date, and never carries
+  an order button. Over a remote link the list is read only and the live price preview is off. The
+  card is on Settings, Alerts. Symbols are also cleaned before they reach a cache file name
+  (`state.safe_name`), so a watch cannot shape a cache path.
 - **Which ideas pay off**: which kinds of ideas passed your tests, by kind, asset class and timeframe, and a suggestion
   of what kind to test next. It is a page of its own (`#ideaspay`), opened beside "How it works" of Auto ideas, on or off.
   Also `opentradingagents ideas` and `ideas next`, `GET /api/ideas` and `/api/ideas/next`. Each strategy counts once, by
