@@ -101,8 +101,9 @@ _OLD_KEYS = {"strategy", "version", "params", "timeframe", "bars", "warmup_bars"
 def test_defaults_add_only_new_keys(strategy_factory, candles):
     s = strategy_factory(body=_TRADING_BODY)
     res = backtest.run(s, candles)
-    # bars_per_year: the rate the Sharpe was annualised with, read from the bar times
-    assert set(res) - _OLD_KEYS == {"deflated_sharpe", "trials", "deflated", "bars_per_year"}
+    # bars_per_year: the rate the Sharpe was annualised with, read from the bar times;
+    # cost_usd: what fee, slippage and funding each took, in dollars (funding.py)
+    assert set(res) - _OLD_KEYS == {"deflated_sharpe", "trials", "deflated", "bars_per_year", "cost_usd"}
     assert res["trials"] == 1
     assert 0.0 <= res["deflated_sharpe"] <= 1.0
     assert res["all"]["deflated_sharpe"] == res["deflated_sharpe"]

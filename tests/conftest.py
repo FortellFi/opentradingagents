@@ -290,3 +290,16 @@ def paper_progress_done(monkeypatch):
     for t in threading.enumerate():
         if t.name == "paper-progress":
             t.join(10)
+
+
+@pytest.fixture(autouse=True)
+def no_funding_network(monkeypatch):
+    """No test reads funding history from the network: every reader fails as a venue with no
+    history would, so a run falls back to its stated typical rate. A test that wants rows passes
+    them to ``funding.events_for(fetch=...)`` or puts its own reader in ``funding.READERS``."""
+    from dashboard import funding
+
+    def offline(*a, **k):
+        raise ValueError("no network in tests")
+
+    monkeypatch.setattr(funding, "READERS", {k: (offline, *v[1:]) for k, v in funding.READERS.items()})

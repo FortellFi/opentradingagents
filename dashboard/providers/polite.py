@@ -114,3 +114,102 @@ def get(url: str, *, source: str, allow_hosts: Iterable[str], headers: Dict[str,
     if len(body) > max_bytes:
         raise SourceError(f"{source} sent more than {max_bytes} bytes; stopped reading it")
     return body
+
+
+#: The free disk space a download always leaves behind, on top of the file itself.
+MIN_FREE_AFTER = 2 * 1024 ** 3
+
+
+def free_bytes(path) -> int:
+    """Free bytes on the disk that holds ``path`` (or its nearest existing parent)."""
+    import os
+    import shutil
+    p = os.path.abspath(str(path))
+    while p and not os.path.exists(p):
+        parent = os.path.dirname(p)
+        if parent == p:
+            break
+        p = parent
+    return int(shutil.disk_usage(p or "/").free)
+
+
+def check_space(path, need_bytes: int) -> None:
+    """Raise :class:`SourceError` with a plain reason when the disk that holds ``path`` would keep
+    less than :data:`MIN_FREE_AFTER` free once ``need_bytes`` more were written."""
+    free = free_bytes(path)
+    if free - int(need_bytes) < MIN_FREE_AFTER:
+        raise SourceError(f"not enough free disk space: {free / 1e9:.1f} GB free, this needs about "
+                          f"{need_bytes / 1e9:.2f} GB and leaves at least "
+                          f"{MIN_FREE_AFTER / 1e9:.0f} GB free; free some space and try again")
+
+
+def download(url: str, dest, *, source: str, allow_hosts: Iterable[str], headers: Dict[str, str],
+             bucket, timeout: float = 60.0, max_bytes: int = 250_000_000,
+             expect_bytes: Optional[int] = None, chunk: int = 1 << 20) -> int:
+    """Stream ``url`` to the file ``dest`` under the same manners as :func:`get` (HTTPS to a named
+    host, no redirects, the shared bucket, the recorded back-off), never holding the whole body in
+    memory. The free space is checked first (``expect_bytes`` or the answer's Content-Length), the
+    size is capped, and a partial file is removed on any failure. Returns the bytes written."""
+    import os
+    until = ratelimit.blocked_until(source)
+    if until:
+        raise SourceError(f"{source} is {blocked_text(source)}; not calling it until then")
+    split = urllib.parse.urlsplit(url)
+    if split.scheme != "https":
+        raise SourceError("only https addresses are allowed")
+    if split.hostname not in set(allow_hosts):
+        raise SourceError(f"{split.hostname!r} is not an allowed host for {source}")
+    dest = str(dest)
+    os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+    check_space(dest, expect_bytes or max_bytes // 2)
+    bucket.acquire()
+    req = urllib.request.Request(url, headers=dict(headers))
+    written = 0
+    tmp = dest + ".part"
+    try:
+        try:
+            r = _opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            code, hdrs = e.code, getattr(e, "headers", None)
+            try:
+                e.close()
+            except Exception:  # noqa: BLE001
+                pass
+            if code in (403, 429):
+                secs = _sane_backoff(ratelimit.retry_after_seconds(b"", hdrs))
+                until = ratelimit.record(source, secs)
+                raise SourceError(f"{source} answered {code} and asked us to slow down"
+                                  + (f"; backed off until {ratelimit.until_text(until)}" if until else "")
+                                  ) from None
+            raise SourceError(f"{source} answered {code}") from None
+        except (urllib.error.URLError, OSError) as e:
+            raise SourceError(f"{source} could not be reached: {e}") from None
+        with r:
+            length = r.headers.get("Content-Length") if getattr(r, "headers", None) else None
+            try:
+                length = int(length) if length is not None else None
+            except ValueError:
+                length = None
+            if length is not None:
+                if length > max_bytes:
+                    raise SourceError(f"{source} offered {length} bytes, more than the {max_bytes} cap")
+                check_space(dest, length)
+            with open(tmp, "wb") as f:
+                while True:
+                    part = r.read(chunk)
+                    if not part:
+                        break
+                    written += len(part)
+                    if written > max_bytes:
+                        raise SourceError(f"{source} sent more than {max_bytes} bytes; stopped reading it")
+                    f.write(part)
+        os.replace(tmp, dest)
+        return written
+    except (urllib.error.URLError, OSError) as e:
+        raise SourceError(f"{source} could not be read: {e}") from None
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass

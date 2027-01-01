@@ -161,7 +161,9 @@ def run(capsys, monkeypatch, *argv):
 def test_a_backtest_the_card_and_paper_agree(strategy_factory, csv_prices, capsys, monkeypatch):
     s = strategy_factory(body=FLIP)
     connect(mine={"kind": "fortell"})
-    res = run(capsys, monkeypatch, "backtest", s.name, "--data", csv_prices)
+    # the card and paper charge fee and slippage only (funding.py: a running record is never
+    # re-costed), so the backtest they are held to is the one without funding
+    res = run(capsys, monkeypatch, "backtest", s.name, "--data", csv_prices, "--funding-bps", "0")
     assert charged(res["costs"]) == FORTELL and res["costs"]["venue"] == "fortell"
     assert res["costs"]["says"] in res["says"] and not res.get("warnings")
     assert state.read_runs(s.name)[-1]["costs"]["from"] == res["costs"]["from"]     # kept with the run
@@ -180,9 +182,12 @@ def test_a_backtest_warns_when_it_had_to_assume(strategy_factory, csv_prices, ca
     res = run(capsys, monkeypatch, "backtest", s.name, "--data", csv_prices, "--no-record")
     assert charged(res["costs"]) == TYPICAL
     assert any(w.startswith("Assumed 10 bps fee") for w in res["warnings"])
-    cheap = run(capsys, monkeypatch, "backtest", s.name, "--data", csv_prices, "--no-record", "--venue", "fortell")
+    # funding held equal (none) so the three differ only in fee and slippage: the venue's own
+    # funding is tested in test_settled_funding.py
+    cheap = run(capsys, monkeypatch, "backtest", s.name, "--data", csv_prices, "--no-record", "--venue", "fortell",
+                "--funding-bps", "0")
     free = run(capsys, monkeypatch, "backtest", s.name, "--data", csv_prices, "--no-record",
-               "--fee-bps", "0", "--slippage-bps", "0")
+               "--fee-bps", "0", "--slippage-bps", "0", "--funding-bps", "0")
     assert res["all"]["return_pct"] < cheap["all"]["return_pct"] < free["all"]["return_pct"]
     assert not cheap.get("warnings") and not free.get("warnings")
 

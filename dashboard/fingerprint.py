@@ -5,7 +5,8 @@ does. Two strategies with the same id make the same decisions on the same candle
 in ``strategy.md`` cannot answer that, because it is typed by hand and easy to forget.
 
 What counts: every ``.py`` file in the strategy's folder, and ``timeframe``, ``lookback``,
-``data``, ``params``, ``risk``, ``universe``, ``exits`` and, for a strategy that has them, ``inputs``.
+``data``, ``params``, ``risk``, ``universe``, ``exits`` and, for a strategy that has them, ``inputs`` and
+``news_phrase`` (the words its news input searches).
 What does not: the prose and ``NOT_RULES``, such as the description, ``version:``, the list of markets
 (a market more does not change the rules) and ``news_check`` (a gate before trading, not a rule).
 
@@ -18,7 +19,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-SETTINGS = ("timeframe", "lookback", "data", "params", "risk", "universe", "exits", "inputs", "event_pause")
+SETTINGS = ("timeframe", "lookback", "data", "params", "risk", "universe", "exits", "inputs", "event_pause",
+            "news_phrase")
 #: Every other field of a strategy, and why it is not part of the id. A new field goes in one of the
 #: two (a test checks it), so a rule cannot be left out by accident.
 NOT_RULES = {
@@ -66,6 +68,8 @@ def of(strategy, params: Optional[Dict] = None, inputs: bool = True) -> Optional
         del settings["inputs"]
     if not settings.get("event_pause"):   # left out, so a strategy that does not opt in keeps the id it has
         settings.pop("event_pause", None)
+    if not settings.get("news_phrase"):   # the same: only a strategy that reads the news has the words
+        settings.pop("news_phrase", None)
     h = hashlib.sha256(b"strategy-1\0")
     h.update(json.dumps(_plain(settings), sort_keys=True, separators=(",", ":")).encode("utf-8"))
     for name, data in files.items():
