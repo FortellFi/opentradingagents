@@ -21,6 +21,7 @@ import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHT
 import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
 import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
+import {ensurePaperAccounts, paperTestCount, paperTestSection} from "./paperaccounts.js";
 import {AI, aiCard, aiTileLine, aiCodeNotice} from "./autoideas.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
@@ -1142,6 +1143,7 @@ function pipeline(pos){
   // "needs code". The tile's number is still exactly the sum of its hover rows.
   const nLive = liveStrats.length, nNoCode = nDesc - nDescCode;
   const nRuleOff = firedStrategies().filter(x => !liveStrats.includes(x)).length;
+  const nTest = typeof paperTestCount === "function" ? paperTestCount() : 0;   // solo accounts of a paper test, apart from the tracks
   const tiles = [
     {k: "idea", lab: "Describe", c: nDesc, sub: nDesc ? `${nDescCode} with code` : "tell your agent",
      status: nDesc === 0 ? "grey" : nNoCode ? "amber" : "neutral", word: nNoCode ? "needs code" : "",
@@ -1149,10 +1151,10 @@ function pipeline(pos){
     {k: "backtest", lab: "Backtest", c: nBt, sub: nRunning ? `${nRunning} running now` : nBt ? `${nBt} tested, ${nPass} passed` : "none tested",
      status: nBt === 0 && !nRunning ? "grey" : nFail ? "amber" : "green", word: nBt === 0 && !nRunning ? "" : nFail ? "some failed" : "all passed",
      kv: [["Passed", nPass], ["Failed", nFail]]},
-    {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "",
-     sub: !paperReady() ? "loading…" : nPaper ? `${pReady} ready` : "none on paper",
+    {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "", sub: (!paperReady() ? "loading…" : nPaper ? `${pReady} ready` : "none on paper") + (nTest ? `, ${nTest.toLocaleString("en-US")} in test` : ""),
      status: !paperReady() || nPaper === 0 ? "grey" : pDrift ? "amber" : "green", word: !paperReady() || nPaper === 0 ? "" : pDrift ? "needs a look" : "ready",
-     kv: paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]]},
+     kv: (paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]])
+       .concat(nTest ? [["In the paper test", nTest.toLocaleString("en-US")]] : [])},
     // the count stays what is switched on; a strategy its own rule switched off is named in the small line
     {k: "live", lab: "Live", c: nLive, sub: `${inTrade} position${inTrade === 1 ? "" : "s"} open${nRuleOff ? `, ${nRuleOff} switched off by your rule` : ""}`,
      status: nLive === 0 ? "grey" : lAttn ? "red" : lSkip ? "amber" : "green", word: nLive === 0 ? "" : lAttn ? "needs attention" : lSkip ? "skipped" : "running",
@@ -1906,9 +1908,10 @@ const tsMs = t => isNum(t) ? (t < 1e12 ? t * 1000 : t) : Date.now();
 const sharedCosts = tracks => { const s = new Set(tracks.filter(t => isNum(t.fee_bps) || isNum(t.slippage_bps)).map(t => `${+t.fee_bps || 0}+${+t.slippage_bps || 0} bps`)); return s.size === 1 ? [...s][0] : ""; };
 function paperView(){
   if (!paperReady()) return `<div class="d3-paperload" role="status"><span class="bt-spin" aria-hidden="true"></span>Paper tracks are still loading. The rest of the Desk is ready.</div>`;
-  const tracks = (D.paper || []);
-  if (!tracks.length)
-    return stageEmpty("Nothing on paper", "Press “Try it on paper” on an idea that passed its backtest.");
+  const tracks = D.paper || [];
+  // a paper test (many solo accounts, paperaccounts.js) sits below the user's own tracks
+  const test = typeof paperTestSection === "function" ? paperTestSection() : "";
+  if (!tracks.length) return stageEmpty("Nothing on paper", "Press “Try it on paper” on an idea that passed its backtest.") + test;
   const models = tracks.map(paperModel);
   const paperSort = {
     verdict: (a, b) => (a.verdictIn ?? 1e9) - (b.verdictIn ?? 1e9),
@@ -1937,7 +1940,7 @@ function paperView(){
     } else cards.push(paperCard(m, byStrat, pos));
   });
   return stageHint(`Forward test, is each market behaving like its backtest?${costs ? ` Returns are after ${esc(costs)}${tracks.some(t => (t.costs || {}).assumed) ? ", assumed for lack of a known venue cost" : ""}.` : ""}`)
-    + toolbar("paper") + `<div class="d3-ggrid">${cards.join("")}</div>`;
+    + toolbar("paper") + `<div class="d3-ggrid">${cards.join("")}</div>` + test;
 }
 /* An Auto-ideas idea on trial across several markets, as one card: the name, how many markets, the
    trial progress over all of them (the slower gate, trades), the result over all, and the markets
@@ -3794,6 +3797,7 @@ function nextCheckLine(strat, syms){
    summary; Pipeline is the four idea -> backtest -> paper -> live steps. A new user lands on Overview
    and does not see the whole pipeline until they switch to it. */
 export function renderDeskV3(){
+  if (typeof ensurePaperAccounts === "function") ensurePaperAccounts();   // saved files, at most every 30 seconds
   // with no real venue connected the account is paper only, so default the Real | Paper view to Paper
   // (the Overview then shows the paper account instead of "No account yet")
   if (!conns().length && DV.heroMode === "real") DV.heroMode = "paper";

@@ -247,6 +247,7 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/desk/scorecards": "view",
     "/api/paper": "view",
     "/api/paper/detail": "view",
+    "/api/paper-account": "view",  # paper accounts and groups, from their saved files only
     "/api/accounts": "view",       # short local keys and labels, never the venue's own account id
     "/api/live-check": "view",     # a report: live trades beside the same backtest
     "/api/whatif": "view",         # a report: how refused signals would have ended, from local files
