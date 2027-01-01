@@ -169,6 +169,7 @@ def info(name: str) -> Dict:
         # the markets the sceptic's card may speak about; none while the check is off and was never used here
         "sceptic": (sceptic.markets_of(s) if sceptic.load()["rule"]["mode"] != "off" or sceptic.read(s.name) else []),
         **({"inputs": _inputs(s, s.data or default_source)} if s.inputs else {}),
+        **deployments.auto_code(s.name),   # written by Auto ideas, and whether anybody read it
     }
 
 

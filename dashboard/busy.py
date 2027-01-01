@@ -25,6 +25,8 @@ import traceback
 import urllib.parse
 from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
+from . import plain_words
+
 
 class Busy(Exception):
     """This request was not worked on: too much is going on."""
@@ -61,10 +63,11 @@ SLOW_GETS = frozenset({
     "/api/sceptic/detail", "/api/connections/setup"})
 #: The state is shared in its own way, and a picture cannot ask again: they need no place.
 NO_PLACE = frozenset({"/api/state", "/api/library/image"})
-#: What stops something, and the answer to a waiting trade: never counted, never told "busy".
+#: What stops something (trading, a link, Auto ideas), and the answer to a waiting trade: never counted, never told "busy".
 FIRST = frozenset({
     "/api/kill", "/api/stop-entries", "/api/stop", "/api/discard", "/api/deactivate", "/api/trade-settings",
-    "/api/approvals/decide", "/api/remote/lower", "/api/remote/end-sessions"})
+    "/api/approvals/decide", "/api/remote/lower", "/api/remote/end-sessions", "/api/auto-ideas/on",
+    "/api/auto-ideas/pause", "/api/auto-ideas/first-run"})
 
 
 # ------------------------------------------------------------------ one calculation for all who ask
@@ -166,7 +169,7 @@ class State(dict):
         texts = self.__dict__.setdefault("_texts", {})
         if kind not in texts:   # twice at the same moment only costs time: both are the same
             what = of() if of else self
-            texts[kind] = write(what) if write else json.dumps(what, default=str)
+            texts[kind] = write(what) if write else json.dumps(plain_words.payload(what), default=str)
         return texts[kind]
 
 

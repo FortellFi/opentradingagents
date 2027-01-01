@@ -5,7 +5,8 @@ import "./onboard.js";
 import {D, openStrategy, paintDesk} from "./desk.js";
 import {DV} from "./desk-v3.js";
 import {DET, closeDetail, openDetail} from "./detail.js";
-import {paintClock} from "./feed.js";
+import {paintClock, paintRail} from "./feed.js";
+import {wireGoal} from "./goalopt.js";
 import {L, libOpen, LIB_KINDS} from "./library.js";
 import {STRAT, stratOpen} from "./strategy.js";
 import {connect, loadState} from "./live.js";
@@ -14,6 +15,9 @@ import {initMotion} from "./motion.js";
 import {T, askStopWatching} from "./trading.js";
 import {goToNewsHold} from "./newscheck.js";
 import {WI} from "./whatif.js";
+import {acCloseMenu} from "./accounts.js";
+import {wireSidebar} from "./sidebar.js";
+import {SET, SET_SECTIONS} from "./settings.js";
 
 /* ── navigation ─────────────────────────── */
 export function setPane(p){ document.body.dataset.pane = p; }
@@ -34,6 +38,7 @@ export function writeHash(){
           : S.view === "strategy" ? `#strategy/${encodeURIComponent(STRAT.name)}${STRAT.symbol ? "/" + encodeURIComponent(STRAT.symbol) : ""}`
           : S.view === "library" ? `#library/${L.kind}${L.item && L.item.slug ? "/" + encodeURIComponent(L.item.slug) : ""}`
           : S.view === "profile" ? "#profile"
+          : S.view === "settings" ? `#settings${SET.section && SET.section !== "alerts" ? "/" + SET.section : ""}`
           : S.view === "connections" ? "#connections"
           : S.view === "data" ? "#data"
           : S.view === "screen" ? "#screen"
@@ -69,6 +74,7 @@ export function readHash(){
   else if (parts[0] === "whatif"){ S.view = "whatif"; WI.rule = parts[1] ? parts[1] : null; }
   else if (parts[0] === "agents" || parts[0] === "claude"){ S.view = "agents"; }   // #claude kept as an alias
   else if (parts[0] === "profile"){ S.view = "profile"; }
+  else if (parts[0] === "settings"){ S.view = "settings"; SET.section = SET_SECTIONS.includes(parts[1]) ? parts[1] : "alerts"; }
   else if (parts[0] === "library"){ S.view = "library"; if (parts[1]){ L.kind = LIB_KINDS.some(([k]) => k === parts[1]) ? parts[1] : "indicators"; if (parts[2]) libOpen(parts[2]); } }
   else if (parts[0] === "connections"){ S.view = "connections"; }
   else if (parts[0] === "data"){ S.view = "data"; }
@@ -80,7 +86,11 @@ export function readHash(){
   }
 
 }
-addEventListener("hashchange", () => { readHash(); render(); });
+/* Moving to another page closes any open dropdown, so a menu never stays open over the new page
+   (item 7). A click on a rail link is already caught by the outside-click handlers; this covers a
+   move by hash change: Back, Forward, or a programmatic jump. */
+export function closePopovers(){ DV.gvMenu = false; acCloseMenu(); }
+addEventListener("hashchange", () => { closePopovers(); readHash(); render(); });
 
 // the phone "More" sheet (Activity, Library, Agents, Profile reachable at 360). A plain body-class
 // toggle; any nav choice or an outside tap closes it.
@@ -124,11 +134,7 @@ document.addEventListener("click", e => {
   if (t.dataset.connectven !== undefined){
     DV.posMenu = false; DV.modal = null; DV.gvMenu = false;
     S.view = "connections"; setPane("list"); writeHash(); render(); scrollTo(0, 0);
-    const key = t.dataset.connectven;
-    setTimeout(() => {
-      const el = document.getElementById("ven-" + key);
-      if (el){ el.scrollIntoView({block: "center", behavior: "smooth"}); el.classList.add("ven-flash"); setTimeout(() => el.classList.remove("ven-flash"), 1600); }
-    }, 60);
+    landOn("ven-" + t.dataset.connectven);
     return;
   }
   if (t.dataset.sigopen !== undefined){
@@ -147,7 +153,15 @@ document.addEventListener("click", e => {
   else if (act === "open" || t.dataset.id){ S.sel = t.dataset.id; openStrategy(t.dataset.id); setPane("list"); }
   else return;
   paint(); writeHash();
+  if (t.dataset.at) landOn(t.dataset.at);   // the part of the page the link names
 });
+// bring one card of the page just opened into view and light it up for a moment
+function landOn(id){
+  setTimeout(() => {
+    const el = document.getElementById(id);
+    if (el){ el.scrollIntoView({block: "center", behavior: "smooth"}); el.classList.add("ven-flash"); setTimeout(() => el.classList.remove("ven-flash"), 1600); }
+  }, 60);
+}
 /* ── actions ────────────────────────────── */
 // every POST goes through here: the server rejects requests without the page's token
 export const TOKEN = (document.querySelector('meta[name="opentradingagents-token"]') || {}).content || "";
@@ -205,8 +219,43 @@ export async function deactivate(strategy, symbol){
 }
 
 
+/* ── the Live sidebar: open / collapse, remembered on this computer ──────────────
+   Collapsed, the top-bar strip is the minified view and a small button opens this. Open, the
+   strip's content moves here in full, so nothing shows twice. On a wide screen opening it pushes
+   the body narrower (a grid column); between ~760 and 1200 it is an overlay drawer with a backdrop;
+   on a phone it is a sheet that the strip itself opens. The state is kept in localStorage; Escape
+   and the backdrop collapse it. ?rail=open|closed forces the first state, for review. */
+const RAIL_KEY = "ota-rail";
+function railSet(open, persist){
+  document.body.dataset.rail = open ? "open" : "closed";
+  const rail = $("#liveRail"), tog = $("#conn");
+  if (rail){ rail.setAttribute("aria-hidden", String(!open)); if (open) rail.removeAttribute("inert"); else rail.setAttribute("inert", ""); }
+  if (tog) tog.setAttribute("aria-expanded", String(open));
+  if (persist){ try { localStorage.setItem(RAIL_KEY, open ? "open" : "closed"); } catch (e){ /* private mode */ } }
+  if (open){ paintRail(); const c = $("#liveClose"); if (c && matchMedia("(max-width:1199px)").matches) setTimeout(() => c.focus(), 0); }
+}
+function railInit(){
+  const q = new URLSearchParams(location.search).get("rail");
+  let open = false;
+  if (q === "open" || q === "closed") open = q === "open";
+  else { try { open = localStorage.getItem(RAIL_KEY) === "open"; } catch (e){ open = false; } }
+  railSet(open, false);
+}
+// a capturing handler so the strip tap (phone) and the chrome buttons act before the navigation one
+document.addEventListener("click", e => {
+  if (e.target.closest("#conn")){ e.stopPropagation(); e.preventDefault(); railSet(document.body.dataset.rail !== "open", true); return; }
+  if (e.target.closest("#liveClose") || e.target.closest("#liveBackdrop")){ e.stopPropagation(); e.preventDefault(); railSet(false, true); return; }
+  if (e.target.closest("#strip") && matchMedia("(max-width:760px)").matches){ e.stopPropagation(); e.preventDefault(); railSet(true, true); return; }
+  // a row inside the open drawer navigates (the handler below does it); on an overlay/sheet, collapse too
+  if (e.target.closest("#liveBody .lr-row") && matchMedia("(max-width:1199px)").matches) railSet(false, false);
+}, true);
+addEventListener("keydown", e => { if (e.key === "Escape" && document.body.dataset.rail === "open") railSet(false, true); });
+
 /* ── boot ── */
 initMotion();
+railInit();
+wireSidebar();
+wireGoal();
 readHash();
 paintAlerts();
 loadState();

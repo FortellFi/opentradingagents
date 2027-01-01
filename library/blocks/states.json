@@ -1,0 +1,306 @@
+[
+ {
+  "id": "rising-long-run",
+  "kind": "state",
+  "name": "Rising over the long run",
+  "line": "The price is above its own long average.",
+  "measure": "The last close is above the simple average of the last 200 candles.",
+  "detail": "The plainest view of the big direction. It keeps buyers out of long falls, and it says little about next week.",
+  "families": [
+   "trend",
+   "momentum",
+   "breakout",
+   "pullback",
+   "volume",
+   "seasonality"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "The direction of the past year pointed the way for the next month in 58 futures markets (Moskowitz, Ooi and Pedersen 2012).",
+  "proof_against": "Market by market this is weak (Huang, Li, Wang and Zhou 2020). The number 200 is a habit, not a finding: unproven.",
+  "stops_when": "Right after a crash or a sharp rebound, when the average is far away.",
+  "links": [
+   {
+    "name": "Moskowitz, Ooi and Pedersen 2012, Time series momentum",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v104y2012i2p228-250.html"
+   },
+   {
+    "name": "Huang, Li, Wang and Zhou 2020, Time series momentum: is it there?",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v135y2020i3p774-794.html"
+   }
+  ],
+  "helpers": [
+   "sma",
+   "closes"
+  ],
+  "words": [
+   "uptrend",
+   "bull market",
+   "above 200 day",
+   "long term"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "trending",
+  "kind": "state",
+  "name": "Moving one way",
+  "line": "The price gets somewhere: much way made for the ground it covered.",
+  "measure": "The change of the close over 20 candles, divided by the sum of all its single changes, is above 0.35.",
+  "detail": "The number runs from 0 (back and forth) to 1 (a straight line). It says how clean the last move was.",
+  "families": [
+   "trend",
+   "momentum",
+   "pullback",
+   "breakout"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Past moves of months tend to go on (Moskowitz, Ooi and Pedersen 2012). That a clean line over 20 candles goes on is unproven.",
+  "proof_against": "It is known only after a good part of the move is over. The limit of 0.35 is a sensible start, not a finding: unproven.",
+  "stops_when": "The end of a long move, which looks the cleanest.",
+  "links": [
+   {
+    "name": "Moskowitz, Ooi and Pedersen 2012, Time series momentum",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v104y2012i2p228-250.html"
+   }
+  ],
+  "helpers": [
+   "closes"
+  ],
+  "words": [
+   "trend",
+   "directional",
+   "efficiency ratio",
+   "clean move"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "ranging",
+  "kind": "state",
+  "name": "Going back and forth",
+  "line": "The price walks a lot and gets nowhere, between a top and a bottom that hold.",
+  "measure": "The change of the close over 20 candles, divided by the sum of all its single changes, is below 0.2.",
+  "detail": "The place for ideas that sell high and buy low inside a band, and the wrong place to follow a trend.",
+  "families": [
+   "mean_reversion",
+   "volume",
+   "seasonality"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Known levels stopped currency moves within the day more often than chance (Osler 2000).",
+  "proof_against": "A range is only seen when it is half over, and it ends without a warning. That fading a range pays is unproven.",
+  "stops_when": "The first real break out of the range.",
+  "links": [
+   {
+    "name": "Osler 2000, Support for resistance",
+    "url": "https://ideas.repec.org/a/fip/fednep/y2000ijulp53-68nv.6no.2.html"
+   }
+  ],
+  "helpers": [
+   "closes",
+   "highest",
+   "lowest"
+  ],
+  "words": [
+   "range",
+   "sideways",
+   "chop",
+   "consolidation",
+   "balance"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "calm",
+  "kind": "state",
+  "name": "Calm for this market",
+  "line": "Candles are smaller than what this market normally shows.",
+  "measure": "The average range of the last 14 candles, as a share of the price, is below the middle value of its last 100.",
+  "detail": "Compared with the market itself, so it means the same for a coin and for a stock.",
+  "families": [
+   "trend",
+   "momentum",
+   "volatility",
+   "breakout",
+   "mean_reversion"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Calm and wild times come in groups (Cont 2001). Holding more in calm times paid in stocks and currencies (Moreira and Muir 2016).",
+  "proof_against": "That gain could mostly not have been earned at the time (Cederburg and others 2020). A calm market also makes costs weigh more, because the stop is near.",
+  "stops_when": "The first shock.",
+  "links": [
+   {
+    "name": "Cont 2001, Empirical properties of asset returns",
+    "url": "https://ideas.repec.org/a/taf/quantf/v1y2001i2p223-236.html"
+   },
+   {
+    "name": "Moreira and Muir 2016, Volatility managed portfolios",
+    "url": "https://www.nber.org/papers/w22208"
+   },
+   {
+    "name": "Cederburg and others 2020, On the performance of volatility-managed portfolios",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v138y2020i1p95-117.html"
+   }
+  ],
+  "helpers": [
+   "atr_active"
+  ],
+  "words": [
+   "quiet",
+   "low volatility",
+   "calm",
+   "steady"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "wild",
+  "kind": "state",
+  "name": "Wild for this market",
+  "line": "Candles are much larger than what this market normally shows.",
+  "measure": "The average range of the last 14 candles, as a share of the price, is above 1.5 times the middle value of its last 100.",
+  "detail": "Sellers are in a hurry and few want to take the other side. Those who do are paid more, and risk more.",
+  "families": [
+   "mean_reversion",
+   "volume",
+   "pullback",
+   "funding_positioning"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Buying after short falls paid far more in nervous times (Nagel 2011).",
+  "proof_against": "Following the trend is at its most dangerous here: after a fall and in wild markets momentum had its crashes (Daniel and Moskowitz 2014).",
+  "stops_when": "When wild becomes the new normal for weeks.",
+  "links": [
+   {
+    "name": "Nagel 2011, Evaporating liquidity",
+    "url": "https://www.nber.org/papers/w17653"
+   },
+   {
+    "name": "Daniel and Moskowitz 2014, Momentum crashes",
+    "url": "https://www.nber.org/papers/w20439"
+   }
+  ],
+  "helpers": [
+   "atr_active"
+  ],
+  "words": [
+   "high volatility",
+   "panic",
+   "stress",
+   "wild",
+   "nervous"
+  ],
+  "buildable": true
+ },
+ {
+  "id": "real-market-closed",
+  "kind": "state",
+  "name": "The real market is closed",
+  "line": "The stock or commodity behind a 24/7 market is not trading now.",
+  "measure": "The input market_open of the candle is below 0.5.",
+  "detail": "Little trading and wide prices. Candles are small, so a stop that is measured on them is too near for the open. Often a time to stay out, not one to trade.",
+  "families": [
+   "mean_reversion",
+   "seasonality"
+  ],
+  "kinds": [
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles",
+   "market_open"
+  ],
+  "strength": "mixed",
+  "proof_for": "An exchange's own report says that weekend moves of oil went too far (Crypto.com 2026).",
+  "proof_against": "The same report found that weekend moves of metals were right (Crypto.com 2026). As a signal it is unproven.",
+  "stops_when": "The open itself: the first jump is often larger than a normal stop.",
+  "links": [
+   {
+    "name": "Crypto.com 2026, Real-world asset perpetuals (an exchange's own report)",
+    "url": "https://crypto.com/research/rwa-perps-find-predictive-edge-apr-2026"
+   }
+  ],
+  "helpers": [
+   "atr_active"
+  ],
+  "words": [
+   "weekend",
+   "night",
+   "closed",
+   "after hours",
+   "off hours"
+  ],
+  "buildable": true
+ }
+]

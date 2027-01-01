@@ -1,0 +1,21 @@
+[
+  {
+    "account": null,
+    "fingerprint": "b366dacd5a6504e8",
+    "lock_origin": "start",
+    "locked_at": 1760000000,
+    "mode": "paper",
+    "since": 1760000000,
+    "strategy": "sample-trend",
+    "symbol": "ZEPHUSDT",
+    "venue": null,
+    "versions": [
+      {
+        "fingerprint": "b366dacd5a6504e8",
+        "from": 1760000000,
+        "origin": "start",
+        "until": null
+      }
+    ]
+  }
+]

@@ -304,6 +304,7 @@ def test_every_stop_is_among_those_that_go_first():
     for path in busy.FIRST | busy.SHARED_GETS | busy.SLOW_GETS:
         assert f'"{path}"' in src, f"{path} is no route"
     assert {"/api/kill", "/api/stop-entries", "/api/stop", "/api/approvals/decide"} <= busy.FIRST
+    assert {"/api/auto-ideas/on", "/api/auto-ideas/pause", "/api/auto-ideas/first-run"} <= busy.FIRST
     assert "/api/events" not in busy.SHARED_GETS and not busy.FIRST & (busy.SHARED_GETS | busy.SLOW_GETS)
 
 
@@ -418,6 +419,24 @@ def test_an_old_state_says_how_old_it_is(live, page, monkeypatch):
     code, body = page.ask("/api/state")
     assert code == 200 and body["behind_s"] >= 1
     assert abs(body["server_time"] + body["behind_s"] - time.time()) <= 2     # the page's clock stays right
+
+
+def test_an_old_state_and_a_sent_one_say_an_error_in_plain_words(live, page, monkeypatch):
+    """Every way the state leaves: read, read while old, sent to the open pages, and sent again from its kept text."""
+    raw_error = 'Fortell POST /perps/open failed (422): {"error":"New Perps positions are stopped now.","code":"entries_stopped"}'
+    real = live._build_state
+    monkeypatch.setattr(live, "_build_state", lambda: busy.State({**real(), "last": {"error": raw_error}}))
+    q = dash.queue.Queue()
+    live.subscribers.append(q)
+    live.push_state()
+    sent = json.loads(q.get(timeout=5).split("data: ", 1)[1])
+    read = page.ask("/api/state")[1]
+    monkeypatch.setattr(live, "_build_state", lambda: time.sleep(2) or busy.State(real()))
+    monkeypatch.setattr(busy, "STATE_WAIT", 0.3)
+    old = page.ask("/api/state")[1]
+    assert old["behind_s"] >= 1
+    for body in (sent, read, old):
+        assert body["last"]["error"] == "Fortell paused new positions. No order was placed." and body["last"]["detail"] == raw_error
 
 
 def test_a_state_that_took_long_to_work_out_says_so_and_keeps_the_clock_right(live, monkeypatch):

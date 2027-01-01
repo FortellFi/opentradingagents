@@ -123,6 +123,23 @@ def test_a_limit_answered_in_the_interview_is_judged_as_it_is_written(monkeypatc
     assert said["user"] is None and state.load_config()["limits"]["max_risk_per_trade_usd"] == 1.0
 
 
+@pytest.mark.no_per_trade_choice
+def test_the_per_trade_answer_and_its_live_gate_flag_are_one_write():
+    """The per-trade answer and the flag that unlocks live go into profile.json in a single locked
+    write (state._edit_profile), so a stop or a stale copy between two writes can never leave the
+    answer looking like an old choice and open the live door on a tighten. A CLI/chat answer records
+    the answer but stores the flag False; the page records it True, and a later tighten never pulls
+    the choice back."""
+    state.answer("risk_per_trade_usd", 20.0)                        # a non-page answer: recorded, not a choice
+    prof = state.read_json("profile.json", {})
+    assert "risk_per_trade_usd" in prof["answered"] and prof["per_trade_chosen"] is False
+    assert state.per_trade_chosen() is False
+    dashboard.apply_limits({"max_risk_per_trade_usd": 10.0})        # the page choosing it: flag True
+    assert state.per_trade_chosen() is True
+    cli.main(["limits", "--set", "max_risk_per_trade_usd=5"])       # a later CLI tighten
+    assert state.per_trade_chosen() is True                          # never pulled back to False
+
+
 def test_a_refused_set_of_limits_writes_none_of_them():
     state.set_limits({"max_risk_per_trade_usd": 5.0, "max_open_positions": 3})
     before = state.config_path().read_bytes()
@@ -272,3 +289,20 @@ def test_a_check_that_writes_the_config_itself_fails_at_once_and_blocks_nobody()
     assert state.load_config()["limits"] == before
     state.set_limits({"max_risk_per_trade_usd": 1.0})            # the lock is free again
     assert state.load_config()["limits"]["max_risk_per_trade_usd"] == 1.0
+
+
+def test_answers_saved_at_the_same_moment_are_all_kept():
+    keys = ["goal", "experience", "trader_type", "venues", "rules", "max_total_loss_usd"]
+    for _ in range(15):
+        state.write_json("profile.json", {})
+        failed, go = [], threading.Barrier(len(keys))
+
+        def one(k):
+            try:
+                go.wait(5)
+                state._mark_answered(k)
+            except Exception as e:  # noqa: BLE001 - told below
+                failed.append(e)
+        who = [threading.Thread(target=one, args=(k,), daemon=True) for k in keys]
+        [t.start() for t in who], [t.join(10) for t in who]
+        assert not failed and sorted(state.profile()["answered"]) == sorted(keys)
