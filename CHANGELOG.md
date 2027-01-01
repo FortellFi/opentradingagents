@@ -786,6 +786,35 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- The "Finish setting up" window no longer looks stuck. It read the history of your test runs once for
+  every strategy, so on a long history it could sit on "Reading your account" for a long time. It now reads the
+  history once. While it loads it shows a small spinner (still, if you ask for less motion), no money line
+  until the answer is in (it used to say "practice money" even for a real or evaluation account), and after
+  about eight seconds a calm line that you can close the window. On an error it keeps the message and a
+  "Try again" button.
+- The runs list the Desk polls is much lighter. `GET /api/runs` with no strategy sends one row a run for
+  the whole history, and the equity curve is the bulk of it; on a long history that is megabytes on every
+  Desk load. The list now carries no trades and a small thinned curve (at most 48 points, always the first,
+  last, lowest and highest) in place of the full one, so each card's sparkline looks the same and draws from
+  the list with no extra request. It is built once and read again only when the file changed. A strategy's
+  own runs and a single run by number are unchanged: the full curve and the trades are still there.
+- The Venue menu now lists each venue once. Two accounts of the same venue used to make two rows that both read the same venue name. There is now one row per venue, with a
+  quiet "2 accounts" when it holds more than one, and choosing it scopes the Desk to all of that venue's
+  accounts. The accounts are told apart in the Account menu beside it, each with its connection and size
+  on a second line, and picking one narrows the Desk (and the What if line, which reads one account) to
+  that one account. The Account menu lists the venue's accounts, so picking one no longer empties it, and
+  a scope you saved before this change still leads to its venue. Following this, three spots that still
+  read the venue name twice for two accounts of one venue now tell them apart by the account (its label,
+  and its connection when two accounts share a label): the Overview card, which shows the named single
+  account when one is picked under "All venues" instead of the "All accounts" title; the equity chart
+  legend; and the Limits per-venue columns, whose corner reads "Per account" when the columns are one
+  venue. The narrow legend and headings clip a long name with an ellipsis and keep the whole name in the
+  hover.
+- The live price stream no longer drops again and again with many markets. After a reconnect every market was read and
+  worked out again before the stream was read, which took longer than the minute the venue waits for an answer, so it ended
+  the stream and everything began again, at full processor use. The stream is read at once now, missed candles are read
+  beside it, and only a market with a new closed candle or an open position is worked out again. A closed candle is never
+  decided on while candles before it are missing.
 - **A stop-loss at Fortell that is not the one that was set is no longer taken for it.** After an entry any stop on the market
   counted. Now its trigger, its side and the size it covers are compared, out of the same account read. One that triggers
   further away, would not close this side or covers only a part is said like a missing stop. A closer stop is fine, and

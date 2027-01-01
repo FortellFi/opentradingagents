@@ -6,7 +6,7 @@
 import {esc, isNum, numHTML, joinParts, PART_SEP, setHTML} from "./util.js";
 import {S, fmtUsd, fmtUsdS, info, now, render} from "./state.js";
 import {getJSON, writeHash} from "./app.js";
-import {DV, gvBar, positionOpenPnl} from "./desk-v3.js";
+import {DV, gvBar, gvScopeConnNames, positionOpenPnl, venueScopeNames} from "./desk-v3.js";
 import {trading} from "./trading.js";
 import {D, loadPaper} from "./desk.js";
 import {PA, ensurePaperAccounts, paperAccountsSection} from "./paperaccounts.js";
@@ -46,7 +46,9 @@ const WI_VERDICT = {"helped": ["helped", "up"], "cost you": ["cost you", "down"]
   "orders failed": ["orders failed", "mut"]};
 
 // the venue scope comes from the shared Desk selector: a connection name, or null for All.
-function wiScope(){ return DV && DV.gv && DV.gv !== "all" ? DV.gv : null; }
+// the What if server call takes ONE connection name. A venue scope with two connections resolves to
+// neither (null), never to one of them silently; a single connection in scope is used as it is.
+function wiScope(){ const names = gvScopeConnNames(); return Array.isArray(names) && names.length === 1 ? names[0] : null; }
 
 // Fetch the report for the current filters. Called when the mode is switched to What if and
 // when a server-side filter changes; never on a page poll. On completion it re-renders Desk.
@@ -709,8 +711,10 @@ export function whatifPage(data, state){
   state = state || WI;
   let bar = "";
   try { bar = gvBar(); } catch (e){ /* venue menu not ready */ }
+  let menu = "";
+  try { menu = acctBar(venueScopeNames()); } catch (e){ /* accounts not ready */ }
   const top = `<div class="d3-bar"><span class="d3-meta"></span>
-    <div class="d3-topctl">${bar}${acctBar()}</div></div>`;
+    <div class="d3-topctl">${bar}${menu}</div></div>`;
   let inner;
   if (state.err){
     inner = wiNote("Could not load the what-if view: " + esc(state.err));

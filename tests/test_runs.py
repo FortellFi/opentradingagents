@@ -158,6 +158,76 @@ def test_the_list_of_runs_does_not_carry_every_trade_of_every_run(api):
     assert len(one) == 1 and [t["pnl"] for t in one[0]["trades"]] == [12.0, -4.0]
 
 
+def test_the_whole_list_drops_the_trades_and_thins_the_curve(api):
+    """The whole list (no strategy, no n) is polled on every Desk load, and the full equity curve is
+    the bulk of it. It carries no trades and, for the card's sparkline, a small THINNED curve in place
+    of the full one. A strategy's runs still carry the full curve; one run still carries its trades."""
+    full_curve = [[i, 100.0 + (i % 7)] for i in range(500)]
+    state.record_run("orb", metrics={**GOOD, "trades": 2}, verdict="pass",
+                     trades=[{"side": "long", "pnl": 12.0}], equity_curve=full_curve)
+    state.record_run("rsi", metrics={**GOOD}, verdict="pass",
+                     trades=[{"side": "short", "pnl": -1.0}], equity_curve=[[1, 100.0], [2, 98.0]])
+    whole = {r["strategy"]: r for r in api("/api/runs")[1]["runs"]}
+    assert len(whole) == 2
+    for r in whole.values():
+        assert "trades" not in r
+        assert "metrics" in r and "variants" in r
+    orb = whole["orb"]
+    assert 0 < len(orb["equity_curve"]) <= 48             # thinned, not the full 500 points
+    assert orb["equity_curve"][0] == full_curve[0] and orb["equity_curve"][-1] == full_curve[-1]
+    assert whole["rsi"]["equity_curve"] == [[1, 100.0], [2, 98.0]]   # a short curve is kept whole
+    one_strat = api("/api/runs?strategy=orb")[1]["runs"][0]
+    assert one_strat["equity_curve"] == full_curve       # a strategy's own runs keep the full curve
+    assert "trades" not in one_strat
+    assert [t["pnl"] for t in api("/api/runs?strategy=orb&n=1")[1]["runs"][0]["trades"]] == [12.0]
+
+
+def test_the_thinned_curve_keeps_the_four_key_points_in_time_order():
+    """The sparkline must look like the full line, so the first, last, lowest and highest point are
+    always kept, in time order, and the count never exceeds 48."""
+    curve = [[i, 100.0] for i in range(300)]
+    curve[17] = [17, 3.0]      # the lowest, off a stride point
+    curve[241] = [241, 900.0]  # the highest, off a stride point
+    thin = state._thin_curve(curve)
+    assert len(thin) <= 48
+    assert thin[0] == curve[0] and thin[-1] == curve[-1]
+    assert [17, 3.0] in thin and [241, 900.0] in thin
+    ts = [p[0] for p in thin]
+    assert ts == sorted(ts) and len(ts) == len(set(ts))   # time order, no duplicates
+    bare = state._thin_curve([float(i) for i in range(100)])
+    assert len(bare) <= 48 and bare[0] == 0.0 and bare[-1] == 99.0   # a bare-value curve keeps its form
+
+
+def test_the_whole_list_reads_once_then_serves_from_the_cache(api, monkeypatch):
+    """The light rows and the thinned curves are cached on the file key; a second call with an
+    unchanged file reads nothing, and the Desk never asks for a strategy's runs to draw a card."""
+    state.record_run("orb", metrics={**GOOD}, verdict="pass",
+                     trades=[{"pnl": 1.0}], equity_curve=[[i, 100.0 + i] for i in range(120)])
+    state._light.update({"key": None, "rows": []})
+    state._light_curves.update({"key": None, "curves": {}})
+    calls = {"n": 0}
+    real = state.read_runs
+    monkeypatch.setattr(state, "read_runs", lambda *a, **k: (calls.__setitem__("n", calls["n"] + 1), real(*a, **k))[1])
+    first = api("/api/runs")[1]["runs"]
+    assert first[0]["equity_curve"] and "trades" not in first[0]
+    after_first = calls["n"]
+    api("/api/runs")                        # unchanged file: served from both caches, no new read
+    assert calls["n"] == after_first
+
+
+def test_the_whole_list_does_not_mutate_the_light_cache(api):
+    """The route adds ``variants`` and puts the thinned curve back on its rows. The light rows and the
+    shared curves belong to the cache, so none of that may touch the cache."""
+    state.record_run("orb", metrics={**GOOD}, verdict="pass",
+                     trades=[{"pnl": 1.0}], equity_curve=[[i, 100.0 + i] for i in range(120)])
+    before = state.runs_light()
+    assert all("variants" not in r and "equity_curve" not in r for r in before)
+    returned = api("/api/runs")[1]["runs"]
+    assert all("variants" in r and "equity_curve" in r for r in returned)   # on the route's own copies
+    after = state.runs_light()
+    assert all("variants" not in r and "trades" not in r and "equity_curve" not in r for r in after)
+
+
 def test_a_recorded_run_keeps_the_trades_it_took(built, monkeypatch, capsys):
     """The detail page is a trade list or it is a table of five numbers, and re-running the
     backtest on demand would read today's candles - a different test from the one the
