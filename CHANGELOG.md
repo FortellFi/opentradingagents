@@ -647,6 +647,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ### Fixed
 - A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
+- The activity log check no longer says "edited" when nobody edited anything. When a program was paused while
+  it held the log and others wrote more than 50 entries meanwhile, the check took its entry for a changed one.
+  It now says that the order of these entries cannot be checked, as it did for fewer of them.
 - The backtest now fills four edge cases the way live trading does. **A backtest you run again can show
   other numbers than before, with the same rules and the same prices**; a saved run keeps its numbers until
   you run it again, paper results are worked out again by themselves. Longs and shorts are treated the same.
