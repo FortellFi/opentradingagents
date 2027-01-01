@@ -169,8 +169,14 @@ function landOn(id){
 // every POST goes through here: the server rejects requests without the page's token
 export const TOKEN = (document.querySelector('meta[name="opentradingagents-token"]') || {}).content || "";
 export async function getJSON(url){
-  const r = await fetch(url, {cache: "no-store"});
-  const j = await r.json().catch(() => ({}));
+  let r, j;
+  // a busy computer says so at once (503, busy): ask again quietly for about a minute before it is an error
+  for (let i = 0; ; i++){
+    r = await fetch(url, {cache: "no-store"});
+    j = await r.json().catch(() => ({}));
+    if (r.status !== 503 || !j.busy || i >= 12) break;
+    await new Promise(ok => setTimeout(ok, ((j.retry_after_s || 3) + Math.random() * 3) * 1000));
+  }
   // a caller that wants to tell "not found" from "the server is down" reads err.status (the
   // HTTP code when the server answered, 0 when the fetch itself failed before a response)
   if (!r.ok || j.error){ const e = new Error(j.error || `server answered ${r.status}`); e.status = r.status; throw e; }
