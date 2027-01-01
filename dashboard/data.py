@@ -68,6 +68,8 @@ _binance_bucket = reqbudget.TokenBucket(BINANCE_RATE_PER_SEC, BINANCE_BURST)
 
 #: Fewest candles a market needs to be part of a pooled run (the backtester's own minimum).
 MIN_BARS = 50
+#: Set in the side processes of Auto ideas: a source that needs the person's key is read from its stored candles only.
+WITHOUT_KEYS = False
 
 
 def timeframe_ms(tf: str) -> int:
@@ -220,7 +222,7 @@ def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool 
     elif source == "binance":
         candles = fetch_binance(symbol, timeframe, bars)
     elif source == "fortell":
-        candles = fortell.candles(symbol, timeframe, bars)
+        candles = (fortell.stored if WITHOUT_KEYS else fortell.candles)(symbol, timeframe, bars)
     elif source == "phoenix":
         candles = phoenix.candles(symbol, timeframe, bars)
     elif source == "pacifica":

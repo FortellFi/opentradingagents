@@ -134,11 +134,7 @@ document.addEventListener("click", e => {
   if (t.dataset.connectven !== undefined){
     DV.posMenu = false; DV.modal = null; DV.gvMenu = false;
     S.view = "connections"; setPane("list"); writeHash(); render(); scrollTo(0, 0);
-    const key = t.dataset.connectven;
-    setTimeout(() => {
-      const el = document.getElementById("ven-" + key);
-      if (el){ el.scrollIntoView({block: "center", behavior: "smooth"}); el.classList.add("ven-flash"); setTimeout(() => el.classList.remove("ven-flash"), 1600); }
-    }, 60);
+    landOn("ven-" + t.dataset.connectven);
     return;
   }
   if (t.dataset.sigopen !== undefined){
@@ -157,7 +153,15 @@ document.addEventListener("click", e => {
   else if (act === "open" || t.dataset.id){ S.sel = t.dataset.id; openStrategy(t.dataset.id); setPane("list"); }
   else return;
   paint(); writeHash();
+  if (t.dataset.at) landOn(t.dataset.at);   // the part of the page the link names
 });
+// bring one card of the page just opened into view and light it up for a moment
+function landOn(id){
+  setTimeout(() => {
+    const el = document.getElementById(id);
+    if (el){ el.scrollIntoView({block: "center", behavior: "smooth"}); el.classList.add("ven-flash"); setTimeout(() => el.classList.remove("ven-flash"), 1600); }
+  }, 60);
+}
 /* ── actions ────────────────────────────── */
 // every POST goes through here: the server rejects requests without the page's token
 export const TOKEN = (document.querySelector('meta[name="opentradingagents-token"]') || {}).content || "";

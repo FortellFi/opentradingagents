@@ -140,6 +140,16 @@ RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
 POST_RIGHTS: Dict[str, str] = {
     "/api/sceptic/answer": "never",
     "/api/sceptic/setting": "never",
+    "/api/agent-models": "never",   # which model your agent uses is the user's own choice, not the link's
+    "/api/auto-ideas/on": "never",       # starts or stops the idea loop: the user's own, on this computer's page
+    "/api/auto-ideas/pause": "never",    # pauses or resumes it: the user's own
+    "/api/auto-ideas/run": "never",      # starts one run now: the user's own
+    "/api/auto-ideas/first-run": "never",  # starts or stops the first five ideas: the user's own
+    "/api/auto-ideas/settings": "never", # sets the schedule, bars and paper switch: the user's own
+    "/api/auto-ideas/lesson": "never",  # edits, mutes or deletes a lesson of the app: the user's own
+    "/api/goal": "never",               # how much to make on an account: the user's own
+    "/api/auto-ideas/read": "never",     # marks a locked code as read: saying so is the user's own, on the page
+
     "/api/screen": "never",
     "/api/news-sources": "never",
     "/api/event-calendar/refresh": "never",
@@ -201,7 +211,16 @@ ACTION_RIGHTS = ("stop", "full", "keys")
 FRESH_SETUP_RIGHTS = ("full", "keys")
 
 GET_RIGHTS: Dict[str, str] = {
+    "/api/agent-models": "view",   # read-only: the preferred models and what each kind last used
+    "/api/model-list": "view",     # read-only: the picker's list (a public directory, cached on disk)
     "/api/log-check": "view",
+    "/api/auto-ideas": "view",       # read-only: the settings, the run going on and the last ideas; local files, no params
+    "/api/auto-ideas/list": "view",  # read-only: a page of past ideas; before/limit are whole numbers only, no fetch or write
+    "/api/auto-ideas/code": "view",  # read-only: the stored text of one locked version, found by name+hash; nothing runs, no network
+    "/api/auto-ideas/learned": "view",  # read-only: the lessons, the parked ideas and three measures; stored files, no params
+    "/api/auto-ideas/blocks": "view",   # read-only: finds building blocks by a word; q/kind/limit are checked, bundled files only
+    "/api/goal": "view",                # read-only: the goal of one account, from what is stored; no venue call
+    "/api/auto-ideas/how": "view",   # read-only: a static help constant
     "/api/sceptic": "view",
     "/api/sceptic/detail": "view",
     "/api/screen": "view",

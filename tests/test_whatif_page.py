@@ -403,3 +403,14 @@ def test_sentence_and_details_use_the_same_pool():
     html = _run(whatif_fixture(), size_fixture(), None, {"choice": "size", "sizeRisk": 0.5, "open": {"size": True}})["html"]
     assert "lost $6.00" in _say(html)       # sentence
     assert "-$6.00" in html                  # the table's what-if cell (fmtUsdS)
+
+
+def test_parked_ideas_stay_at_the_end_of_the_page():
+    """Parked Auto ideas are on the page whichever question is open, also when no signal was refused."""
+    parked = {"says": "1 parked idea is being followed.", "note": "Followed on new prices only.",
+              "rows": [{"id": "p1", "name": "squeeze-break on NODE", "markets": ["NODE-PERP"],
+                        "change": "Needs 2 years of history.", "state": "parked", "trades": 7, "r": 1.3, "open": 0}]}
+    for choice in ("size", "strategies", "limit", "nottaken", "worst"):
+        html = _run({**whatif_fixture(), "parked_ideas": parked}, size_fixture(), None, {"choice": choice})["html"]
+        assert "squeeze-break on NODE" in html, choice
+        assert "Parked ideas" not in _run(whatif_fixture(), size_fixture(), None, {"choice": choice})["html"], choice

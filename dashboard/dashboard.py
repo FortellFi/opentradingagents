@@ -30,13 +30,13 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (accounts, adapters, alerts, backtest, book_check, book_record, certs, costs, data, deployments, desk_stats,
+from . import (accounts, adapters, agent_models, alerts, backtest, book_check, book_record, certs, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
                exits, floor_odds, leadtime, lessons, library, live_accounts, live_check, logchain,
                losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, sessions, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import kept, late_signal, plain_words, secrets, weights
+from . import auto_ideas, first_run, kept, late_signal, locked_code, plain_words, secrets, weights
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -477,13 +477,22 @@ def apply_limits(chosen: Dict, engine: Optional["Live"] = None, source: str = "d
         switchoff.validate_limits({**now, **chosen})
         return state.limits_loosening_reason(chosen, now) if tighten_only else None
     cfg = state.set_limits(chosen, judge) if chosen else state.load_config()
+    # Whether this write is the user on the page (or a browser unlocked over the remote link),
+    # rather than a tighten-only program such as the CLI. A latch is released, and the per-trade
+    # loss counts as chosen, only from the page.
+    page = (source == switchoff.USER_SOURCE) if by_user is None else by_user
     if chosen:
         trader._journal("limits_set", source=source, changed=dict(chosen))
+        # Choosing the per-trade loss on the page (Finish setup / Connections / Settings) is the
+        # user's own choice, so live may start on it. A tighten-only program call does not unlock
+        # live, the same rule the CLI follows.
+        if page and "max_risk_per_trade_usd" in chosen:
+            state.mark_per_trade_chosen()
         if any(k in switchoff.CONFIG_KEYS for k in chosen):
             switchoff.sync_defaults(source)
 
 
-    if source == switchoff.USER_SOURCE if by_user is None else by_user:
+    if page:
         release_raised_floor(chosen.get("max_total_loss_usd"), engine, cfg)
     if engine is not None:
         # The running engine sizes and checks every order from the config it loaded at
@@ -863,6 +872,11 @@ class Live:
         self.trader = trader.Trader(cfg, publish=self.publish)
         self.accounts = live_accounts.LiveAccountReader(self.trader)
         self.live_positions: List[Dict] = []
+        # Auto ideas: off until the person turns it on. It has no way to the trader (auto_ideas.py).
+        self.auto_ideas = auto_ideas.Engine(publish=self.publish)
+        # the last cached read of each account, for the goal: never a new one
+        auto_ideas.read_live = lambda: {n: {"equity_usd": (e or {}).get("balance"), "loss_room_usd": (e or {}).get("loss_room")}
+                                        for n, e in self.accounts.public_snapshot().items()}
         self._bets: Optional[Dict] = None   # effective-independent-bets, warmed in the background
         self.ccxt_status = {"installing": False, "error": None}
         self._exchanges: Optional[List[Dict]] = None
@@ -966,7 +980,7 @@ class Live:
                 attention = {"approvals": len(self.trader.approvals(pending_only=True)),
                              "floored": floored, "killed": bool(self.trader.kill_on())}
             nxt = next_step.compute(state.onboarding(), stgs, summ,
-                                    conns, positions, journeys, paper_rows, attention)
+                                    conns, positions, journeys, paper_rows, attention, first_run.for_next())
             # Any goal chips the connected venues' catalog entries carry (dormant until a venue
             # populates them). Shown in the goal box when that exchange is connected.
             from . import adapters as _adapters
@@ -991,7 +1005,10 @@ class Live:
             self.candles[(source, symbol, timeframe)] = candles
         self._recompute(source, symbol, timeframe)
 
-    def _recompute(self, source: str, symbol: str, timeframe: str) -> None:
+    def _recompute(self, source: str, symbol: str, timeframe: str, only: Optional[str] = None) -> None:
+        """Every strategy watched on this market, decided on its candles. Those of Auto ideas run in a
+        locked process (``locked_code``) and may be slow to answer, so each is done beside this, on a
+        thread of its own that comes back here with ``only`` its name."""
         with self.lock:
             candles = list(self.candles.get((source, symbol, timeframe), []))
             forming = self.forming.get((source, symbol, timeframe))
@@ -1006,7 +1023,12 @@ class Live:
             # Each row from its own locked version (versions.py): the card and the paper record
             # from the paper row's, each connection from its live row's, and a position opened
             # under an older version from that one, for its exits only. One evaluation per version.
+            if only is not None and a["strategy"] != only:
+                continue
             p = versions.plan(a, self.cfg, held)
+            if only is None and any(map(locked_code.runs_locked, versions.strategies_in(p))):
+                self._beside(a["strategy"], (source, symbol, timeframe))
+                continue
             done: Dict = {}
 
             def run(s: spec.Strategy, log: bool) -> Dict:
@@ -1058,6 +1080,41 @@ class Live:
                 both = {**full, **exit_only}
                 self._catch_up_exits(s, a, item, candles, source, conns=both)
                 self._manage_exits(s, a, candles, source, conns=both)
+
+    #: how often a locked strategy that gave no answer is asked again for the same candle
+    LOCKED_TRIES = 5
+
+    def _beside(self, name: str, pair: Tuple[str, str, str]) -> None:
+        """Decide one locked strategy on a thread of its own. One at a time per market: asked again
+        while it is busy, it looks once more after. With no answer (its process died or hung) nothing
+        opens, and it is tried again once it has rested, so an exit it owed is late, not lost."""
+        key = (name, *pair)
+        with self.lock:
+            busy = self.__dict__.setdefault("_locked_busy", {})
+            if key in busy:
+                busy[key] = True
+                return
+            busy[key] = False
+
+        def work() -> None:
+            tries = 0
+            while True:
+                try:
+                    self._recompute(*pair, only=name)
+                    self.publish("state", self.snapshot())
+                except Exception:  # noqa: BLE001 - never ends the thread before it is off the list
+                    traceback.print_exc()
+                wait, tries = locked_code.retry_in(name), tries + 1
+                with self.lock:
+                    more, busy[key] = busy[key], False
+                    if not more and (wait is None or tries >= self.LOCKED_TRIES):
+                        del busy[key]
+                        return
+                if more:
+                    tries = 0
+                if wait is not None:
+                    time.sleep(wait + 0.2)
+        threading.Thread(target=work, daemon=True, name="locked-strategy").start()
 
     # ---- trading
     def _maybe_dispatch(self, s: spec.Strategy, entry: Dict, item: Dict,
@@ -1429,7 +1486,7 @@ class Live:
         installed = ccxt_connector.ccxt_available()
         if installed and self._exchanges is None:
             self._exchanges = ccxt_connector.futures_exchanges()
-        return {"ccxt_installed": installed, **self.ccxt_status,
+        return {"ccxt_installed": installed, **self.ccxt_status, "costs_known": costs.venues(),
                 "exchanges": NATIVE_EXCHANGES + (self._exchanges or []),
                 "local_adapters": local_adapters()}
 
@@ -1720,6 +1777,11 @@ class Live:
             return
         self._price_tick(source, symbol, tf, candle)
 
+    def auto_ideas_loop(self) -> None:
+        """Auto ideas looks whether a run is due (auto_ideas.py). The run itself is on a thread of its own,
+        its work in other processes, and nothing of it ever holds a lock while it waits."""
+        self.auto_ideas.loop()
+
     def awake_loop(self) -> None:
         """Write every few seconds that the app is awake (late_signal.beat): after a long gap, a laptop
         asleep, a candle that closed in it counts as missed. Never stops anything."""
@@ -1752,6 +1814,7 @@ class Live:
         threading.Thread(target=self.entry_retry_loop, daemon=True).start()
         threading.Thread(target=self.floor_odds_loop, daemon=True).start()
         threading.Thread(target=self.review_loop, daemon=True).start()
+        threading.Thread(target=self.auto_ideas_loop, daemon=True, name="auto-ideas-clock").start()
         alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up
         threading.Thread(target=self.whatif_loop, daemon=True).start()
         threading.Thread(target=self.book_record_loop, daemon=True, name="book-record").start()
@@ -2001,7 +2064,7 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001 - a missing picture must not break a page
                 self._json(404, {"error": str(e)})
         elif u.path == "/api/profile":
-            self._json(200, state.onboarding())
+            self._json(200, {**state.onboarding(), "goal_targets": auto_ideas.view().get("accounts") or []})
         elif u.path == "/api/desk/scorecards":
             # Read-only: per-strategy realised P&L / win% and the account equity series,
             # aggregated from the closed trades the journal already records. Nothing here
@@ -2082,11 +2145,13 @@ class _Handler(BaseHTTPRequestHandler):
             # journal and the signal log plus the background price cache; it never calls a
             # venue in this path, so it cannot disturb trading.
             try:
-                self._json(200, whatif.build(
+                got = whatif.build(
                     strategy=q.get("strategy"), symbol=q.get("symbol"),
                     connection=q.get("connection"), since=q.get("since"), rule=q.get("rule"),
                     account=q.get("account"),
-                    extra_slots=int(q.get("extra_slots") or 0), cfg=self.live.cfg))
+                    extra_slots=int(q.get("extra_slots") or 0), cfg=self.live.cfg)
+                # beside it, how the parked ideas of Auto ideas would have done: from its stored view
+                self._json(200, {**got, "parked_ideas": auto_ideas.learned().get("forward")})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
         elif u.path == "/api/strategy":
@@ -2157,6 +2222,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, news_sources.status())
         elif u.path == "/api/test-plan":
             self._json(200, testplan.setting())
+        elif u.path == "/api/agent-models":
+            # The preferred model per kind of work, the model each kind last used (from the journal),
+            # and the plain truth about who runs a model. Local files only, read-only.
+            self._json(200, {"agent_models": agent_models.status()})
+        elif u.path == "/api/model-list":
+            # The list the picker offers, from a public source and cached on disk (model_list.py).
+            # ``refresh`` renews the saved copy. The outbound read happens on this computer only; no
+            # part of the person is sent, and a failed read keeps the saved copy (see model_list.py).
+            from . import model_list
+            # ``program`` limits it to the models that program can run.
+            here = self.source != "remote"   # over the link only the saved copy is read, also when asked to renew
+            self._json(200, {"model_list": model_list.catalog(force=here and bool(q.get("refresh")), allow_fetch=here,
+                                                              program_filter=str(q.get("program") or "") or None)})
         elif u.path == "/api/book-check":
             # The order book check: the setting with the reasons for its defaults, its changes, the
             # entries it refused and the ones it looked at (the trade journal), and which connected
@@ -2218,6 +2296,39 @@ class _Handler(BaseHTTPRequestHandler):
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.
             self._json(200, lessons.load())
+        elif u.path == "/api/auto-ideas":
+            # Auto ideas: the settings, the run going on and the last ideas. Local files only.
+            self._json(200, auto_ideas.status())
+        elif u.path == "/api/auto-ideas/list":
+            try:
+                self._json(200, auto_ideas.listing(int(q["before"]) if q.get("before") else None, int(q.get("limit") or 50)))
+            except ValueError:
+                self._json(400, {"error": "before and limit must be whole numbers"})
+        elif u.path == "/api/auto-ideas/code":
+            # The exact text of one version in use, by the hash "auto_code" gave: what the person reads
+            # before they say so. Only of a strategy Auto ideas wrote. Local files, nothing runs.
+            try:
+                self._json(200, locked_code.text_of(q.get("strategy", ""), q.get("code")))
+            except locked_code.CodeChanged as e:
+                self._json(409, {"error": str(e)})
+            except ValueError as e:
+                self._json(404, {"error": str(e)})
+        elif u.path == "/api/auto-ideas/how":
+            self._json(200, auto_ideas.HOW)
+        elif u.path == "/api/auto-ideas/learned":
+            # The lessons, the parked ideas and whether it is getting better. Stored files only.
+            self._json(200, auto_ideas.learned())
+        elif u.path == "/api/auto-ideas/blocks":
+            try:
+                self._json(200, auto_ideas.find_blocks(q.get("q"), q.get("kind"), q.get("limit")))
+            except ValueError as e:
+                self._json(400, {"error": str(e)})
+        elif u.path == "/api/goal":
+            # How much to make and how much can still be lost, per account. The kind and words of the goal are in the profile.
+            try:
+                self._json(200, auto_ideas.goal_of(q.get("connection") or None))
+            except ValueError as e:
+                self._json(400, {"error": str(e)})
         elif u.path == "/api/weights":
             # the setting and each live row's weight, from local files only
             self._json(200, weights.view(self.live.trader.positions().values()))
@@ -2259,6 +2370,7 @@ class _Handler(BaseHTTPRequestHandler):
                           if body.get(k)}
                 hide = list(secret.values())   # a venue's error text must never show them back
                 res = T.add_connection(body.get("name", ""), body, secret, source=self.source)
+                auto_ideas.ask_view()       # the goal said before there was an account goes to the first one
                 floor = body.get("max_total_loss_usd")
                 if floor is not None:   # chosen while connecting: the only moment the size is known
                     state.set_limit("max_total_loss_usd", float(floor))
@@ -2474,16 +2586,25 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/profile":
                 # The same six questions the chat asks. One definition, two places to
                 # answer it, so neither can tell the user something the other contradicts.
-                if self._not_the_page(state.answers_loosening_reason(body.get("answers") or {})):
+                answers = body.get("answers") or {}
+                if self.remote and state.AMOUNT in answers:      # as /api/goal: this computer's own page and the CLI
+                    return self._json(403, {"error": "how much to make is set on the computer that runs the dashboard"})
+                if self._not_the_page(state.answers_loosening_reason(answers)):
                     return
-                for k, v in (body.get("answers") or {}).items():
+                for k, v in answers.items():
                     if k == "notes":
                         state.set_profile(notes=v)
+                    elif k == "onboarding_seen":
+                        # the short flow was gone through or skipped; it never opens by itself again
+                        state.set_profile(onboarding_seen=v)
                     else:
                         state.answer(k, v, from_dashboard=self._from_page(), tighten_only=not self._from_page())
                         if k == "max_total_loss_usd" and self._from_page():
                             release_raised_floor(state.load_config()["limits"].get(k), self.live)
-                return self._json(200, state.onboarding())
+                if {state.AMOUNT, "goal", "max_total_loss_usd"} & set(answers):
+                    auto_ideas.ask_view()
+                    self.live.publish("state", self.live.snapshot())     # the goal line on every open page is made from it
+                return self._json(200, {**state.onboarding(), "goal_targets": auto_ideas.view().get("accounts") or []})
             elif u.path == "/api/rules":
                 # Editing a rule re-decides every strategy that has a run on record, which
                 # is the whole point of showing them as settings rather than as a readout.
@@ -2554,8 +2675,12 @@ class _Handler(BaseHTTPRequestHandler):
                 # token like every other action, rate-limited and time-limited per pair.
                 from . import practice
                 try:
-                    return self._json(200, _run_practice(body["strategy"], str(body["symbol"]),
-                                                          body.get("connection"), self.live.cfg, T))
+                    got = _run_practice(body["strategy"], str(body["symbol"]), body.get("connection"), self.live.cfg, T)
+                    # the adapter was asked anyway: its smallest order is kept for what fits this account
+                    least = (got.get("order") or {}).get("min_order_usd") if isinstance(got, dict) else None
+                    if least:
+                        auto_ideas.learn_market(got.get("connection"), body["symbol"], {"min_notional": least})
+                    return self._json(200, got)
                 except practice.PracticeUsage as e:
                     return self._json(400, {"error": str(e)})
                 except TimeoutError as e:
@@ -2588,6 +2713,16 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(200, testplan.set_mode(body.get("mode"), source=self.source, page=True))
                 return self._json(200, {"answer": testplan.answer(str(body.get("plan") or ""), body.get("answer"),
                                                                   source=self.source)})
+            elif u.path == "/api/agent-models":
+                # The preferred model for one kind of work. It grants no right and changes no
+                # permission, so setting it loosens nothing and needs no page check (like naming your
+                # agent or adding a lesson); the shared token is still required. A bad kind or label is
+                # a 400 with the plain sentence; a key-like label is refused before anything is written.
+                try:
+                    res = agent_models.set_kind(body.get("kind"), body.get("model"), source=who["source"])
+                    return self._json(200, {"ok": True, "agent_models": res})
+                except ValueError as e:
+                    return self._json(400, {"error": str(e)[:300]})
             elif u.path == "/api/book-check":
                 # The order book check. Stricter from anywhere; looser (block to watch or off, higher
                 # limits, letting an unreadable book through) is the user's own step, on the page.
@@ -2692,6 +2827,37 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(400, {"error": str(e)})
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
+            elif u.path == "/api/auto-ideas/read":
+                # The person has read the code of one auto idea (page only). It still runs locked. "code" is
+                # the hash that came with what they saw: a yes to code that changed since is refused (409).
+                if self._not_the_page("saying that you have read this code is your own: do it on the dashboard page"):
+                    return
+                try:
+                    locked_code.confirm_read(str(body.get("strategy") or ""), "dashboard", body.get("code"))
+                except locked_code.CodeChanged as e:
+                    return self._json(409, {"error": str(e)})
+                return self._json(200, {"ok": True})
+            elif u.path == "/api/auto-ideas/settings":
+                # Paper by itself switched on and a looser bar are the person's own (403 without the page).
+                return self._auto_ideas(lambda: auto_ideas.set_settings(body, who["source"], page=self._from_page()))
+            elif u.path == "/api/auto-ideas/on":
+                return self._auto_ideas(lambda: auto_ideas.set_settings({"on": body.get("on")}, who["source"], page=self._from_page()))
+            elif u.path == "/api/auto-ideas/pause":
+                return self._auto_ideas(lambda: auto_ideas.set_settings({"paused": body.get("paused")}, who["source"], page=self._from_page()))
+            elif u.path == "/api/auto-ideas/run":
+                return self._auto_ideas(lambda: auto_ideas.ask_now(who["source"], seed=body.get("seed")))
+            elif u.path == "/api/auto-ideas/first-run":
+                # start, stop, more or not_now (first_run.py). It goes no further than paper, like all of Auto ideas.
+                if body.get("action") == "start" and not self._from_page() and body.get("yes") is not True:
+                    return self._json(409, {"error": "Ask the user first: it uses their own AI plan. After their yes in the chat, send yes: true."})
+                return self._auto_ideas(lambda: first_run.act(body.get("action"), who["source"], body.get("over_limit_ok")))
+            elif u.path == "/api/auto-ideas/lesson":
+                # done by a child, so no work of it is in this process and no lock is held while it waits
+                return self._json(200, auto_ideas.in_child("lesson", {**{k: body.get(k) for k in ("id", "act", "text")}, "source": who["source"]}))
+            elif u.path == "/api/goal":
+                # How much to make on one account (null: just grow). What can be lost is that account's limit and is
+                # never set here. The kind and words of the goal stay on /api/profile.
+                return self._json(200, auto_ideas.in_child("goal", {**{k: body.get(k) for k in ("connection", "make_usd")}, "source": who["source"]}))
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()
@@ -2708,6 +2874,17 @@ class _Handler(BaseHTTPRequestHandler):
             # A certificate this computer cannot verify is told in plain words (certs.py).
             self._json(400, certs.fields(e, hide, key=u.path in (
                 "/api/connections/add", "/api/connections/test", "/api/connections/rebaseline")))
+
+    def _auto_ideas(self, change: Callable[[], None]) -> None:
+        """Make one change to Auto ideas, let the engine look at it at once, and answer with the whole body."""
+        try:
+            change()
+        except auto_ideas.PageOnly as e:
+            return self._json(403, {"error": str(e)})
+        except auto_ideas.Busy as e:
+            return self._json(409, {"error": str(e)})
+        self.live.auto_ideas.tick()
+        return self._json(200, auto_ideas.status())
 
     def _events(self):
         q: queue.Queue = queue.Queue(maxsize=500)

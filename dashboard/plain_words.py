@@ -64,6 +64,16 @@ _ROOM = re.compile(r"(?:this trade could lose " + _MONEY + r" at its stop|open t
 _SIDE = re.compile(r"\bthe stop ([\d.eE+-]+) is on the wrong side of the price ([\d.eE+-]+)")
 
 
+def per_dollar(r: float) -> str:
+    """An average in R as a beginner reads it: what comes back for each dollar risked."""
+    return f"{'-' if r < -0.004 else '+'}${abs(r):.2f} for each $1 risked"
+
+
+def times_risk(r: float) -> str:
+    """A total in R, for texts that do not know the size of a trade."""
+    return f"{abs(r):.1f} times what one trade risks"
+
+
 def _short(s: str) -> str:
     """A price with at most six figures; a number that cannot be read stays as it is."""
     try:
