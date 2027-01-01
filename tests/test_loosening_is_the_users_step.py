@@ -346,6 +346,7 @@ ROUTES = {
     "/api/auto-ideas/lesson": None, "/api/goal": None,
     # a preferred model grants no right and changes no permission, so it needs no page check
     "/api/agent-models": None,
+    "/api/chat/send": "page", "/api/chat/clear": "page", "/api/chat/perm": "page", "/api/chat/decide": "page",
     # the remote link's own settings, which also need the passphrase (tests/test_remote.py)
     "/api/remote/lower": None, "/api/remote/end-sessions": None, "/api/remote/raise": "page",
     "/api/remote/unlock": "page", "/api/remote/passphrase": "page", "/api/remote/clear-passphrase": "page",

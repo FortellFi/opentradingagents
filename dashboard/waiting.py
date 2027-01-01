@@ -87,6 +87,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "data_source": (),   # a data source switched on or off: a setting, not a problem
     "market_alert": (),  # a "tell me when" price watch added, removed or fired (market_alerts.py)
     "agent_model_set": (),   # a preferred model for a kind of work: a setting, grants no right
+    "chat_action": (),   # an action the dashboard chat ran or was refused: the chat shows it
 }
 #: What a refused order says when a loss limit is the reason (dashboard/risk.py wording).
 LOSS_LIMIT_PHRASES = ("reached your daily max", "reached your limit")

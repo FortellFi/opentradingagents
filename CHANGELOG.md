@@ -214,6 +214,18 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   or skip it (nothing sent, and noted). Only new entries on Auto; exits and stops are never held back, and
   every limit still applies. In Your profile, or `opentradingagents late-signals [--set ask]`; your agent
   can only make it stricter. A signal that a slow price source brings late while the app is awake is not one.
+- **Ask your agent**: write to your own agent from the dashboard. The message is saved on your
+  computer with the page it was about, your open agent session picks it up with
+  `opentradingagents chat wait`, and the answer shows in the panel. No AI runs in the dashboard and
+  no key is needed. With no session listening the message waits, and the panel says how to get the
+  agent back. An action the agent proposes (`chat do`: start or stop a paper run, switch trading off,
+  tighten or raise a limit, turn on Ask first or Auto, take a strategy live) follows your own setting
+  for that kind of action: Always allow, Ask each time or Never. An action that can use money has no
+  Always allow for all accounts: it asks, or you allow it on one account by name. What runs is what
+  the box showed; a changed account, strategy version or limit cancels it. Only your page on this
+  computer can write as you, change a setting or answer a box. Over the remote link the chat is not
+  there at any level: it cannot be read, written in or answered.
+  The panel shows the logo and the name of the agent that listens (`dashboard/static/agentmarks.js`).
 - Stocks that trade around the clock (`sessions.py`, `docs/stock-hours.md`). A price source may state
   the hours of the real market behind a symbol (`calendar(symbol)`: Phoenix, Fortell and trade.xyz do;
   US holidays and early closes from 2025 to 2029). (1) The optional input `market_open` and

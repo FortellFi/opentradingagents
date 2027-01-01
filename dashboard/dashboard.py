@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import inputs as inputs_mod
-from . import (accounts, adapters, after_entry, agent_models, alerts, backtest, book_check, book_record, certs, costs, data, deployments, desk_stats,
+from . import (accounts, adapters, after_entry, agent_models, alerts, backtest, book_check, book_record, certs, chat, chat_actions, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
                exits, floor_odds, late_entry, leadtime, lessons, library, live_accounts, live_check, logchain,
                losing_streak, news_sources, newsgate, odds, orderbook, paper, paper_account, paper_group,
@@ -108,7 +108,8 @@ def trades_more(strategy: str, symbol: str, connection: Optional[str], mode: str
     return mode in trader.MODES and trader.MODES.index(mode) > trader.MODES.index(now)
 
 
-def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "") -> Dict:
+def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mode: str, source: str, model: str = "",
+                       still: Optional[deployments.Still] = None) -> Dict:
     """Choose where and how a running strategy trades: the old spelling of promoting to
     live or switching it off.
 
@@ -132,7 +133,7 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
                 if d["mode"] == "live" and d.get("approval") != "off"
                 and (connection is None or d["venue"] == connection)]
         if live:
-            deployments.stop_live(strategy, symbol, venue=connection, tags=tags)
+            deployments.stop_live(strategy, symbol, venue=connection, tags=tags, still=still)
     else:
         conns = trader.Trader.__new__(trader.Trader).connections()
         if connection is None:   # keep the venue it already had, or the only one there is
@@ -143,7 +144,7 @@ def set_trade_settings(strategy: str, symbol: str, connection: Optional[str], mo
             raise ValueError("no exchange is connected. Connect one in the dashboard (Trading tab) first.")
         if connection not in conns:
             raise ValueError(f"choose a connection: {', '.join(conns)}")
-        deployments.go_live(strategy, symbol, connection, approval=mode, tags=tags)
+        deployments.go_live(strategy, symbol, connection, approval=mode, tags=tags, still=still)
     w = next((x for x in watched() if x["strategy"] == strategy and x["symbol"] == symbol), None)
     t = (w or {}).get("trade") or {}
     conn = trader.Trader.__new__(trader.Trader).connections().get(t.get("connection")) or {}
@@ -257,6 +258,38 @@ def activity_record() -> Dict[str, List[Dict]]:
     page back to the first event. Local files only; asked for by an open page, never in the snapshot."""
     return {"signals": signal_log(WHOLE_LOG),
             "journal": _with_agent_actions(accounts.attribute(trader.journal(WHOLE_LOG)), WHOLE_LOG)}
+
+
+#: The chat's top-bar dot, as last worked out: (file stamps, time bucket, answer).
+_chat_dot_cache: List[Any] = [None, None, None]
+_chat_dot_lock = threading.Lock()
+#: how long one answer is kept when the chat files did not change (the listening state ages)
+CHAT_DOT_EVERY = 2.0
+
+
+def _chat_dot() -> Optional[Dict[str, Any]]:
+    """The chat dot for the state read. That read runs every couple of seconds and must answer at
+    once, so the chat log is read again only when one of its files changed or the answer is a
+    couple of seconds old, and a failure only leaves the dot out. Local files only, no network."""
+    try:
+        h = chat.home()
+        stamps = []
+        for name in (chat.LOG, chat.META):
+            try:
+                st = (h / name).stat()
+                stamps.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                stamps.append(None)
+        key, bucket = tuple(stamps), int(time.time() // CHAT_DOT_EVERY)
+        with _chat_dot_lock:
+            if _chat_dot_cache[0] == key and _chat_dot_cache[1] == bucket:
+                return _chat_dot_cache[2]
+        out = chat.dot(h)
+        with _chat_dot_lock:
+            _chat_dot_cache[:] = [key, bucket, out]
+        return out
+    except Exception:  # noqa: BLE001 - a nicety; never fail the snapshot for it
+        return None
 
 
 # ----------------------------------------------------------------- evaluation
@@ -1062,7 +1095,7 @@ class Live:
             "ui_build": ui_fingerprint(),
             "deployments": summ, "next": nxt,
             "signal_log": signal_log(), "trading": self.trading_snapshot(),
-            "remote_link": link})
+            "remote_link": link, "chat": _chat_dot()})
         took = time.monotonic() - begun
         if took > busy.STATE_WAIT:     # so slow that parts of it are old already: it says so
             snap["behind_s"] = int(took)
@@ -2049,7 +2082,11 @@ class _Handler(BaseHTTPRequestHandler):
     def _from_page(self) -> bool:
         """A browser always sends one of these headers with a POST, a script does not. It stops an
         agent doing it by habit; a program that forges a browser is beyond any local check."""
-        return bool(self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site"))
+        return bool(self.headers.get("Origin") or self._fetch_site())
+
+    def _fetch_site(self) -> Optional[str]:
+        """Where the browser says a request comes from. No web page can set this header itself."""
+        return self.headers.get("Sec-Fetch-Site")
 
     def _not_the_page(self, why: Optional[str]) -> bool:
         """The one check for what only the user may do. ``why`` says what is refused and where the
@@ -2058,6 +2095,207 @@ class _Handler(BaseHTTPRequestHandler):
         if why is None or self._from_page():
             return False
         self._json(403, {"error": why})
+        return True
+
+    def _page_origin_ok(self) -> bool:
+        """A real same-origin browser request. Not presence alone: a Sec-Fetch-Site, if sent, must
+        say same-origin or none, and an Origin, if sent, must name this very page's host. One of the
+        two must be present (a browser always sends one; a plain script does not)."""
+        site = self._fetch_site()
+        if site is not None and site not in ("same-origin", "none"):
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            try:
+                netloc = urllib.parse.urlparse(origin).netloc.lower()
+            except ValueError:
+                return False
+            if netloc != (self.headers.get("Host") or "").lower():
+                return False
+        return bool(origin or site)
+
+    def _peer_loopback(self) -> bool:
+        """True only when the TCP peer is this same computer. With --host 0.0.0.0 anyone on the
+        network can load the page and read its token, so this, not the token, gates the chat.
+        Forwarded headers are ignored on purpose. A proxy or tunnel that runs on this computer
+        looks like this computer: do not put one in front of the dashboard. The remote link's own
+        listener (remote.py) is always another computer: its tunnel ends here, its visitor does not."""
+        if self.remote:
+            return False
+        ip = self.client_address[0] if self.client_address else ""
+        return ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    #: the chat is private to the computer running the dashboard
+    _REMOTE_CHAT = {"error": "Chat works only on the computer that runs the dashboard.", "remote": True}
+
+    def _chat_world(self):
+        """The dashboard's own view of what a chat action would act on, read fresh from disk:
+        the connections, the running strategies and the limits. Any part that cannot be read is
+        None, which makes the box refuse to run (fail closed), never guess."""
+        try:
+            conns = self.live.trader.connections()
+            conns = conns if isinstance(conns, dict) else None
+        except Exception:  # noqa: BLE001
+            conns = None
+        try:
+            deps = deployments.load()
+            deps = deps if isinstance(deps, list) else None
+        except Exception:  # noqa: BLE001
+            deps = None
+        try:
+            limits = dict(state.load_config().get("limits") or {})
+        except Exception:  # noqa: BLE001
+            limits = None
+        return conns, deps, limits
+
+    def _chat_accounts(self, conns=None) -> List[Dict[str, Any]]:
+        """The connected accounts with their ids and real-money flags (a missing practice flag
+        counts as real money). This is the source of truth for permissions, never the agent's text."""
+        if conns is None:
+            conns = self._chat_world()[0]
+        return chat_actions.accounts(conns) if isinstance(conns, dict) else []
+
+    def _chat_ready(self, p) -> Optional[Dict[str, Any]]:
+        """For taking a strategy live: the practice run's readiness, checked once per box (it reads
+        prices) and kept for that box only. A check that fails says why and counts as not ready."""
+        if p.get("kind") != "take_live":
+            return None
+        cache = getattr(self.live, "_chat_ready_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self.live._chat_ready_cache = cache
+        if p["id"] not in cache:
+            f = p.get("fields") or {}
+            try:
+                cfg = state.load_config()
+                r = paper.readiness(paper.track(f.get("strategy"), f.get("symbol"), cfg), cfg)
+                cache.clear()
+                cache[p["id"]] = {"ready": bool(r.get("ready")), "says": r.get("says")}
+            except Exception as e:  # noqa: BLE001 - shown in the box, and it counts as not ready
+                cache.clear()
+                cache[p["id"]] = {"ready": False, "error": str(e)[:200]}
+        return cache[p["id"]]
+
+    def _chat_box(self, world=None):
+        """The open permission box, built from the dashboard's own data: the account, practice or
+        real money, the venue, the market, what is on now, the risk per trade, the limits that apply
+        and, for taking live, the practice run's readiness."""
+        p = chat.current_proposal()
+        if not p:
+            return None
+        conns, deps, limits = world or self._chat_world()
+        return chat_actions.box_view(p, conns, deps, limits, self._chat_rules(p, deps), self._chat_ready(p),
+                                     cfg=self._chat_cfg(limits))
+
+    @staticmethod
+    def _chat_cfg(limits) -> Dict[str, Any]:
+        try:
+            return state.load_config()
+        except Exception:  # noqa: BLE001 - unreadable limits match nothing that was shown
+            return {"limits": limits}
+
+    def _chat_rules(self, p, deps) -> Optional[Dict[str, Any]]:
+        """The version that would run now. One that cannot be read is no version, which never matches
+        what the box showed, so the box blocks."""
+        try:
+            return chat_actions.rules(p["kind"], p.get("fields") or {}, p.get("target") or {}, deps, state.load_config())
+        except Exception:  # noqa: BLE001 - fail closed
+            return {"id": "unreadable"}
+
+    def _chat_decide(self, body) -> Dict[str, Any]:
+        """The user's answer to the box they saw, by its id. The target is resolved again from the
+        dashboard's own data and compared with what the box showed, under the chat lock; then
+        exactly the stored proposal returned by chat.decide is run here, with the engine's own
+        checks. Real money needs its one extra confirmation, a raise its loosening confirmation,
+        and going past a not-ready practice run the user's own tick."""
+        pid = str(body.get("id") or "")
+        choice = body.get("choice")
+        if choice not in ("allow_once", "always", "deny"):
+            return {"outcome": "error", "error": "bad choice"}
+        p = chat.current_proposal()
+        if not p:
+            return {"outcome": "none"}       # no box is open: nothing to answer
+        if p.get("id") != pid:
+            return {"outcome": "stale"}      # the click was on a box that is no longer the open one
+        kind = p["kind"]
+        world = self._chat_world()
+        conns, deps, limits = world
+        try:
+            f = p.get("fields") or {}
+            cur = chat_actions.bound_to(kind, f, chat_actions.resolve_target(kind, f, conns, deps), deps,
+                                        self._chat_cfg(limits))
+        except Exception:  # noqa: BLE001 - what cannot be read matches nothing that was shown
+            cur = None
+        anyway = False
+        if choice != "deny":
+            t = p.get("target") or {}
+            if chat_actions.needs_real_confirm(kind, choice, t.get("real")) and not body.get("confirm_real"):
+                return {"outcome": "confirm_real", "id": pid}
+            if kind == "raise_limit" and not body.get("confirm_loosen"):
+                return {"outcome": "confirm_loosen", "id": pid}
+            if kind == "take_live":
+                ready = self._chat_ready(p) or {}
+                if not ready.get("ready"):
+                    if not body.get("anyway"):
+                        return {"outcome": "needs_tick", "id": pid}
+                    anyway = True
+        dec = chat.decide(pid, choice, cur)
+        if dec.get("outcome") != "run":
+            return dec
+        run = dec["proposal"]
+        try:
+            res = chat_actions.execute(run["kind"], run.get("fields") or {}, run.get("target") or {},
+                                       {"source": "dashboard"}, approved=run.get("snapshot"),
+                                       allow_loosen=(run["kind"] == "raise_limit"),
+                                       anyway=anyway)
+        except Exception as e:  # noqa: BLE001 - the engine's own check refused or failed
+            text = chat.scrub_secrets(str(e))
+            try:
+                chat.record_outcome(run["id"], False, error=text)
+            except OSError:
+                pass   # it stays "running" and is reported as unclear, never run again
+            return {"outcome": "error", "error": text}
+        out = {"outcome": "ran", "id": run["id"]}
+        try:   # it ran: a failure from here on is about the record, and must never read as "it did not run"
+            chat.record_outcome(run["id"], True, result=res.get("result"))
+        except Exception as e:  # noqa: BLE001
+            out["warning"] = (f"It was done, but that could not be written in the chat ({e}). "
+                              "Check the page before you ask again.")
+        try:
+            self.live.publish("state", self.live.snapshot())
+        except Exception:  # noqa: BLE001 - the page asks for the state again by itself
+            traceback.print_exc()
+        return out
+
+    def _chat_perm(self, body) -> Dict[str, Any]:
+        """A change to the permissions, from the settings view. Returns the settings view, or an
+        ``outcome`` asking for the one extra real-money confirmation."""
+        accts = self._chat_accounts()
+        out = {"outcome": "ok"}
+        if body.get("group"):
+            out = chat.set_group(body["group"], accts, body.get("accounts") or [], bool(body.get("confirm_real")))
+        elif body.get("add_grant"):
+            g = body["add_grant"]
+            out = chat.add_grant(g["kind"], g["id"], accts, bool(body.get("confirm_real")))
+        elif body.get("remove_grant"):
+            g = body["remove_grant"]
+            out = chat.remove_grant(g["kind"], g["id"])
+        else:
+            chat.set_permission(body["kind"], body["mode"])
+        if out.get("outcome") != "ok":
+            return out
+        return {"outcome": "ok", **chat.settings_view(accts)}
+
+    def _chat_write_ok(self) -> bool:
+        """A chat message, clearing, a permission change or a box click: only from a peer on this
+        computer (the token is readable by anyone the page is served to), with a real same-origin
+        browser POST. On refusal it writes the 403 and returns False."""
+        if not self._peer_loopback():
+            self._json(403, self._REMOTE_CHAT)
+            return False
+        if not self._page_origin_ok():
+            self._json(403, {"error": "this is the user's own step: do it on the dashboard page"})
+            return False
         return True
 
     def log_message(self, *args):
@@ -2489,6 +2727,22 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, finish_setup(self.live.trader, q["name"], self.live.cfg))
             except Exception as e:  # noqa: BLE001
                 self._json(400, certs.fields(e, _stored_values(q.get("name", "")), key=True))
+        elif u.path == "/api/chat":
+            # The conversation is private to this computer, so a peer on the network may not read it,
+            # and only the page (its token) may.
+            if not self._token_ok():
+                return self._json(403, {"error": "this page is out of date. Reload the dashboard page and try again"})
+            if not self._peer_loopback():
+                return self._json(403, self._REMOTE_CHAT)
+            # The chat panel polls this only while it is open. Read-only: the recent messages, the
+            # derived state, the permission settings, and the open permission box (built here from
+            # the dashboard's OWN account and limit data, never from the agent's text).
+            chat.sweep()   # an action left "running" by a stopped process is reported as unclear
+            world = self._chat_world()
+            self._json(200, {**chat.history(last=min(int(q.get("last", 100)), 500)),
+                             "summary": chat.summary(), "given": chat.given(),
+                             "perms": chat.settings_view(self._chat_accounts(world[0])),
+                             "proposal": self._chat_box(world)})
         elif u.path == "/api/events":
             self._events()
         else:
@@ -2750,6 +3004,22 @@ class _Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.live.sync_active, daemon=True).start()
                 self.live.push_state(wait=PUSH_WAIT)
                 return self._json(200, res)
+            elif u.path in ("/api/chat/send", "/api/chat/clear", "/api/chat/perm", "/api/chat/decide"):
+                # These steer an agent that runs commands, or answer it, so they are gated harder than
+                # the other steps of the user (``_chat_write_ok``). No command does any of them.
+                if self._not_the_page("this is the user's own step: do it on the dashboard page") \
+                        or not self._chat_write_ok():
+                    return
+                if u.path == "/api/chat/send":
+                    try:
+                        return self._json(200, {"sent": chat.send_user(body.get("text", ""), page=body.get("page"))})
+                    except chat.KeyRefused as e:   # nothing was stored, and the message is not in the answer
+                        return self._json(422, {"error": str(e), "refused": "looks_like_key"})
+                if u.path == "/api/chat/clear":
+                    return self._json(200, chat.clear())
+                if u.path == "/api/chat/perm":
+                    return self._json(200, self._chat_perm(body))
+                return self._json(200, self._chat_decide(body))
             elif u.path == "/api/stop":
                 res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"), tags=who)
                 self.live.push_state(wait=PUSH_WAIT)

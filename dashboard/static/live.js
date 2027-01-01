@@ -7,6 +7,7 @@ import {T, onApproval, onPositions, onTrade} from "./trading.js";
 import {newsOnState} from "./newscheck.js";
 import {motionPing} from "./motion.js";
 import {aiOnEvent} from "./autoideas.js";
+import {acOnState} from "./chat.js";
 
 /* ── data in ────────────────────────────── */
 export function applyState(d){
@@ -27,6 +28,7 @@ export function applyState(d){
   if (Math.abs(S.offset) < 1500) S.offset = 0;   // second-resolution server clock: ignore rounding noise
   checkUiBuild(d.ui_build);
   render();
+  acOnState(d);     // the "Ask your agent" button follows the small chat field in the snapshot
   newsOnState(d);   // a check recorded from the command line: refresh the desk, count and alert once
   marketOnState(d); // a "tell me when" watch fired: ring the bell once through the shared alert path
 }

@@ -205,6 +205,12 @@ POST_RIGHTS: Dict[str, str] = {
     # tell me when (price watches): adding reads a public price, so like the Data page it is this
     # computer's own page and the CLI only; a viewer may read the list of watches but not change it.
     "/api/market-alerts/": "never",
+    # the chat: it steers an agent that runs commands on this computer, and its boxes can use money.
+    # Never over the link, whatever the level, and it cannot be read there either
+    "/api/chat/send": "never",
+    "/api/chat/clear": "never",
+    "/api/chat/perm": "never",
+    "/api/chat/decide": "never",
     "/api/weights": "never",      # the size of a new trade: set on this computer's own page
 }
 
@@ -276,6 +282,7 @@ GET_RIGHTS: Dict[str, str] = {
     # The event stream: tunnels such as Cloudflare quick tunnels hold it back, and each one
     # keeps a thread open. Remote pages poll /api/state instead.
     "/api/events": "never",
+    "/api/chat": "never",          # the conversation is private to this computer
 }
 
 SAYS = {"read": "Remote: read only", "view": "Remote: view and stop", "full": "Remote: full control",
@@ -313,6 +320,7 @@ REFUSED_KEYS = ("Exchange keys cannot be entered through the remote link. Type t
 REFUSED_UNKNOWN = "This action is not available through the remote link."
 REFUSED_CODE = ("A local adapter is code, so it is added on the computer that runs the dashboard, "
                 "never through the remote link.")
+REFUSED_CHAT = "The chat works only on the computer that runs the dashboard."
 CODE_KINDS = ("local", "fake")   # connection kinds that run code from a file
 REFUSED_STREAM = "The live stream is off on the remote link. The page checks for news every few seconds instead."
 
@@ -1261,7 +1269,7 @@ def post_allowed(path: str, body: Dict, s: Dict, ceiling_level: Optional[str] = 
             str(body.get("kind") or "").strip().lower() in CODE_KINDS:
         return False, REFUSED_CODE
     if right is None or right == "never":
-        return False, REFUSED_UNKNOWN
+        return False, REFUSED_CHAT if path.startswith("/api/chat/") else REFUSED_UNKNOWN
     if right in ("session", "passphrase"):
         return True, ""
     if lvl == "read":
@@ -1289,6 +1297,8 @@ def get_allowed(path: str) -> Tuple[bool, str]:
         return True, ""
     if path == "/api/events":
         return False, REFUSED_STREAM
+    if path == "/api/chat":
+        return False, REFUSED_CHAT
     return False, REFUSED_UNKNOWN
 
 
@@ -1674,8 +1684,9 @@ def make_handler(base, live, port: int, public_host: Optional[str]):
                 return text
             begun = time.time()
             snap, old = self.live.state_for_page()
-            text = snap.text(("link", hash(tuple(self._hidden()))), lambda: {   # not the local page's banner
-                k: v for k, v in snap.items() if k != "remote_link"}, self._hide_text)[:-1]
+            # not the local page's banner, nor the chat's state: it is private to this computer
+            text = snap.text(("link", hash(tuple(self._hidden()))), lambda: {
+                k: v for k, v in snap.items() if k not in ("remote_link", "chat")}, self._hide_text)[:-1]
             if old:
                 return f'{text}, "behind_s": {old}'
             cls._snap = (time.time() + POLL_SNAPSHOT_SECONDS, text, begun)
