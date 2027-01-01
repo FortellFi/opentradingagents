@@ -1,0 +1,19 @@
+{
+  "answered": [
+    "goal",
+    "experience",
+    "trader_type",
+    "venues",
+    "rules",
+    "risk_per_trade_usd",
+    "max_total_loss_usd"
+  ],
+  "experience": "some",
+  "goal": "grow it slowly",
+  "goal_kind": "trade",
+  "onboarded_at": 1760000000,
+  "trader_type": "swing",
+  "venues": [
+    "binance"
+  ]
+}

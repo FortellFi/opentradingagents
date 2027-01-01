@@ -23,7 +23,7 @@ def _live_price(symbol: str) -> float:
 
 
 class FakeAdapter(BaseAdapter):
-    """Pretend exchange: fills at the live Binance price when no test price is set."""
+    """Test exchange: fills at the live Binance price when no test price is set."""
     label = "fake exchange"
 
     def __init__(self, connection, secret):

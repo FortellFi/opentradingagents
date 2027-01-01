@@ -189,6 +189,14 @@ def candles(symbol: str, timeframe: str, bars: int) -> List[dict]:
     return merged[-bars:]
 
 
+def stored(symbol: str, timeframe: str, bars: int) -> List[dict]:
+    """The closed candles the dashboard keeps on disk, for a side process that must not use the key: no request."""
+    rows = _read_cache(_cache_path(symbol, timeframe))
+    if not rows:
+        raise ValueError(f"no stored {timeframe} candles of {symbol} yet, and this process does not use your key")
+    return rows[-bars:]
+
+
 # ------------------------------------------------------------------ disk cache (closed candles)
 
 def _cache_path(symbol: str, timeframe: str):

@@ -61,9 +61,9 @@ export function versionLine(strategy, symbol, mode){
 const val = v => typeof v === "string" ? v : JSON.stringify(v);
 export function diffHTML(res){
   const v = res.version || {}, c = res.changes;
-  const kv = [["Runs", `${v.short || "n/a"}${v.locked_at ? " · locked " + day(v.locked_at) : ""}`],
+  const kv = [["Runs", `${v.short || "n/a"}${v.locked_at ? ", locked " + day(v.locked_at) : ""}`],
               ["Tested", tested(v.tested)],
-              v.edited ? ["Files now", `${v.current_short}${changed(v) ? " · " + changed(v) : ""}`] : null,
+              v.edited ? ["Files now", `${v.current_short}${changed(v) ? ", " + changed(v) : ""}`] : null,
               v.edited ? ["Edit tested", tested(v.edited_tested)] : null,
               v.problem ? ["Problem", `${v.problem}: opens no new trades`] : null,
               v.origin === "upgrade" ? ["Note", "locked at the upgrade, not known if this is what was tested"] : null]

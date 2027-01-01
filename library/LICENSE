@@ -20,3 +20,7 @@ opentradingagents is free and open source with no paid tier. Every item links ba
 page on luxalgo.com. Anything here is removed on request: open an issue.
 
 Snapshot taken 2026-12-10 from https://www.luxalgo.com/library/.
+
+Two parts of this directory are this project's own work, under the repository's Apache License 2.0: blocks/ (reasons, exits and
+market states, in our own words with links to their sources) and facts.json (which entries can be built from candles, and with
+what). facts.json names LuxAlgo's entries; it holds none of their text or code.
