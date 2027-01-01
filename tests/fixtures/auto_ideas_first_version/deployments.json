@@ -1,0 +1,21 @@
+[
+  {
+    "account": null,
+    "fingerprint": "398eed7d141b60a3",
+    "lock_origin": "start",
+    "locked_at": 1798652801,
+    "mode": "paper",
+    "since": 1798652801,
+    "strategy": "turn-up",
+    "symbol": "BTCUSDT",
+    "venue": null,
+    "versions": [
+      {
+        "fingerprint": "398eed7d141b60a3",
+        "from": 1798652801,
+        "origin": "start",
+        "until": null
+      }
+    ]
+  }
+]

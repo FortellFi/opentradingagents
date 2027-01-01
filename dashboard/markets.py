@@ -34,7 +34,7 @@ MARGINED = ("perp", "future")
 # are the ones bundled under dashboard/universes).
 
 #: Friendly commodity names (not a company), same set providers/yahoo.py maps to =F tickers.
-_COMMODITY_ALIASES = {"GOLD", "XAU", "SILVER", "XAG", "OIL", "WTI", "CRUDE", "BRENT",
+_COMMODITY_ALIASES = {"GOLD", "XAU", "SILVER", "XAG", "OIL", "WTI", "CRUDE", "WTIOIL", "BRENT", "BRENTOIL",
                       "NATGAS", "GAS", "COPPER"}
 #: ISO currency codes that form an FX pair.
 _FX_CODES = {"USD", "EUR", "JPY", "GBP", "AUD", "NZD", "CAD", "CHF", "CNY", "HKD",
