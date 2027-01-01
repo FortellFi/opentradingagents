@@ -8,6 +8,7 @@ import types
 
 import dashboard
 from dashboard import auto_draft
+from dashboard.goals import from_the_start
 
 DAY = 86_400
 NAMES = ("goals", "idea_judge", "idea_brief", "idea_park", "blocks", "idea_pick", "idea_memory", "idea_trial")
@@ -80,7 +81,7 @@ class Parts:
         market = {"kind": "crypto", "long_source": "testsrc", "history_days": 900, "timeframes": ["4h", "1d"], "short": True,
                   "min_order_usd": 10.0, "cost_pct": 0.11}
         return {
-            "goals": {"for_account": lambda connection=None: {**p.goal, **({"connection": connection} if connection else {})},
+            "goals": {"from_the_start": from_the_start, "for_account": lambda connection=None: {**p.goal, **({"connection": connection} if connection else {})},
                       "set_target": lambda connection, usd, source: p.goal.update(connection=connection, make_usd=usd) or dict(p.goal),
                       "read": lambda: {"kind": "trade", "text": "", "targets": {}}},
             "idea_judge": {"sealed_from": lambda now=None: (int((now or time.time()) // DAY) - 183) * DAY * 1000, "test": test, "from_run": from_run,

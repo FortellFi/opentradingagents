@@ -40,6 +40,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `/blocks`, `GET` and `POST /api/goal`, `POST /api/auto-ideas/lesson` (the last two never over the remote link); 48
   more indicator functions; `library/blocks/` and `library/facts.json`, this project's own words. It is still off until
   you turn it on, settings from before keep working, and nothing here switches trading on.
+- Auto ideas judges a new idea on the whole account (`goals.from_the_start`): all of its loss limit and all of its goal,
+  as on the first day, not what is left today. Near the limit every idea used to be turned away for that reason alone,
+  though it needs weeks on paper first. The pages still show what is left, and a real order is still held to it.
 - **Auto ideas**, off by default (`auto_ideas.py`, `opentradingagents auto-ideas`, `GET /api/auto-ideas`, `/list`
   and `/how`, `POST /api/auto-ideas/on`, `/pause`, `/run` and `/settings`, the `auto_ideas` event). While the
   dashboard is open, every 2, 4, 8 or 24 hours, your own agent program writes one new idea, the app locks the
