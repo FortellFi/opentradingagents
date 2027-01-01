@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - not on this platform
     fcntl = None  # type: ignore
 
 from . import (accounts, adapters, book_check, certs, entry_retry, events, exits, kept, late_signal, liquidation, logchain, markets,
-               orderbook, pauses, risk, secrets, signals, size_steps, state, switchoff, weights)
+               orderbook, pauses, risk, secrets, signals, size_rule, size_steps, state, switchoff, weights)
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -1296,7 +1296,7 @@ class Trader:
 
     #: The user's settings that change the risk of one new entry, in the order they apply
     #: (size_steps.py). Each is given the risk the one before it left.
-    SIZE_STEPS = ("_strategy_weight",)
+    SIZE_STEPS = ("_strategy_weight", "_size_while_losing")
 
     def _size(self, sig: Dict, settings: Dict, strategy_risk: Dict, ad=None) -> Dict:
         # ``ad`` lets a caller (a practice run) size through a read-only wrapper over the real
@@ -1431,15 +1431,19 @@ class Trader:
     def _strategy_weight(self, risk_usd: float, sig: Dict, settings: Dict, ad, most_usd: float) -> Optional[Dict]:
         """The strategy-weight step for one new entry (weights.py). None while it is off, with only
         the setting read, and None at 100%. The account is read only for a weight above 100%."""
-        conn = settings["connection"]
-        try:
-            row = weights.for_entry(sig["strategy"], sig["symbol"], conn, sig.get("fingerprint"),
-                                    positions=self.positions().values())
-        except Exception as e:  # noqa: BLE001 - a weight nobody can state places nothing
-            raise ValueError(f"the strategy weight could not be worked out ({type(e).__name__}), so nothing is placed")
+        row = self._weight_row(sig, settings)
         if row is None:
             return None
-        return weights.apply(row, risk_usd, self._room_now(conn, ad, most_usd)[2] if row["weight"] > 1 else {})
+        return weights.apply(row, risk_usd,
+                             self._room_now(settings["connection"], ad, most_usd)[2] if row["weight"] > 1 else {})
+
+    def _weight_row(self, sig: Dict, settings: Dict) -> Optional[Dict]:
+        """This strategy's weight for one new entry, None while weights are off."""
+        try:
+            return weights.for_entry(sig["strategy"], sig["symbol"], settings["connection"], sig.get("fingerprint"),
+                                     positions=self.positions().values())
+        except Exception as e:  # noqa: BLE001 - a weight nobody can state places nothing
+            raise ValueError(f"the strategy weight could not be worked out ({type(e).__name__}), so nothing is placed")
 
     def _keep_weights(self) -> None:
         """Before a real entry: store and journal the weight moves since the last one. It never stops
@@ -1454,6 +1458,20 @@ class Trader:
                      symbol=sig["symbol"], reasons=problems, **kept_with)
         self.publish("trade", e)
         return e
+
+    def _size_while_losing(self, risk_usd: float, sig: Dict, settings: Dict, ad, most_usd: float) -> Optional[Dict]:
+        """The size-while-losing step for one new entry (size_rule.py). None, with nothing read,
+        while it is off, and None below its first mark. Bigger never lifts a trade over its strategy
+        weight: with weights on it raises only a strategy the user let go above 100%."""
+        rule = size_rule.load()["rule"]
+        if rule["mode"] == size_rule.OFF:
+            return None
+        lim, ctx, caps = self._room_now(settings["connection"], ad, most_usd)
+        if rule["mode"] == "bigger":
+            row = self._weight_row(sig, settings)
+            if row is not None and row["weight"] <= 1:
+                caps = {**caps, size_rule.WEIGHT_HOLDS: risk_usd}
+        return size_rule.apply(rule, risk_usd, size_rule.measure(lim, ctx), caps)
 
     def _ask(self, sig, settings, order, strategy_risk=None, because: Optional[str] = None) -> Dict:
         # one waiting request per strategy, market and connection: a newer signal replaces the

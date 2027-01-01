@@ -338,6 +338,7 @@ ROUTES = {
     "/api/book-check": "looser", "/api/book-record": None,
 
     "/api/event-pause": "looser", "/api/event-calendar/refresh": None,
+    "/api/size-rule": "looser",
     "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
     "/api/auto-ideas/read": "page",
     # Auto ideas goes no further than paper. Paper by itself and a looser bar are refused inside (403)

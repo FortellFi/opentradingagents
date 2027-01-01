@@ -18,6 +18,7 @@ function whySpan(parts, detail, plain){
 export const faultWords = raw => friendlyError(raw).replace(/, (will retry|waiting)$/, "");
 import {alertOnce} from "./alerts.js";
 import {paintAway} from "./away.js";
+import {paintSizeRule} from "./sizerule.js";
 import {TOKEN, deactivate, getJSON, post} from "./app.js";
 import {L} from "./library.js";
 import {connect, loadState} from "./live.js";
@@ -596,6 +597,7 @@ export function journalHTML(e, timeOnly){
     case "kill_switch": t = e.on === false ? "Kill switch turned off. Trading resumed." : "Kill switch turned on. All trading stopped."; break;
     case "stop_entries": t = e.on === false ? "New trades allowed again" : `New trades stopped${e.until ? ` until ${fmtClock(tsMs(e.until))}` : ""}. Open positions keep running`; break;
     case "event_pause_set": t = `No new trades around big news: ${esc(e.says || "changed")}`; break;
+    case "size_rule_set": t = `Trade size while losing: ${esc(e.says || "changed")}`; break;
     case "foreign_positions": t = `<span class="down">Positions opened elsewhere</span> on ${esc(e.connection || "")}: ${(Array.isArray(e.positions) ? e.positions : []).map(f => `${esc(f.symbol || "")} ${esc(f.side || "")}`).join(", ")}`; break;
     case "switched_off": t = `<span class="down">Switched off by your rule</span>: ${esc(e.strategy || "")} on ${sym}${on}`; break;
     case "switch_off_rule": t = `Switch-off rule ${e.cleared ? "cleared" : "set"} for ${esc(e.strategy || "")} on ${sym}${on}`; break;
@@ -1603,7 +1605,7 @@ export function connectionsHTML(cs, tr){
 }
 /* The user's own size settings under "Your limits": one slot each, in the order they apply to a new
    trade (Trader.SIZE_STEPS). Each module fills its slot and keeps its unsaved choice between polls. */
-const limitSlots = () => [["tr-weights", paintWeights]];
+const limitSlots = () => [["tr-weights", paintWeights], ["tr-sizerule", paintSizeRule]];
 function paintLimitSlots(){
   const el = $("#tr-own-size"); if (!el) return;
   setHTML(el, limitSlots().map(([id]) => `<div id="${id}"></div>`).join(""));

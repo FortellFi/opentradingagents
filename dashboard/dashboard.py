@@ -34,7 +34,7 @@ from . import (accounts, adapters, after_entry, agent_models, alerts, backtest, 
                effective_bets as effbets, events,
                exits, floor_odds, late_entry, leadtime, lessons, library, live_accounts, live_check, logchain,
                losing_streak, news_sources, newsgate, odds, orderbook, paper, paper_account, paper_group,
-               review, risk, sceptic, sessions, signals, sources,
+               review, risk, sceptic, sessions, signals, size_rule, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import auto_ideas, busy, first_run, ideas, kept, late_signal, locked_code, market_alerts, plain_words, secrets, weights
@@ -954,6 +954,7 @@ class Live:
         # Floor-hit odds are computed off the page, in a background thread, and read from here.
         # ``None`` means "not computed yet"; the page shows nothing rather than waiting.
         self._floor_odds: Optional[Dict] = None
+        self._floors_read: Dict = {}   # the last ``Trader.floors()`` of the slow loop
         # Paper progress for the next step, worked out on its own thread (``_paper_progress``).
         self._paper_prog_lock = threading.Lock()
         self._paper_prog: Dict = {"rows": None, "at": 0.0, "busy": False}
@@ -1448,7 +1449,7 @@ class Live:
                     # read once, used by both when it is long enough: what the page adds makes no
                     # venue call of its own
                     pool = floor_odds.collect_r_multiples(self.cfg, self.trader)
-                    room = self.trader.floors()
+                    room = self._floors_read = self.trader.floors()   # /api/size-rule reads it too
                     self._floor_odds = {"at": int(time.time()),
                                         **floor_odds.reports(self.cfg, self.trader, pool=pool, floors=room),
                                         "odds": odds.reports(self.cfg, room, odds.collect(self.cfg, self.trader, pool),
@@ -2666,6 +2667,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(e)})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
+        elif u.path == "/api/size-rule":
+            # what happens to the size while losing, and where each account stands (from the slow
+            # floor read, so a poll of this asks no venue)
+            self._json(200, {"size_while_losing": size_rule.status(),
+                             "now": size_rule.now_for(self.live._floors_read)})
         elif u.path in ("/api/ideas", "/api/ideas/next"):
             # Which kinds of ideas pass, from the runs, deployments, journal and lessons on file. Read
             # only; paper results are not read here (they need prices). next: a suggestion, seedable.
@@ -3237,6 +3243,15 @@ class _Handler(BaseHTTPRequestHandler):
                 if act == "remove":
                     return self._json(200, lessons.remove(body.get("id"), added_by=me))
                 raise ValueError("unknown lessons action")
+            elif u.path == "/api/size-rule":
+                # Risking less while losing may be asked by anyone with the token; anything that risks more
+                # at any loss level is the user's own step, and bigger needs confirm_bigger on top.
+                rule = size_rule.validate({"mode": body.get("mode"), "steps": body.get("steps")})
+                if self._not_the_page(size_rule.needs_page(rule)):
+                    return
+                return self._json(200, {"ok": True, "size_while_losing": size_rule.set_rule(
+                    rule, source=who["source"], page=self._from_page(),
+                    confirm_bigger=body.get("confirm_bigger") is True)})
             # The remote link's ceiling and passphrase. Raising, unlocking and the passphrase need
             # a browser and the passphrase; lowering and ending sessions need neither. Clearing a
             # forgotten passphrase needs a browser on this computer, and lowers the link to read.

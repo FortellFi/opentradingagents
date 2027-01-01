@@ -211,6 +211,7 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/chat/clear": "never",
     "/api/chat/perm": "never",
     "/api/chat/decide": "never",
+    "/api/size-rule": "never",    # the size of a new trade: set on this computer's own page
     "/api/weights": "never",      # the size of a new trade: set on this computer's own page
 }
 
@@ -267,6 +268,7 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/late-entry": "view",     # the last check of a late entry, from local files
     "/api/whatif": "view",         # a report: how refused signals would have ended, from local files
     "/api/test-plan": "view",      # the setting, local files only
+    "/api/size-rule": "view",     # the setting, and each account's last read loss: no venue call
     "/api/weights": "view",       # the setting and each strategy's weight, local files only
     "/api/streak": "view",         # a report: how long a losing streak is normal
     "/api/news-checks": "view",

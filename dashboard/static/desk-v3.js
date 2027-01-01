@@ -2199,7 +2199,7 @@ function detOf(e){
    one comes, still shows as a warning. tests/test_event_lists.py fails on an engine event that is
    neither drawn below nor listed here. */
 const ACTIVITY_NOT_DRAWN = new Set(["approval_requested", "approvals_cancelled", "book_check_set", "book_record_set", "connection_added", "connection_removed",
-  "event_pause_set", "foreign_positions", "journal_unreadable", "kill_switch", "limits_set", "stop_moved", "switch_off_rule", "trade_settings", "weight_moved", "weights_set"]);
+  "event_pause_set", "foreign_positions", "journal_unreadable", "kill_switch", "limits_set", "size_rule_set", "stop_moved", "switch_off_rule", "trade_settings", "weight_moved", "weights_set"]);
 const ACCOUNT_WORDS = {account_seen: "account", account_ended: "account ended", account_changed: "new account",
                        account_started: "account started", account_reopened: "account not ended", account_balance_rose: "balance rose", account_kept: "account"};
 /* An account event as one short line. The server's full sentence is never dropped: it opens in the
@@ -3164,7 +3164,7 @@ export function claudeType(e){
   if (e.event === "backtest") return "backtest";
   if (e.event === "deployment"){ const k = e.event_kind || e.kind; return k === "stopped" ? "stopped" : k === "live" ? "live" : "paper"; }
   if (e.event === "trade_settings") return "trade settings";
-  if (e.event === "limits_set" || e.event === "event_pause_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
+  if (e.event === "limits_set" || e.event === "event_pause_set" || e.event === "size_rule_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
   if (e.event === "kill_switch") return "kill";
   if (e.event === "stop_entries") return "entries";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";

@@ -300,6 +300,8 @@ export function claudeLine(e){
   }
   if (e.event === "event_pause_set")
     return caIcon("accent") + `${caKw("No new trades around big news", "accent")}: ${esc(e.says || "changed")}`;
+  if (e.event === "size_rule_set")
+    return caIcon("accent") + `${caKw("Trade size while losing", "accent")}: ${esc(e.says || "changed")}`;
   if (e.event === "switch_off_rule")
     return caIcon("accent") + (e.cleared ? `${caKw("Cleared", "mut")} the switch-off rule for${sym}` : `Set a ${caKw("switch-off rule", "accent")} for${sym}`) + strat;
   if (e.event === "lesson_added" || e.event === "lesson_edited" || e.event === "lesson_removed"){

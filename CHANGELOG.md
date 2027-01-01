@@ -226,6 +226,16 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   computer can write as you, change a setting or answer a box. Over the remote link the chat is not
   there at any level: it cannot be read, written in or answered.
   The panel shows the logo and the name of the agent that listens (`dashboard/static/agentmarks.js`).
+- **Trade size while losing**, off by default (Connections, Your limits; `opentradingagents size-rule`;
+  `GET` and `POST /api/size-rule`). `smaller` risks less per trade once part of the total loss limit is
+  used: from 50% of it, half the usual risk, or up to 3 steps of your own, and the usual size again
+  when the loss is under the first mark. `bigger` does the opposite, warns, needs a confirm and stops
+  at every hard limit. It counts for new entries only, in auto, ask and the practice run, and the
+  approval card, the position and the journal say why a size changed. The account is read at each
+  entry; a loss that cannot be read means the smallest size, never the bigger one. A size under the
+  venue's minimum is refused, never rounded up. With strategy weights on, the weight applies first and
+  this on what it left; `bigger` never lifts a trade over its weight. Your agent may make it stricter;
+  anything that risks more is your step on the page. Off adds nothing to an order and reads nothing.
 - Stocks that trade around the clock (`sessions.py`, `docs/stock-hours.md`). A price source may state
   the hours of the real market behind a symbol (`calendar(symbol)`: Phoenix, Fortell and trade.xyz do;
   US holidays and early closes from 2025 to 2029). (1) The optional input `market_open` and
