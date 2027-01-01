@@ -766,13 +766,13 @@ $CLI live-check <name> --symbol BTCUSDT --connection demo-exchange
 $CLI live-check                              # a short summary over every pair with live trades
 ```
 
-It replays the same backtest over the same dates, costs and exits and lines the trades up:
+It replays the same backtest over the same dates, fee, slippage and exits and lines the trades up:
 matched, extra live trades, misses (each with its recorded reason or "no record of why"),
 trades live took a candle or two late, trades the backtest still holds, positions still open
 live, and trades before the live window or while trading was off. Read the `says` line to the
 user and always quote the sample size: with fewer than ten trades it says so itself, and the R
 gap only means something when its 95% interval is clear of zero ("beyond what luck explains").
-Both sides pay the same fees. Older closes do not record whether all fees are in their result; the
+Both sides pay the same fees; the replay charges no funding. Older closes do not record whether all fees are in their result; the
 `says` line counts them and gives the gap if they are missing, so pass that doubt on.
 Compare in R, never money (live sizing differs). If the replay prices are not the venue's own,
 the entry gap is a cross-venue difference and is not judged. If the measured slippage is clearly
@@ -880,7 +880,13 @@ Fees and slippage follow the venue the strategy trades on, never the price sourc
 is set to trade on, else `execution.venue`, else the only connected venue. `--venue <name>`
 tests another one, and `--fee-bps` / `--slippage-bps` replace the numbers (0 runs free). The
 result's `costs` says what was charged and why. When `costs.assumed` is true no venue was known:
-say so, and ask where the user plans to trade before calling the result good.
+say so, and ask where the user plans to trade before calling the result good. A perpetual also pays
+funding: a backtest charges the venue's settled history, else a named stand-in, else a stated typical
+rate (`costs.funding.assumed` is then true, and a warning says it: pass it on). `costs.charged_usd` is
+what each cost took in dollars; quote it when costs decide the result.
+`--funding-bps 0` runs without funding. From 30 real entries on a venue the slippage is the mean of the
+user's own fills there. A paper record started before funding was charged keeps its old costs, and it
+and a run saved before say "made without funding": never compare those with a newer number.
 On a stock that trades 24/7, `costs.open_stop` is the extra loss of stops hit as the US market opens
 (up to 0.25 R each; `--open-stop-cost off` leaves it out). A run without it is not comparable with one that has it.
 Never present them as a promise.

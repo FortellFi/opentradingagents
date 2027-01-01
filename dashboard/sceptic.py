@@ -379,9 +379,12 @@ def quarters(trades: List[Dict], start: float, from_ts: Optional[int] = None,
 
 
 def _charged(run: Dict, trades: List[Dict]) -> Optional[Tuple[float, float]]:
-    """What the run paid in fees and in slippage, in dollars, worked out from its trades. None when a
-    trade does not record its size and prices."""
+    """What the run paid in fees and in slippage, in dollars: as it recorded them (``charged_usd``, the
+    slippage of its stops included), else worked out from its trades. None when neither is on record."""
     c = run.get("costs") or {}
+    took = c.get("charged_usd") or {}
+    if _num(took.get("fee")) and _num(took.get("slippage")):
+        return took["fee"], took["slippage"]
     if not trades or not all(_num(t.get(k)) for t in trades for k in ("entry", "exit", "qty")):
         return None
     if not (_num(c.get("fee_bps")) and _num(c.get("slippage_bps"))):
@@ -684,8 +687,10 @@ def rerun_facts(run: Dict, rerun: Callable[[Dict, float], Dict], rules: Dict,
 
 def rerun_setup(s: Any, run: Dict, cfg: Dict, symbol: Optional[str] = None) -> Tuple[Optional[Dict], str]:
     """What a rerun of ``run`` needs: its market (``symbol``: one of a run over several), source, candles and the arguments it gave to
-    ``backtest.run``; or None and why not. Loads candles the way a backtest does (a cache first), so it may read the source once."""
-    from . import data, events, exits as exits_mod, sessions
+    ``backtest.run``; or None and why not. Loads candles the way a backtest does (a cache first), so it may read the source once.
+    It is charged what the run was: the same slippage of a stop, funding from the same place, and the same loss of a stop at the US
+    open. A run from before a cost existed is not charged it."""
+    from . import data, events, exits as exits_mod, funding as funding_mod, sessions
     if getattr(s, "is_universe", False):
         return None, "a strategy that ranks markets is not rerun here"
     if getattr(s, "inputs", None):
@@ -710,13 +715,19 @@ def rerun_setup(s: Any, run: Dict, cfg: Dict, symbol: Optional[str] = None) -> T
     if len(candles) < (data.MIN_BARS if several else bars * 0.95):     # each market of a list has its own first day
         return None, "the prices at hand no longer cover the run's dates; run the backtest again"
     c = run.get("costs") or {}
-    fee, slip, funding = (float(c.get(k) or 0) for k in ("fee_bps", "slippage_bps", "funding_bps"))
-    rules = run.get("exits") if isinstance(run.get("exits"), dict) else exits_mod.effective(s, cfg)
+    fee, slip, flat = (float(c.get(k) or 0) for k in ("fee_bps", "slippage_bps", "funding_bps"))
+    stop_slip = float(c["stop_slippage_bps"]) if _num(c.get("stop_slippage_bps")) else None
+    paid = None
+    if isinstance(c.get("funding"), dict) and c["funding"].get("model") in ("history", "proxy", "assumed"):
+        paid = funding_mod.events_for(funding_mod.plan(c.get("venue"), source, None, sym), sym,
+                                      candles[0]["ts"], candles[-1]["ts"] + data.timeframe_ms(s.timeframe))["events"]
     # a stop at the US open costs what it cost in the run itself: none in a run from before that cost
-    ran = (c.get("open_stop") or {}).get("extra_r")
+    at_open = c["open_stop"].get("extra_r") if isinstance(c.get("open_stop"), dict) else None
+    rules = run.get("exits") if isinstance(run.get("exits"), dict) else exits_mod.effective(s, cfg)
     return {"symbol": sym, "source": source, "candles": candles,
-            "engine": {"params": run.get("params") or {}, "fee_bps": fee, "slippage_bps": slip, "funding_bps": funding, "exits": rules,
-                       "open_stop": sessions.open_stop(cfg, source, sym, s.timeframe, typed=ran) if ran is not None else None,
+            "engine": {"params": run.get("params") or {}, "fee_bps": fee, "slippage_bps": slip, "stop_slippage_bps": stop_slip,
+                       "funding_bps": flat, "funding_events": paid, "exits": rules,
+                       "open_stop": sessions.open_stop(cfg, source, sym, s.timeframe, typed=at_open) if _num(at_open) else None,
                        "entry_gate": events.gate_for(s, sym) if run.get("event_pause") else None}}, ""
 
 
@@ -729,8 +740,11 @@ def make_rerun(s: Any, run: Dict, cfg: Dict) -> Tuple[Optional[Callable[[Dict, f
     engine = got["engine"]
 
     def rerun(params: Dict, factor: float) -> Dict:
+        stop_slip = engine["stop_slippage_bps"]
         return backtest.run(s, got["candles"], **{**engine, "params": params, "fee_bps": engine["fee_bps"] * factor,
-                                                  "slippage_bps": engine["slippage_bps"] * factor}, trials=1, wf_blocks=0)["all"]
+                                                  "slippage_bps": engine["slippage_bps"] * factor,
+                                                  "stop_slippage_bps": None if stop_slip is None else stop_slip * factor},
+                            trials=1, wf_blocks=0)["all"]
     rerun.late = lambda seconds: late_entry.check(s, {got["symbol"]: got}, cfg, got["source"], max_seconds=seconds)
     return rerun, ""
 

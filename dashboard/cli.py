@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import (__version__, accounts, after_entry, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, busy, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
-               fewtrades, fingerprint, first_run, floor_odds, ideas, inputs as inputs_mod, kept, late_entry, late_signal, leadtime, lessons, library, liquidation,
+               fewtrades, fingerprint, first_run, floor_odds, funding as funding_mod, ideas, inputs as inputs_mod, kept, late_entry, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, market_alerts, markets, nearby, news_sources, newsgate, odds, paper, paper_account, paper_group, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
                trader, universes, variants, versions, weights, whatif)
@@ -194,9 +194,27 @@ def _exits(args, s: spec.Strategy, cfg: dict) -> dict:
 
 
 def _costs(args, cfg: dict, s: spec.Strategy, symbol: Optional[str] = None) -> dict:
-    """The costs this backtest charges and where they came from (see costs.py)."""
+    """The costs this backtest charges and where they came from (see costs.py): the venue's fee,
+    the user's measured slippage once there are enough fills (else the venue's), and funding
+    from the venue's settled history unless --funding-bps is typed."""
     return costs_mod.charge(cfg, s.name, symbol, venue=args.venue, fee_bps=args.fee_bps,
-                            slippage_bps=args.slippage_bps)
+                            slippage_bps=args.slippage_bps, measured=True,
+                            stop_slippage_bps=args.stop_slippage_bps, funding_bps=args.funding_bps,
+                            source=_source(args, s, cfg))
+
+
+def _funding_for(charged: dict, symbol: str, candles: List[dict], timeframe: str) -> dict:
+    """The settlements one market pays over ``candles`` (see funding.py)."""
+    p = funding_mod.for_market(charged["funding"], symbol)
+    return funding_mod.events_for(p, symbol, candles[0]["ts"], candles[-1]["ts"] + data.timeframe_ms(timeframe))
+
+
+def _cost_block(res: dict, charged: dict, infos: List[dict]) -> None:
+    """The costs of a run as they are printed, saved and shared: the rates and where each came from,
+    how funding was charged, and what each cost took. Only allowed fields pass (costs.public)."""
+    res["costs"] = costs_mod.public({
+        **res["costs"], **charged, "model": backtest.COSTS_MODEL, "charged_usd": res["cost_usd"],
+        "funding": funding_mod.summary(funding_mod.together(infos), res["cost_usd"])})
 
 
 def _open_stop_arg(text: str) -> float:
@@ -255,12 +273,10 @@ def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_f
     function writes the plan and reads a run, so the two never name a setting differently.
     ``costs_for`` gives the costs of one market list."""
     def cost(m):
-        c = costs_for(m)
         # a strategy that ranks markets trades to weights and has no stop, so it never pays this one
         stops = [] if s.is_universe else [r["extra_r"] for r in (
             _open_stop_for(args, cfg, source, x, s.timeframe) for x in m) if r]
-        return {"venue": c["venue"], "fee_bps": c["fee_bps"], "slippage_bps": c["slippage_bps"],
-                "funding_bps": args.funding_bps, **({"open_stop_r": max(stops)} if stops else {})}
+        return {**testplan.cost_terms(costs_for(m)), **({"open_stop_r": max(stops)} if stops else {})}
     # the event pause in force on each market; a pooled or ranked run does not apply it
     rec = {testplan.market_word(m): events.rule_record(events.gate_for(s, m[0])) for m in markets if len(m) == 1}
     held = {k: v for k, v in rec.items() if v}
@@ -274,7 +290,7 @@ def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_f
 
 #: The backtest flags a test plan locks. ``--plan`` runs with the plan's own.
 PLAN_FLAGS = ("symbol", "symbols", "universe", "all_markets", "bars", "data", "venue", "fee_bps", "slippage_bps",
-              "funding_bps", "open_stop_cost", "time_limit", "trail", "holdout", "oos_gap", "until")
+              "funding_bps", "stop_slippage_bps", "open_stop_cost", "time_limit", "trail", "holdout", "oos_gap", "until")
 
 
 def _typed(args, name: str) -> bool:
@@ -295,7 +311,8 @@ def _use_plan(args, s) -> None:
     plan = mine[-1]
     if plan["problem"]:
         raise ValueError(f"plan {plan['id']} cannot be run: {plan['problem']}. Lock a new one with --change")
-    flags = {"open_stop_cost": None, "until": None, **plan["flags"]}   # a plan from before those two names none
+    # a plan from before these costs, or from before --until, names none
+    flags = {"open_stop_cost": None, "stop_slippage_bps": None, "until": None, **plan["flags"]}
     planned = flags.pop("symbol") or []
     other = [k for k, v in flags.items() if _typed(args, k) and getattr(args, k) != v]
     if args.symbol and args.symbol.upper() not in planned:
@@ -528,15 +545,18 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
     ti = _trial_inputs(args, s, fp, sorted(candles), pooled_symbols=list(candles))
     ti["now"] = _plan_now(args, s, cfg, source, [sorted(candles)], lambda m: charged)
     _plan_or_refuse(args, s, ti)
+    funds = {sym: _funding_for(charged, sym, candles[sym], s.timeframe) for sym in candles}
+    paid = {"funding_bps": args.funding_bps or 0.0, "stop_slippage_bps": charged["stop_slippage_bps"],
+            "funding_by_symbol": {k: v["events"] for k, v in funds.items() if v["events"] is not None}}
     open_stops = {k: r for k in candles for r in [_open_stop_for(args, cfg, source, k, s.timeframe)] if r}
     res = pooled.run_pooled(
         s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
-        slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg), funding_bps=args.funding_bps,
+        slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg), **paid,
         trials=ti["trials"], trial_variance=ti["trial_variance"], oos_gap_bars=args.oos_gap,
         wf_blocks=0 if args.no_walk_forward else args.wf_blocks, wf_min_gap_bars=args.wf_min_gap,
         max_open_positions=cfg["limits"].get("max_open_positions"),
         universe=ulist["name"] if ulist else None, skipped=skipped, open_stop_by_symbol=open_stops)
-    res["costs"].update(charged)
+    _cost_block(res, charged, list(funds.values()))
     pooled_says = res.pop("says")
     _event_not_applied(res, s, list(candles), pooled_says)
     inputs_mod.into_result(res, inputs_mod.summary(pooled_inputs))
@@ -557,7 +577,7 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
             r = pooled.run_pooled(
                 s, candles, params=p, fee_bps=charged["fee_bps"],
                 slippage_bps=charged["slippage_bps"], exits=exits_used,
-                funding_bps=args.funding_bps, trials=1, wf_blocks=0,
+                trials=1, wf_blocks=0, **paid,
                 max_open_positions=cfg["limits"].get("max_open_positions"),
                 universe=ulist["name"] if ulist else None, open_stop_by_symbol=open_stops)
             return r["all"]
@@ -615,8 +635,11 @@ def cmd_backtest(args) -> None:
     if s.is_universe:
         candles = (_history(args, source, symbols, s.timeframe)[0] if getattr(args, "until", None) else
                    {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols})
+        funds = {sym: _funding_for(charged, sym, candles[sym], s.timeframe) for sym in candles}
+        paid = {"funding_bps": args.funding_bps or 0.0,
+                "funding_by_symbol": {k: v["events"] for k, v in funds.items() if v["events"] is not None} or None}
         res = backtest.run_universe(s, candles, params=_params(args.param), fee_bps=charged["fee_bps"],
-                                    slippage_bps=charged["slippage_bps"], funding_bps=args.funding_bps,
+                                    slippage_bps=charged["slippage_bps"], **paid,
                                     trials=ti["trials"], trial_variance=ti["trial_variance"])
         # A dynamic universe names an index; nothing resolves one to its members yet, so a
         # run over a handful of symbols must not read as a run over the whole index.
@@ -626,10 +649,13 @@ def cmd_backtest(args) -> None:
         inputs_mod.require(s, source)
         candles = _history(args, source, [symbol], s.timeframe)[0][symbol]
         candles, used_inputs = inputs_mod.attach(s, source, symbol, candles)
+        funds = {symbol: _funding_for(charged, symbol, candles, s.timeframe)}
+        paid = {"funding_bps": args.funding_bps or 0.0, "funding_events": funds[symbol]["events"],
+                "stop_slippage_bps": charged["stop_slippage_bps"]}
         open_stop = _open_stop_for(args, cfg, source, symbol, s.timeframe)
         bt_kwargs = dict(params=_params(args.param), fee_bps=charged["fee_bps"],
                          slippage_bps=charged["slippage_bps"], exits=_exits(args, s, cfg),
-                         funding_bps=args.funding_bps,
+                         **paid,
                          holdout_fraction=(args.holdout or 0.0) / 100.0,
                          oos_gap_bars=args.oos_gap, open_stop=open_stop)
         # the event pause (events.py) when one applies to this strategy and market; None runs
@@ -645,7 +671,7 @@ def cmd_backtest(args) -> None:
             res["event_compare"] = _event_compare(s, symbol, candles, bt_kwargs, gate)
         res["symbol"] = symbol
         inputs_mod.into_result(res, used_inputs)
-    res["costs"].update(charged)
+    _cost_block(res, charged, list(funds.values()))
     random_entry_fn = None
     # Report-only: the random-entry baseline never touches the verdict or the pass rules.
     if getattr(args, "random_entry", None) and not s.is_universe:
@@ -653,7 +679,9 @@ def cmd_backtest(args) -> None:
             return random_entry.baseline(
                 res.get("trades") or [], candles, s.risk, s.timeframe,
                 fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
-                open_stop=open_stop, runs=args.random_entry, seed=args.random_entry_seed,
+                funding_bps=paid["funding_bps"], funding_events=paid["funding_events"],
+                stop_slippage_bps=paid["stop_slippage_bps"], open_stop=open_stop,
+                runs=args.random_entry, seed=args.random_entry_seed,
                 real_return_pct=res["all"].get("return_pct"),
                 real_profit_factor=res["all"].get("profit_factor"))
     nearby_fn = None
@@ -663,31 +691,24 @@ def cmd_backtest(args) -> None:
             def _run_nearby(p):
                 r = backtest.run_universe(
                     s, candles, params=p, fee_bps=charged["fee_bps"],
-                    slippage_bps=charged["slippage_bps"], funding_bps=args.funding_bps,
+                    slippage_bps=charged["slippage_bps"], **paid,
                     trials=1, trial_variance=None)
                 return r["all"]
         else:
             # Neighbours must reproduce exactly the run the verdict was passed on, changing only
-            # one parameter. Two things make the holdout run different from a plain run, and the
-            # neighbours copy both: it runs on the pre-holdout bars only (never the held-back
-            # tail), and -- because backtest._run_with_holdout does not forward funding_bps to
-            # that in-sample run (an existing bug we do not fix here) -- its metrics carry no
-            # funding. So under --holdout the neighbours run on candles[:cut] with funding 0, to
-            # stay the same test; without it they use the real candles and funding.
+            # one parameter: the same costs, and under --holdout the pre-holdout bars only (never
+            # the held-back tail), so candles[:cut].
             nb_candles = candles
-            nb_funding = args.funding_bps
             if args.holdout:
                 n = len(candles)
                 cut = n - int(n * (args.holdout / 100.0))
                 nb_candles = candles[:cut]
-                nb_funding = 0.0
 
             def _run_nearby(p):
                 r = backtest.run(
                     s, nb_candles, params=p, fee_bps=charged["fee_bps"],
                     slippage_bps=charged["slippage_bps"], exits=exits_used,
-                    funding_bps=nb_funding, trials=1, wf_blocks=0, entry_gate=gate,
-                    open_stop=open_stop)
+                    trials=1, wf_blocks=0, entry_gate=gate, open_stop=open_stop, **paid)
                 return r["all"]
 
         def nearby_fn(res):
@@ -863,6 +884,9 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
     if why_few_fn is not None:
         res["why_few"] = why_few_fn(res)
     res["says"].append(res["costs"]["says"])
+    res["says"].append(costs_mod.took_says(res["costs"]))
+    if res["costs"]["funding"]["assumed"]:
+        res.setdefault("warnings", []).append(res["costs"]["funding"]["says"])
     if res["costs"].get("open_stop"):
         res["says"].append(res["costs"]["open_stop"]["says"])
     if res["costs"]["assumed"]:
@@ -3008,9 +3032,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="fee per side in bps, in place of the venue's. 0 runs with no fee")
     sp.add_argument("--slippage-bps", type=float, default=None,
                     help="slippage per side in bps, in place of the venue's. 0 runs with none")
-    sp.add_argument("--funding-bps", type=float, default=0.0,
-                    help="perpetual funding in bps per 8 hours on position notional; positive means "
-                         "longs pay shorts. Pro-rated by the time held. Leave 0 for spot markets")
+    sp.add_argument("--stop-slippage-bps", type=float, default=None,
+                    help="slippage of a stop exit in bps, in place of your measured stop fills or the "
+                         "slippage of the other fills")
+    sp.add_argument("--funding-bps", type=float, default=None,
+                    help="a flat perpetual funding in bps per 8 hours, in place of the venue's settled "
+                         "history; positive means longs pay shorts, pro-rated by the time held. 0 runs "
+                         "with no funding. Left out: the venue's own history, else a named stand-in, else "
+                         "a stated typical rate")
     sp.add_argument("--open-stop-cost", type=_open_stop_arg, default=None, metavar="R",
                     help="for a stock that trades 24/7: the extra loss, in R, of a stop hit in the candle that "
                          "holds the US market's open, in place of execution.open_stop_extra_r in your config "
@@ -3165,7 +3194,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--all-markets", action="store_true", help="lock: as in backtest")
     sp.add_argument("--bars", type=int, default=3000, help="lock: as in backtest")
     sp.add_argument("--until", type=_until_arg, metavar="YYYY-MM-DD", help="lock: as in backtest")
-    for flag, default in (("--fee-bps", None), ("--slippage-bps", None), ("--funding-bps", 0.0), ("--holdout", None)):
+    for flag, default in (("--fee-bps", None), ("--slippage-bps", None), ("--stop-slippage-bps", None),
+                          ("--funding-bps", None), ("--holdout", None)):
         sp.add_argument(flag, type=float, default=default, help="lock: as in backtest")
     sp.add_argument("--open-stop-cost", type=_open_stop_arg, default=None, metavar="R", help="lock: as in backtest")
     sp.add_argument("--oos-gap", default="0", help="lock: as in backtest")

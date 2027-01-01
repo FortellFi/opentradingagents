@@ -159,6 +159,48 @@ def _get(symbol: str, params: Dict) -> List[dict]:
              "volume": float(c.get("volume") or 0.0)} for c in res]
 
 
+#: Settled funding history (docs.phoenix.trade, "Get funding rate history"): every hour's applied
+#: rate, in percent of USD notional, positive when longs pay. Phoenix settles hourly and each hour
+#: pays ``size x index price x F / 8`` (docs.phoenix.trade, "Funding"); the history already holds
+#: that hourly share, so a row is what one position paid at that hour. A range is at most a year
+#: and a page at most 10000 rows, so this asks for 300 days (7200 hours) a page.
+FUNDING_URL = API + "/v1/funding/"
+FUNDING_LIMIT = 10_000
+FUNDING_SPAN_MS = 300 * 86_400_000
+
+
+def _stamp_ms(v) -> int:
+    """A funding row's time: whole seconds as served (the docs say an ISO 8601 string, so that
+    is read too)."""
+    if isinstance(v, str) and not v.strip().lstrip("-").isdigit():
+        from datetime import datetime
+        return int(datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp() * 1000)
+    n = int(v)
+    return n * 1000 if n < 10 ** 11 else n
+
+
+def funding_rows(res) -> List[Tuple[int, float]]:
+    """A funding reply -> [(settled_ms, fraction of notional, longs pay)]. Split out so tests can
+    feed it."""
+    if not isinstance(res, dict) or not isinstance(res.get("rates"), list):
+        raise ValueError(f"Phoenix funding failed: {str((res or {}).get('error') or res)[:200]}")
+    return sorted((_stamp_ms(r["timestamp"]), float(r["fundingRatePercentage"]) / 100) for r in res["rates"])
+
+
+def funding_settled(symbol: str, start_ms: int, end_ms: int, timeout: float = 30.0) -> List[Tuple[int, float]]:
+    """Every hourly settlement of one Phoenix perp in ``[start_ms, end_ms]``, as paid, through the
+    same paced and rate-limited ``_fetch`` the candles use."""
+    out: Dict[int, float] = {}
+    cur = start_ms
+    while cur <= end_ms:
+        upto = min(end_ms, cur + FUNDING_SPAN_MS)
+        res = _fetch(FUNDING_URL + urllib.parse.quote(market(symbol)) + "/rates?" + urllib.parse.urlencode(
+            {"startTime": cur, "endTime": upto, "limit": FUNDING_LIMIT}))
+        out.update(funding_rows(res))
+        cur = upto + 1
+    return sorted(out.items())
+
+
 def candles(symbol: str, timeframe: str, bars: int) -> List[dict]:
     """The most recent ``bars`` candles. The forming one is dropped by ``data.load``'s
     closed-only filter.

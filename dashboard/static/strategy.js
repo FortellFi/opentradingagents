@@ -277,6 +277,7 @@ function planTerms(p){
     isNum(t.bars) ? `${t.bars.toLocaleString("en-US")} bars` : "",
     t.data_source ? `prices from ${String(t.data_source).split(":")[0]}` : "",
     isNum(c.fee_bps) ? `fee ${c.fee_bps} and slippage ${c.slippage_bps} bps` : "",
+    !("funding_bps" in c) ? "" : isNum(c.funding_bps) ? `funding ${c.funding_bps} bps per 8 h` : "the venue's own funding",
     t.holdout_pct ? `last ${t.holdout_pct}% held back` : "nothing held back",
     grid.length ? `trying ${grid.join("; ")}` : "the settings as they are"].filter(Boolean).join("; ");
 }

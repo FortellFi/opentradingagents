@@ -631,6 +631,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   close, so each reads as one whole sentence; the figures are on the row's details page. The Agents card
   grows with its content instead of scrolling inside a fixed height. A backtest run made only to look
   (`backtest --no-record`) now reads as a sentence, "Quick test &lt;strategy> &lt;pass or fail>, not saved".
+- **Backtests and new paper records charge every cost of the venue they stand for.** Funding is charged
+  at every settlement a position was held through: the venue's own settled history (Phoenix, Binance
+  USD-M, Hyperliquid and its dexes, and Phoenix for Fortell), else the Binance perpetual of the same coin
+  as a named stand-in, else a stated typical rate that is marked assumed. Slippage is the mean of your own
+  fills on the venue once there are 30 real entries, and stops get their own number from 30 stop fills
+  (`--stop-slippage-bps` replaces it). The result has what fee, slippage and funding each took in dollars
+  (`cost_usd`, `costs.charged_usd`), and on a stock that trades 24/7 what its stops at the US open took,
+  and the results page shows it. Those stops are left out of your measured stop slippage, so they are
+  charged once. Random entries, nearby settings and the sceptic check's reruns pay what the run paid, and
+  the tests of Auto ideas, the sealed part and the parked ideas included, charge the same costs.
+  **A new run of an old strategy can show
+  a different return.** Saved runs and paper records already running keep their numbers and are marked
+  "made without funding". `--funding-bps 0` runs without funding, as before. With `--holdout`, both parts
+  now pay `--funding-bps`; it was dropped before. A flat `--funding-bps` is paid for the time held, also
+  across a hole in the candles. A shared report leaves out your fill counts.
 - **A signal that is checked too long after its candle closed no longer opens a trade.** It opened before, at
   whatever the price was by then. Now that one entry is skipped, on Auto and on Ask me, and the journal says "this
   signal was checked N min after its candle closed, so it may be old". The limit is 5 minutes on candles of 1h and
