@@ -99,6 +99,9 @@ export function recentAlerts(){
       sub: [sg.strategy, c ? exName(c) : a.connection].filter(Boolean).join(", "), tone: "warn", id: idOf(sg.strategy, sym),
       kind: "approval", strategy: sg.strategy || "", symbol: sym, glyph: "risk", key: "Waiting", ktone: "k-risk"});
   }
+  const pc = S.data && S.data.trading && S.data.trading.position_check;
+  if (pc && pc.late) out.push({ts: (tsMs(pc.last_at) || now() - (pc.late_s || 0) * 1000) + 45000, title: "Position check late", sub: pc.says || "",
+    tone: "down", id: "", kind: "trade", strategy: "", symbol: "", glyph: "risk", key: "late", ktone: "k-risk"});
   for (const e of journal()){
     if (!ALERTED.has(e.event)) continue;
     const tone = e.event === "closed" && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down")

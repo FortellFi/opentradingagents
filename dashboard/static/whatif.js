@@ -3,12 +3,13 @@
 // the headline, the by-rule table, the signal list, a running-R curve against the real
 // account, and the honest "if you had taken every one" block. Every string put in HTML is
 // escaped. Top-level names are unique (wi*/WI) so the render test can inline this in one scope.
-import {esc, isNum, numHTML} from "./util.js";
+import {esc, isNum, numHTML, setHTML} from "./util.js";
 import {S, fmtUsd, fmtUsdS, info, render} from "./state.js";
 import {acctBar, acctScope} from "./accounts.js";
 import {getJSON, writeHash} from "./app.js";
 import {DV, gvBar} from "./desk-v3.js";
 import {D, loadPaper} from "./desk.js";
+import {PA, ensurePaperAccounts, paperAccountsSection} from "./paperaccounts.js";
 
 // module state: the last payload, the load flag, the active rule filter and the list filters.
 export const WI = {data: null, loading: false, err: null, rule: null, q: "",
@@ -520,7 +521,8 @@ export function whatifPage(data, state){
       + wiParked(data.parked_ideas)
       + wiFootnote(data);
   }
-  return `<div class="pagepad wi-page">${top}<div id="wi-root" class="wi" aria-label="What if">${inner}</div></div>`;
+  return `<div class="pagepad wi-page">${top}<div id="wi-root" class="wi" aria-label="What if">${inner}</div>${
+    typeof paperAccountsSection === "function" ? paperAccountsSection(PA.data) : ""}</div>`;
 }
 
 // fill the #v-whatif container: install the handlers once, load the report for the current scope
@@ -531,6 +533,7 @@ export function paintWhatif(){
   // them here too so the Real | Paper | What if switch offers Paper when a paper track exists.
   try { if (D && D.paper === null && typeof loadPaper === "function") loadPaper(); } catch (e){ /* desk not ready */ }
   ensureWhatif();
+  ensurePaperAccounts();
   const el = typeof document !== "undefined" ? document.getElementById("v-whatif") : null;
-  if (el) el.innerHTML = whatifPage(WI.data, WI);
+  if (el) setHTML(el, whatifPage(WI.data, WI));   // only when it changed: an open list or a pointer on a chart stays
 }

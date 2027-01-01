@@ -11,6 +11,23 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Paper accounts under a rule set**: several strategies on one paper account with a profit target, total
+  and daily loss limits, leverage caps and fees. `opentradingagents paper-account replay` starts it on many
+  past dates and says how often it passes, beside the same trades with no edge; `paper-account start` runs
+  it forward. A rule set is a YAML file: one made-up example ships, your own go in your data folder.
+  `opentradingagents paper-group` runs a large forward test of solo accounts, with a promotion rule fixed at
+  the start and a count of how many would pass by luck. The What if page and the Desk's Paper step show
+  them. None of it can send an order. See `docs/paper-accounts.md`. For its rule files, a quoted key that
+  holds a colon (`"xyz:GOLD": 2`) now also reads without PyYAML.
+- **Pages for the long lists.** Past positions, Order history, the Activity page and the Agents
+  page's actions now page the whole record, newest first, rather than a cramped recent window. A
+  page bar sits under each list (Previous, numbered pages, Next, and a per-page size of 25, 50 or
+  100); it only appears when a list runs longer than one page, so a short list looks exactly as
+  before. The page number is in the address (`#activity/2`, `#positions/past/3`), so Back and a
+  reload land on it. Filters and search still work over the whole list, and a later page holds its
+  rows still while new events arrive (counted as "3 new"). The whole record is read once from
+  `GET /api/activity` while one of these pages is open; if that read fails, the newest rows still
+  page and a note says the older ones could not be loaded. Works down to 390px.
 - **Market alerts ("tell me when")**: plain-word price watches that never trade. The user tells
   their agent "tell me when SPY hits $800" or "tell me if BTC drops 5% in a day" and
   `opentradingagents market-alert add` turns it into one watch for a level (`--above`/`--below`) or a
@@ -667,6 +684,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **An overloaded computer could stop the position check.** Every page request worked out the whole state on its
+  own, part of it while holding a lock the trading loops need, and read the whole backtest history each time.
+  With a dozen requests at once the open positions went unchecked for 16 minutes. Now the state and the other
+  heavy answers are worked out once for all who ask, never under that lock, and the loops only ask for the state
+  to be sent. When too many requests work at once the page is told "busy" and asks again by itself; Stop all
+  trading, Stop new trades and approvals always go first. A state that could not be renewed in time shows its age.
+  The app also says itself when the position check is late (three times its pace): a line on the page, an item
+  under Alerts, a message to your alert channels when positions are open and it lasts two minutes, and
+  `position_check` in `opentradingagents trading` (`dashboard/busy.py`). No trading rule is changed.
 - A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
 - The activity log check no longer says "edited" when nobody edited anything. When a program was paused while
   it held the log and others wrote more than 50 entries meanwhile, the check took its entry for a changed one.

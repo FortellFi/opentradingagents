@@ -11,6 +11,10 @@ import {aiOnEvent} from "./autoideas.js";
 /* ── data in ────────────────────────────── */
 export function applyState(d){
   if (!d || typeof d !== "object") return;
+  // the last state of a busy computer, with its age: shown as old, and never over a newer one
+  const behind = isNum(d.behind_s) ? d.behind_s : 0;
+  if (behind && S.data && isNum(S.data.server_time) && S.data.server_time > d.server_time) return;
+  S.behind = behind;
   // ticks may be newer than a state snapshot: keep the freshest price per id
   const old = new Map(active().map(a => [a.id, a]));
   for (const a of d.active || []){
@@ -18,8 +22,8 @@ export function applyState(d){
     if (o && isNum(o.price_ts) && (!isNum(a.price_ts) || o.price_ts > a.price_ts)){ a.price = o.price; a.price_ts = o.price_ts; if (o.candle && a.candle && o.candle.open_ts === a.candle.open_ts) a.candle = o.candle; }
   }
   if (d.remote) S.remote = d.remote;   // rights in force now: a change shows within one poll
-  S.data = d; S.lastMsg = Date.now();
-  if (isNum(d.server_time)) S.offset = d.server_time * 1000 - Date.now();
+  S.data = d; S.lastMsg = Date.now() - behind * 1000;
+  if (isNum(d.server_time)) S.offset = (d.server_time + behind) * 1000 - Date.now();
   if (Math.abs(S.offset) < 1500) S.offset = 0;   // second-resolution server clock: ignore rounding noise
   checkUiBuild(d.ui_build);
   render();
@@ -44,8 +48,19 @@ if (typeof document !== "undefined") document.addEventListener("click", e => {
   if (b.dataset.reload === "refresh") location.reload();
   else { const el = document.getElementById("reload-toast"); if (el) el.hidden = true; }
 });
+/* No newer state could be made in time: the page keeps what it shows, and says how old that is. */
+function busyNow(){
+  if (!S.data || !isNum(S.data.server_time)) return;
+  S.behind = Math.max(1, Math.round((Date.now() + S.offset) / 1000 - S.data.server_time)); render();
+}
+let _again = 0;   // one quiet retry at a time while the computer is busy
 export async function loadState(){
-  try { const r = await fetch("/api/state", {cache: "no-store"}); if (r.ok) applyState(await r.json()); } catch (e){ /* SSE status shows the outage */ }
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    if (r.ok) applyState(await r.json());
+    else if (r.status === 503) busyNow();
+    if ((r.status === 503 || S.behind) && !_again) _again = setTimeout(() => { _again = 0; loadState(); }, 3000 + Math.random() * 3000);
+  } catch (e){ /* SSE status shows the outage */ }
 }
 export function onTick(t){
   const it = byId(t.id); if (!it) return;
@@ -75,6 +90,7 @@ let _misses = 0;
 function poll(){
   fetch("/api/state", {cache: "no-store", credentials: "same-origin"}).then(async r => {
     if (r.status === 401){ location.replace("/"); return; }
+    if (r.status === 503 && (await r.clone().json().catch(() => ({}))).busy) return busyNow();   // it answers, only later: no miss
     if (!r.ok) throw new Error(String(r.status));
     applyState(await r.json());
     _misses = 0;
