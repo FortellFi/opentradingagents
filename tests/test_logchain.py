@@ -694,6 +694,51 @@ def test_more_entries_than_two_programs_can_cross_are_an_edit():
 
 # ------------------------------------------------------------------ writing without the lock
 
+def _overtaken(monkeypatch, n):
+    """One program is paused while it holds the lock of the trade log, and another writes ``n`` entries
+    without waiting. Then everything goes on as usual. Returns the number of the paused program's line."""
+    _fill(3)
+    whole, path, first = logchain.kept.whole, state.home() / "trades.jsonl", [True]
+
+    def paused(f, data):
+        if first and first.pop():
+            with monkeypatch.context() as m:
+                m.setattr(logchain, "LOCK_S", 0)
+                for i in range(n):
+                    logchain.append(path, {"at": 1766400000 + i, "event": "opened", "i": i})
+        whole(f, data)
+    with monkeypatch.context() as m:
+        m.setattr(logchain.kept, "whole", paused)
+        trader._journal("closed", symbol="ZEPH")
+    logchain._stuck.clear()
+    trader._journal("opened", symbol="NODE")
+    rows = [json.loads(x) for x in _lines()]
+    held = next(i for i, r in enumerate(rows, 1) if r["event"] == "closed")
+    assert held == len(rows) - 1 and logchain.UNSURE not in rows[held - 1]            # it had the lock
+    assert sum(r.get(logchain.UNSURE) == "lock" for r in rows) == n
+    return held
+
+
+@pytest.mark.parametrize("n", [1, logchain.LOOK_BACK, logchain.LOOK_BACK + 1, 4 * logchain.LOOK_BACK])
+def test_a_program_paused_while_it_holds_the_lock_is_not_an_edit(monkeypatch, n):
+    held = _overtaken(monkeypatch, n)
+    got = logchain.check()
+    assert got["mismatches"] == [], got["says"]
+    assert got["state"] == "not_checked" and held in [m["line"] for m in got["not_checked"]]   # said, not hidden
+
+
+@pytest.mark.parametrize("which", ["before", "held", "last overtaking"])
+def test_an_edit_beside_a_paused_program_still_shows(monkeypatch, which):
+    held = _overtaken(monkeypatch, 4 * logchain.LOOK_BACK)
+    rows = _lines()
+    at = {"before": 2, "held": held - 1, "last overtaking": held - 2}[which]
+    rows[at] = rows[at].replace('"event": "', '"event": "x', 1)
+    _save(rows)
+    assert logchain.check()["ok"] is not True
+    if which != "last overtaking":      # the line after it had the lock, or is the only one that can tell
+        assert logchain.check()["state"] == "edited"
+
+
 def test_programs_that_do_not_get_the_lock_never_look_like_an_edit():
     """The worst case: nobody waits, four programs write over each other's back. What came in between
     is worked out from the links and said, and an edit still shows."""

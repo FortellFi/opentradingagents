@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, busy, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
-               fewtrades, fingerprint, first_run, floor_odds, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
+               fewtrades, fingerprint, first_run, floor_odds, ideas, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
                trader, universes, variants, versions, weights, whatif)
@@ -2319,6 +2319,33 @@ def cmd_streak(args) -> None:
     _print(rep)
 
 
+# ---------------------------------------------------------------- which ideas pay off
+
+def _paper_reader(cfg):
+    """Paper results for ``ideas --paper``: the forward test's trade count and return."""
+    def read(strategy, symbol):
+        t = paper.track(strategy, symbol, cfg)
+        return {"trades": t.get("trades"), "return_pct": (t.get("metrics") or {}).get("return_pct")}
+    return read
+
+
+def cmd_ideas(args) -> None:
+    """Which kinds of ideas pass, from what is already on record; `ideas next` suggests a kind to
+    test. Report only: it starts nothing and changes no setting."""
+    cfg = state.load_config()
+    rep = ideas.report(cfg=cfg, paper_reader=_paper_reader(cfg) if args.paper else None)
+    if args.action == "next":
+        out = ideas.suggest(rep, seed=args.seed, n=args.n, exclude=args.exclude or ())
+        if not out["ok"]:
+            out["error"] = out["says"] + " Run `opentradingagents backtest <name>` first."
+        _print(out)
+        return
+    if not args.full:   # the per-strategy rows and the tag map are long: --full shows them
+        rep = {**rep, "strategies": None, "labels": {k: v for k, v in rep["labels"].items() if k != "tag_map"},
+               "hint": "Add --full for every strategy, how each was labelled, and the tag map."}
+    _print(rep)
+
+
 def cmd_trade(args) -> None:
     """Set how a running strategy trades. Keys and connections are dashboard-only."""
     if args.remove:
@@ -3132,6 +3159,16 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"how many trades ahead to simulate (default {floor_odds.N_TRADES})")
     sp.add_argument("--paths", type=int, default=floor_odds.PATHS,
                     help=f"how many Monte Carlo paths (default {floor_odds.PATHS})")
+
+    sp = add("ideas", cmd_ideas, "which kinds of ideas pass, from the runs on record; `ideas next` suggests a "
+                                 "kind to test (report only)")
+    sp.add_argument("action", nargs="?", choices=("report", "next"), default="report")
+    sp.add_argument("--full", action="store_true", help="every strategy, how it was labelled, and the tag map")
+    sp.add_argument("--paper", action="store_true", help="also read the paper results of the ones that passed")
+    sp.add_argument("--seed", type=int, help="for next: the same seed gives the same suggestion")
+    sp.add_argument("--n", type=int, default=1, help="for next: how many kinds to suggest (default 1)")
+    sp.add_argument("--exclude", action="append", metavar="FAMILY", choices=ideas.FAMILIES,
+                    help="for next: leave this family out")
 
     sp = add("odds", cmd_odds, "the chance to pass an account's rules, or to be in profit, beside the same "
                                "number with no edge (report only)")
