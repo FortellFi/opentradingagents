@@ -355,6 +355,7 @@ ROUTES = {
     "/api/late-signal": "looser", "/api/test-plan/setting": "page", "/api/test-plan/answer": "page",
     "/api/sceptic/setting": "looser", "/api/sceptic/answer": "page",
     "/api/late-entry": None,                # repeats a test with the entry late; no run, no try, no setting
+    "/api/auto-ideas/second-build": None,   # compares two builds; no verdict, paper or trade
 }
 
 

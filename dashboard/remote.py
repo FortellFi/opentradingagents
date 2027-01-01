@@ -145,6 +145,7 @@ POST_RIGHTS: Dict[str, str] = {
     "/api/auto-ideas/pause": "never",    # pauses or resumes it: the user's own
     "/api/auto-ideas/run": "never",      # starts one run now: the user's own
     "/api/auto-ideas/first-run": "never",  # starts or stops the first five ideas: the user's own
+    "/api/auto-ideas/second-build": "never",    # asks the user's agent once more, on their AI plan: the user's own
     "/api/auto-ideas/settings": "never", # sets the schedule, bars and paper switch: the user's own
     "/api/auto-ideas/lesson": "never",  # edits, mutes or deletes a lesson of the app: the user's own
     "/api/goal": "never",               # how much to make on an account: the user's own
@@ -234,6 +235,7 @@ GET_RIGHTS: Dict[str, str] = {
     "/api/auto-ideas/learned": "view",  # read-only: the lessons, the parked ideas and three measures; stored files, no params
     "/api/auto-ideas/blocks": "view",   # read-only: finds building blocks by a word; q/kind/limit are checked, bundled files only
     "/api/goal": "view",                # read-only: the goal of one account, from what is stored; no venue call
+    "/api/auto-ideas/second-build": "view",   # read-only: how alike two builds are, and the second code as text; local files only
     "/api/auto-ideas/how": "view",   # read-only: a static help constant
     "/api/sceptic": "view",
     "/api/sceptic/detail": "view",

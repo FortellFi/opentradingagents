@@ -1288,6 +1288,7 @@ __NEWS__
 __DESK__
 const aiCodeNotice = () => "";      // autoideas.js, rendered in test_autoideas_render.py
 const aeCard = () => "", leCard = () => "";
+const sbStrategyCard = () => "";    // secondbuild.js, rendered in test_secondbuild_render.py
 __SCEPTIC__
 __STRATEGY__
 Object.assign(SV, __SV_STATE__);

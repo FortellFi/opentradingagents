@@ -13,6 +13,7 @@ import {newsDetailCard} from "./newscheck.js";
 import {svCard} from "./sceptrev.js";
 import {aeCard} from "./afterentry.js";
 import {leCard} from "./lateentry.js";
+import {sbStrategyCard} from "./secondbuild.js";
 import {ago, fmtDay, fmtUsdS, remoteCan, remoteWhy} from "./state.js";
 import {accountLabel, conns, positions, stakesTag} from "./trading.js";
 import {aiCodeNotice} from "./autoideas.js";
@@ -518,6 +519,7 @@ export function strategyHTML(it){
     ${caseAgainstCard(it)}
     ${planCard(it)}
     ${svCard(it, scepticSymbol(it))}
+    ${sbStrategyCard(it)}
     ${howItTrades(it)}
     ${activityCard(it)}
     ${forAgents(it)}</div>`;

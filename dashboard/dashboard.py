@@ -37,7 +37,7 @@ from . import (accounts, adapters, after_entry, agent_models, alerts, backtest, 
                review, risk, sceptic, sessions, signals, size_rule, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import auto_ideas, busy, first_run, ideas, kept, late_signal, locked_code, market_alerts, plain_words, secrets, weights
+from . import auto_ideas, busy, first_run, ideas, kept, late_signal, locked_code, market_alerts, plain_words, second_build, secrets, weights
 from .busy import ThreadingHTTPServer
 from .wsclient import WebSocket
 
@@ -2044,6 +2044,8 @@ def _book_checks(limit: int = 20) -> List[Dict]:
 
 #: seconds an action on the page waits for its new state to be sent before it is answered anyway
 PUSH_WAIT = 1.5
+#: The answer when a second build is asked for without saying that the person said yes.
+SECOND_BUILD_UNCONFIRMED = "Ask the user first: a second build uses their own AI plan. After their yes, send yes: true."
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -2772,6 +2774,16 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": str(e)})
             except ValueError as e:
                 self._json(404, {"error": str(e)})
+        elif u.path == "/api/auto-ideas/second-build":
+            # Whether the code does what its words say (second_build.py): ?strategy= for all of one strategy, ?id= for one
+            # with its code as text. Local files only, nothing runs.
+            try:
+                if q.get("id"):
+                    self._json(200, second_build.one(q["id"]))
+                else:
+                    self._json(200, second_build.of(q.get("strategy", "")))
+            except ValueError as e:
+                self._json(404, {"error": str(e)})
         elif u.path == "/api/auto-ideas/how":
             self._json(200, auto_ideas.HOW)
         elif u.path == "/api/auto-ideas/learned":
@@ -3383,6 +3395,11 @@ class _Handler(BaseHTTPRequestHandler):
                 if body.get("action") == "start" and not self._from_page() and body.get("yes") is not True:
                     return self._json(409, {"error": "Ask the user first: it uses their own AI plan. After their yes in the chat, send yes: true."})
                 return self._auto_ideas(lambda: first_run.act(body.get("action"), who["source"], body.get("over_limit_ok")))
+            elif u.path == "/api/auto-ideas/second-build":
+                # start (after a yes that saw what it uses of the AI plan) or stop. It only informs: no verdict, paper or trade.
+                if body.get("action") == "start" and body.get("yes") is not True:
+                    return self._json(409, {"error": SECOND_BUILD_UNCONFIRMED, "cost": second_build.COST})
+                return self._auto_ideas(lambda: second_build.act(body.get("action"), body.get("strategy"), body.get("symbol"), who["source"]))
             elif u.path == "/api/auto-ideas/lesson":
                 # done by a child, so no work of it is in this process and no lock is held while it waits
                 return self._json(200, auto_ideas.in_child("lesson", {**{k: body.get(k) for k in ("id", "act", "text")}, "source": who["source"]}))

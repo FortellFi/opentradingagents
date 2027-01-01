@@ -6026,6 +6026,54 @@ a.dbtn.ghost{text-decoration:none}
   .le-lbl,.le-wc,.le-few .le-wc{grid-column:1/-1}
   .le-num{text-align:left}
   .le-k{display:block;font-size:10.5px;color:var(--text-3)}
+/* ── Second build (.sb-*): beside an idea of Auto ideas, and on a strategy's page ── */
+.sb-word{display:inline-flex;align-items:center;font-size:11px;font-weight:700;padding:3px 10px;border-radius:8px;line-height:1.35;color:var(--text-2);background:var(--surface-3)}
+.sb-word.good{color:var(--up);background:var(--up-bg)}
+.sb-word.warn{color:var(--warn);background:var(--warn-bg)}
+.sb-word.bad{color:var(--down);background:var(--down-bg)}
+.sb-word.mut{color:var(--text-2);background:var(--surface-3)}
+.sb-note{margin:10px 0 0;font-size:11.5px;line-height:1.5}
+.sb-empty{font-size:12.5px;color:var(--text-2);line-height:1.5}
+.sb-cerr{margin:0 0 10px;font-size:12.5px;color:var(--down);padding:8px 12px;border-radius:8px;background:var(--down-bg)}
+.sb-rec{display:flex;flex-direction:column;gap:7px;margin-bottom:12px}
+.sb-rhead{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
+.sb-rhead .sb-word{flex:0 1 auto;min-width:0}
+.sb-says{margin:0;font-size:12.5px;color:var(--text);line-height:1.55}
+.sb-sharev{font-weight:650;color:var(--text);font-variant-numeric:tabular-nums}
+.sb-sharesub{display:block;font-size:10.5px}
+.sb-noteln{margin:0;line-height:1.5}
+.sb-gl{font-size:11px;font-weight:600;color:var(--text-3)}
+/* no bullets in these lists: each line stands on its own */
+.sb-dlist,.sb-glist{list-style:none;margin:3px 0 0;padding-left:0;font-size:12px;color:var(--text-2);line-height:1.6}
+.sb-dwhen{color:var(--text-3)}
+.sb-left,.sb-changed,.sb-who{margin:0;line-height:1.5}
+/* the guesses, what was left out and who answered, folded behind one quiet "More" */
+.sb-more{font-size:12px}
+.sb-more>summary{cursor:pointer;color:var(--text-3);font-size:11.5px;list-style:none;width:max-content}
+.sb-more>summary::-webkit-details-marker{display:none}
+.sb-more>summary::before{content:"\203A";display:inline-block;margin-right:6px;transition:transform .15s}
+.sb-more[open]>summary::before{transform:rotate(90deg)}
+.sb-morebody{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.sb-quiet{display:flex;align-items:center;gap:9px;font-size:12.5px;line-height:1.5}
+.sb-none{margin:0;line-height:1.5}
+.sb-act{margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sb-confirm{margin-top:10px;padding:11px 13px;border:1px dashed var(--line-strong);border-radius:10px;background:var(--bg)}
+.sb-cost{margin:0 0 9px;font-size:12.5px;color:var(--text);line-height:1.55}
+.sb-confirm-act{display:flex;gap:8px;flex-wrap:wrap}
+/* the code button is an outline button like the others, placed at the right of the record head */
+.sb-codebtn{margin-left:auto;font-size:12px;padding:4px 10px}
+.ai-sbtag{font-size:10px}
+/* the result tag and the second-build tag share one grid cell, stacked, so the 5-column row holds */
+.ai-ltags{display:flex;flex-direction:column;gap:3px;align-items:flex-start;min-width:0}
+.ai-ltags .dtag{justify-self:start}
+.ai-second{display:flex;align-items:center;gap:9px;margin:0 0 10px;font-size:12.5px;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+/* the read-only second-code window */
+.sb-modal{z-index:210}
+.sb-csub{margin:0 0 10px}
+.sb-codepre{margin:0;max-height:52vh;overflow:auto;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--bg);font-family:var(--mono,ui-monospace,monospace);font-size:12px;line-height:1.55;color:var(--text);white-space:pre;tab-size:4}
+.sb-cloading{margin:0;font-size:12.5px;color:var(--text-2)}
+@media (max-width:430px){
+  .sb-codebtn{margin-left:0}
 }
 </style>
 <link rel="stylesheet" href="/static/chat.css">

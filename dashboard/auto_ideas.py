@@ -56,6 +56,9 @@ before paper starts, so one that is cut off ends as unfinished, never runs twice
 twice. A settings file that cannot be read means off, and says so. ``before`` adds an earlier count to
 the tally, for somebody who tried ideas another way first. ``auto_ideas_prompts`` keeps the last questions word for word.
 
+**The second build** (``second_build.py``): a pass is built once more from its words only, when nothing else runs, and the two are compared.
+It informs and decides nothing.
+
 **The first run** (``first_run.py``): after one yes, 5 ideas one after the other by the same steps, lock and bar. The schedule waits
 for its end.
 
@@ -75,8 +78,8 @@ import time
 import traceback
 from typing import Any, Callable, Dict, List, Optional
 
-from . import (agent_models, agent_program, auto_draft, costs, data, deployments, example, first_run, kept, locked_code, newsgate, spec, state,
-               versions)
+from . import (agent_models, agent_program, auto_draft, costs, data, deployments, example, first_run, kept, locked_code, newsgate, second_build,
+               spec, state, versions)
 
 try:
     import fcntl
@@ -148,7 +151,7 @@ _RANGE = {"trades_min": (1, 10_000), "sharpe_min": (0, 20), "profit_factor_min":
 DEFAULTS: Dict[str, Any] = {"on": False, "paused": False, "every_hours": 4, "markets": ["crypto", "stocks"],
                             "max_per_day": 8, "model": "", "to_paper": False, "bar": {},
                             "who": "agent", "mine": MINE, "account": None, "mix": "new", "blocks_max": 3, "side": "both",
-                            "test_markets": 6, "learn_from": {k: True for k, *_ in SOURCES}}
+                            "test_markets": 6, "learn_from": {k: True for k, *_ in SOURCES}, "second_build": True}
 PAGE_ONLY = "that is your own choice: make it on the dashboard page"
 
 WORKING = "It is being worked out. Look again in a minute."
@@ -163,8 +166,8 @@ HOW = {
         {"title": "The plan is locked", "says": "The markets, the history, the costs and the pass bar are fixed before any result."},
         {"title": "The app tests it", "says": "Years of prices on several markets, with the fees, slippage and funding you would pay. "
                                               "The newest six months stay sealed. Only an idea that passes opens them, once."},
-        {"title": "One honest result", "says": "Passed, parked, or dropped with one clear cause. A pass can start on paper, "
-                                               "for a trial with a fixed end."},
+        {"title": "One honest result", "says": "Passed, parked, or dropped with one clear cause. A pass can start on paper, for a "
+                                               "trial with a fixed end, and is built again from its words to check the code."},
         {"title": "Never live without you", "says": "Real money is always your step. Auto ideas cannot trade or change a limit."}],
     "parts": [{"key": k, "group": g, "title": t, "says": w} for k, g, t, w in SOURCES],
     "notes": ["It uses your own AI plan.", "It runs only while the dashboard is open.", "It stops at your daily limit.",
@@ -289,7 +292,7 @@ def _num(v: Any) -> bool:
 
 def _clean(key: str, v: Any) -> Any:
     """One setting, checked, or ValueError in plain words."""
-    if key in ("on", "paused", "to_paper"):
+    if key in ("on", "paused", "to_paper", "second_build"):
         if not isinstance(v, bool):
             raise ValueError(f"{key} must be true or false")
         return v
@@ -474,6 +477,8 @@ def _switched(d: Dict, now: float) -> None:
     st["next_at"] = max(now, (st.get("last_start") or 0) + d["settings"]["every_hours"] * 3600) \
         if d["settings"]["on"] and not d["settings"]["paused"] else None
     first_run.switched(d, now)
+    if st["next_at"] is None:
+        second_build.halt("paused" if d["settings"]["on"] else "off")
 
 
 def set_before(text: str, source: str) -> None:
@@ -665,7 +670,7 @@ def _shown(rows: List[Dict]) -> List[Dict]:
                     "on_paper": name in names, "plan_locked": bool(r.get("plan_locked")), "measures": r.get("measures") or [],
                     "strategy_href": f"#strategy/{name}" if here else None,
                     **{k: r.get(k) if r.get(k) is not None else [] if k in ("cards", "lessons_used", "checks", "notes") else None
-                       for k in _NEW}, "state": _now_state(r), "trial": _trial_of(r), "waits": waits.get(r["id"])})
+                       for k in _NEW}, "state": _now_state(r), "trial": _trial_of(r), "waits": waits.get(r["id"]), "second_build": second_build.for_idea(r)})
     return out
 
 
@@ -1064,7 +1069,7 @@ def status(now: Optional[float] = None) -> Dict:
         "says": f"Nothing fits this account now. {nothing['says']}" if nothing and word == "waiting" else says,
         "first_run": first, "first_offer": first_run.offer(d, rows), "example": example.shown(first_run.active(st)),
         "goal": goal, "accounts": seen.get("accounts") or [], "parts": seen.get("parts") or {}, "trial": on_trial, "nothing_fits": nothing,
-        "picked": _picked_names(s["mine"]),
+        "picked": _picked_names(s["mine"]), "second_build": second_build.status(s),
         "counts": {"tested": b["tried"] + sum(r["result"] != "unfinished" for r in rows),
                    "candidates": states.count("candidate"), "trial": states.count("trial"), "proven": states.count("proven"), "waiting": len(st.get("line") or []),
                    "parked": states.count("parked") if waiting is None else len(waiting)}}
@@ -1178,6 +1183,8 @@ class Engine:
         self._house_at = time.monotonic() + HOUSE_FIRST
         self.viewing: Optional[threading.Thread] = None
         self._view_at = time.monotonic() + VIEW_FIRST
+        self.second: Optional[threading.Thread] = None
+        self._second_at = 0.0
         self._showing = threading.Lock()
         self.looking: Optional[threading.Thread] = None
         self.adding: Optional[threading.Thread] = None
@@ -1205,10 +1212,11 @@ class Engine:
                     d = _read()
                     if not d["settings"]["on"] or d["state"].get("halt") and d["state"]["halt"] == (d["state"].get("run") or {}).get("id"):
                         self.stop.set()
-                elif not (self.house and self.house.is_alive()):
+                elif not any(t and t.is_alive() for t in (self.house, self.second)):
                     self._start_due(now)
                     self._keep_house(now)
                     self._keep_view()
+                    self._keep_second(now)
                 self._keep_ready()
             self._tell()
 
@@ -1255,6 +1263,30 @@ class Engine:
         _asked_for_view.clear()
         self.viewing = threading.Thread(target=self._child, args=("view", VIEW_SECONDS), daemon=True, name="auto-ideas-view")
         self.viewing.start()
+
+    def _keep_second(self, now: float) -> None:
+        """The second build of an idea that passed, or one the person asked for (``second_build``), when nothing else is at work."""
+        if self.busy() or self.house and self.house.is_alive() or time.monotonic() < self._second_at:
+            return
+        job = second_build.due(now)
+        if not job:
+            return
+
+        def work() -> None:
+            try:
+                second_build.make(job, self._tell)
+            except Exception:  # noqa: BLE001 - it only informs: a fault in it (a full disk) stops nothing, and is not tried at every look
+                traceback.print_exc()
+                self._second_at = time.monotonic() + 60
+
+            # an idea that came due meanwhile was held up, not slept through
+            end, st = time.time(), _read()["state"]
+            late = [k for k in ("next_at", "asked") if _num(st.get(k)) and now <= st[k] < end]
+            if late:
+                _update(lambda d: d["state"].update({k: end for k in late if d["state"].get(k) == st[k]}))
+            self._tell()
+        self.second = threading.Thread(target=work, daemon=True, name="auto-ideas-second-build")
+        self.second.start()
 
     def _keep_ready(self) -> None:
         """A page shows the offer of a first run: look whether an idea can run here, which starts other programs, and tell the page."""
@@ -1311,7 +1343,7 @@ class Engine:
     def _tell(self) -> None:
         """A change from the command line, or of a run, reaches an open page."""
         sig = []
-        for n in (FILE, LOG, VIEW):
+        for n in (FILE, LOG, VIEW, second_build.FILE, second_build.LOG):
             try:
                 st = (state.home() / n).stat()
                 sig.append((st.st_mtime_ns, st.st_size))
@@ -1437,6 +1469,8 @@ class Engine:
         """Write the one line of this idea, with ``learn`` hand it to the memory, then take the run off the record.
         ``kind``: the technical trouble that ended it, if one did."""
         if run["id"] not in {r["id"] for r in ideas()}:
+            if idea["result"] == "pass" and _read()["settings"]["second_build"]:
+                idea["second_build"] = True         # wanted: what makes it reads this list, so a restart loses none (second_build.py)
             kept.append(state.home() / LOG, idea)
             state.journal("auto_idea", **self._tags(run), id=run["id"], number=run["number"], strategy=idea.get("name"),
                           symbol=idea.get("market"), asset=run["asset"], result=idea["result"], says=idea["reason"],
@@ -1631,8 +1665,7 @@ class Engine:
         # one that failed in the sealed months is left out: the next idea is judged on nearly the same months
         recent = [r for r in ideas() if r.get("cause") != "sealed_failed"][-auto_draft.RECENT:] if s["learn_from"]["backtests"] else []
         q = ctx["again"] or auto_draft.question(run["asset"], bar, ctx["known"], recent, state.profile().get("goal") or "", more)
-        model = s["model"] or (agent_models.load()["prefs"].get("build") or {}).get("model", "")
-        model = model if agent_program.is_model_id(model) else ""     # a free label is no model id: the agent's own
+        model = model_of(s)
         names = spec.discover()
         taken = {example.NAME} | set(names) | {r.get("name") for r in ideas()} | {r.get("strategy") for r in deployments.load()}
         taken |= {r.get("strategy") for r in _plans()}
@@ -1857,6 +1890,12 @@ def _in_trades(goal: Dict) -> Optional[Dict]:
     if isinstance(goal.get("max_open"), int):
         out["trades_open_at_once"] = goal["max_open"]
     return out or None
+
+
+def model_of(s: Dict) -> str:
+    """The model to ask: the one of these settings, else the person's for building, else ("") the agent's own."""
+    model = s["model"] or (agent_models.load()["prefs"].get("build") or {}).get("model", "")
+    return model if agent_program.is_model_id(model) else ""     # a free label is no model id
 
 
 def _keep_prompt(run_id: str, prompt: str) -> None:

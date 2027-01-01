@@ -364,6 +364,13 @@ export function claudeLine(e){
     const why = e.says ? `: ${esc(trim(String(e.says), 90))}` : "";
     return caIcon(tone) + "Auto idea" + strat + " " + tag + why;
   }
+  if (e.event === "second_build"){
+    // a second build only measures: a quiet accent, never a pass/fail colour
+    const W = {same: ["same build", "up"], mostly: ["mostly the same", "up"], differ: ["builds differ", "warn"],
+               not_built: ["could not rebuild", "mut"], too_few: ["too few to tell", "mut"], unfinished: ["not finished", "mut"]};
+    const w = W[e.state] || ["checked", "accent"];
+    return caIcon(w[1]) + "Second build" + strat + " " + caKw(w[0], w[1]) + (e.says ? `: ${esc(trim(String(e.says), 90))}` : "");
+  }
   if (e.event === "auto_idea_read")
     return caIcon("accent") + `${caKw("Read the code", "accent")}` + (e.strategy ? ` of${strat}` : " of an auto idea");
   if (e.event === "auto_ideas_set"){

@@ -77,6 +77,16 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   loop: it reads the journal, signals and the background price cache and never calls a venue or changes
   a setting. Each account is sized by its own real trades and judged against its own loss floor, and a gain
   is never shown as used from it.
+- **The second build** (`second_build.py`, `build_compare.py`): does the code do what its words say? An idea of Auto ideas that
+  passed is built once more by your agent, from its words, settings and exits only. It is not told that there is code, nor how
+  it did. The app runs both on the same candles and compares entries, exits and the time in the same position, beside what
+  chance alone would give: the same, mostly the same, different, or not possible from the words, with the first few
+  differences by date and market. The second code passes the same gate as an idea, runs in the locked process only, and is
+  never a strategy, on paper or live. It only informs: no verdict, count, trial or trade changes, and a difference does not say
+  which build is wrong. It uses one more question of your AI plan for each pass, two with a repair (Auto ideas setting
+  `second_build`, on by default). For any other strategy: `opentradingagents second-build <strategy>`, which asks for a yes
+  first, `GET` and `POST /api/auto-ideas/second-build` (over the remote link it is only read). The limits come from
+  `tools/second_build_check.py`.
 - **Which ideas pay off**: which kinds of ideas passed your tests, by kind, asset class and timeframe, and a suggestion
   of what kind to test next. It is a page of its own (`#ideaspay`), opened beside "How it works" of Auto ideas, on or off.
   Also `opentradingagents ideas` and `ideas next`, `GET /api/ideas` and `/api/ideas/next`. Each strategy counts once, by
