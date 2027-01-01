@@ -298,12 +298,25 @@ def entry_sources(s: "spec.Strategy", cfg: Dict, entry: Optional[Dict]) -> set:
     return srcs
 
 
+def _runs_by_strategy() -> Dict[str, List[Dict]]:
+    """Every saved run, grouped by its strategy, from a single read of the whole history.
+    The history is tens of megabytes and parsing it once per strategy (233 of them) took
+    minutes; callers that need the runs of many strategies read it once here instead. Each
+    strategy's runs keep the order ``read_runs`` gives them, so the grouped rows judge
+    exactly as a per-strategy read would. The rows are the same objects the read returned,
+    so this holds no more in memory than a single ``read_runs()`` call."""
+    grouped: Dict[str, List[Dict]] = {}
+    for r in state.read_runs():
+        grouped.setdefault(r["strategy"], []).append(r)
+    return grouped
+
+
 def reevaluate(rules: Dict) -> List[Dict]:
     """Re-decide the latest run of every strategy that has one. Shared by the page and the
     CLI so a rule change reads the same in the dashboard and in the chat."""
     out = []
-    for name in sorted({r["strategy"] for r in state.read_runs()}):
-        latest = max(state.read_runs(name), key=lambda r: r["n"])
+    for name, runs in sorted(_runs_by_strategy().items()):
+        latest = max(runs, key=lambda r: r["n"])
         out.append({"strategy": name, "run": latest["n"], "was": latest.get("verdict"),
                     **testplan.keep_missed(latest, backtest.verdict(latest.get("metrics") or {}, rules))})
     return out
@@ -326,11 +339,11 @@ def strategies_on_source(source: Optional[str], rules: Dict) -> List[Dict]:
     if not source:
         return []
     out = []
-    for name in sorted({r["strategy"] for r in state.read_runs()}):
+    for name, runs in sorted(_runs_by_strategy().items()):
         # the latest run per market: a strategy that passed on ETH is still a candidate
         # after a later run on SOL failed
         latest: Dict[Tuple, Dict] = {}
-        for r in state.read_runs(name):
+        for r in runs:
             if r.get("data_source") != source:
                 continue
             k = tuple(r.get("symbols") or [])
