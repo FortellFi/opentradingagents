@@ -97,3 +97,117 @@ def test_a_broken_file_is_said_and_never_overwritten(home):
     with pytest.raises(ValueError, match="cannot be read"):
         goals.set_target("demo-exchange", 500, "cli")
     assert (home / goals.FILE).read_text() == '{"targets": {"a1"'
+
+
+# ------------------------------------------------------------------ the amount asked before there is an account
+
+@pytest.fixture
+def alone(home):
+    """Nobody connected anything yet."""
+    state.write_json("connections.json", {})
+    return home
+
+
+def connect(name, at):
+    conns = state.read_json("connections.json", {})
+    state.write_json("connections.json", {**conns, name: {"kind": "fake", "baseline_equity": 100.0, "added_at": at}})
+
+
+def test_the_amount_waits_in_the_profile_and_is_the_goal_meanwhile(alone):
+    from dashboard import auto_ideas, idea_brief
+    out = state.answer("goal_make_usd", 500)
+    assert out["answers"]["goal_make_usd"] == 500.0 and "goal_make_usd" not in [q["key"] for q in out["questions"]]
+    g = goals.for_account()
+    assert (g["connection"], g["make_usd"], g["left_to_make"], g["lose_usd"], g["left_to_lose"]) == (None, 500.0, 500.0, 100.0, 100.0)
+    assert g["says"] == "No account is connected yet. The goal is to make $500 and to stop after losing $100."
+    for got in (auto_ideas._goal(None), idea_brief.build()["goal"]):
+        assert (got["left_to_make"], got["left_to_lose"]) == (500.0, 100.0)
+    assert auto_ideas._in_trades(g) == {"trades_it_can_lose_in_a_row": 20.0, "goal_in_wins_of_one_risk": 100.0, "trades_open_at_once": 4}
+    assert state.answer("goal_make_usd", None)["answers"]["goal_make_usd"] is None and goals.for_account()["make_usd"] is None
+    assert "No account" in goals.for_account()["says"] and goals.read()["targets"] == {}
+
+
+@pytest.mark.parametrize("bad", [0, -5, "ten", True, float("nan"), 1e12, 0.001, [5]])
+def test_a_waiting_amount_is_checked_like_any_other(alone, bad):
+    with pytest.raises(ValueError, match="how much to make"):
+        state.answer("goal_make_usd", bad)
+    assert "goal_make_usd" not in state.profile()
+
+
+def test_an_amount_given_first_does_not_make_a_new_user_a_returning_one(alone):
+    (alone / "profile.json").unlink(missing_ok=True)
+    state.answer("goal_make_usd", 500)
+    assert state.onboarding()["returning"] is False
+    assert state.answer("goal", {"kind": "trade", "text": ""})["returning"] is False
+
+
+def test_the_first_account_takes_it_over_once(alone):
+    state.answer("goal_make_usd", 500)
+    connect("first", 10)
+    goals.take_over("first", "x")
+    assert goals.for_account("first")["make_usd"] == 500.0 and state.onboarding()["answers"]["goal_make_usd"] is None
+    connect("second", 20)
+    goals.take_over("second", "x")
+    assert goals.for_account("second")["make_usd"] is None and goals.for_account("first")["make_usd"] == 500.0
+
+
+def test_an_account_with_its_own_target_keeps_it(alone):
+    connect("first", 10)
+    goals.set_target("first", 40, "x")
+    key = goals.for_account("first")["account"]
+    state.write_json("connections.json", {})
+    state.answer("goal_make_usd", 500)
+    connect("first", 10)
+    assert accounts.key_for("first") == key
+    goals.take_over("first", "x")
+    assert goals.for_account("first")["make_usd"] == 40.0 and state.onboarding()["answers"]["goal_make_usd"] is None
+
+
+def test_it_waits_until_the_account_is_known_and_never_goes_to_the_second(alone, monkeypatch):
+    state.answer("goal_make_usd", 500)
+    connect("first", 10), connect("second", 20)
+    real = accounts.key_for
+    monkeypatch.setattr(accounts, "key_for", lambda c: None if c == "first" else real(c))
+    goals.take_over("first", "x"), goals.take_over("second", "x")
+    assert goals.read()["targets"] == {} and goals.for_account("first")["make_usd"] == 500.0 and goals.for_account("second")["make_usd"] is None
+    monkeypatch.setattr(accounts, "key_for", real)
+    goals.take_over("first", "x")
+    assert goals.for_account("first")["make_usd"] == 500.0 and "goal_make_usd" not in state.profile()
+
+
+def test_somebody_with_an_account_and_no_amount_stays_without_one(home):
+    before = (home / "profile.json").read_text() if (home / "profile.json").exists() else None
+    for name in ("demo-exchange", "other"):
+        goals.take_over(name, "x")
+        assert goals.for_account(name)["make_usd"] is None
+    assert not (home / goals.FILE).exists() and state.onboarding()["answers"]["goal_make_usd"] is None
+    with pytest.raises(ValueError, match="on that account"):
+        state.answer("goal_make_usd", 500)
+    assert ((home / "profile.json").read_text() if (home / "profile.json").exists() else None) == before
+
+
+def test_connecting_and_a_later_read_hand_it_over(alone, monkeypatch):
+    from dashboard import trader
+    state.answer("goal_make_usd", 500)
+    t = trader.Trader(state.load_config())
+    with monkeypatch.context() as m:        # nothing known of the account at that moment
+        m.setattr(accounts, "key_for", lambda c: None)
+        t.add_connection("first", {"kind": "fake", "testnet": True}, {"api_key": "k", "secret": "s"})
+    assert state.profile()["goal_make_usd"] == 500.0
+    t.observe_account("first", t.adapter("first"), 1000.0)
+    assert goals.for_account("first")["make_usd"] == 500.0 and "goal_make_usd" not in state.profile()
+    t.add_connection("second", {"kind": "fake", "testnet": True}, {"api_key": "k", "secret": "s"})
+    assert goals.for_account("second")["make_usd"] is None
+
+
+def test_the_route_and_the_command_line_set_it(alone, api, capsys):
+    from dashboard import cli
+    code, got = api("/api/profile", {"answers": {"goal_make_usd": 250}})
+    assert code == 200 and got["answers"]["goal_make_usd"] == 250 and api("/api/profile")[1]["answers"]["goal_make_usd"] == 250
+    assert api("/api/state")[1]["next"]["goal_make_usd"] == 250 and api("/api/state")[1]["next"]["floor_usd"] == 100.0
+    cli.main(["profile", "--set", "goal_make_usd=500"])
+    assert json.loads(capsys.readouterr().out)["answers"]["goal_make_usd"] == 500
+    cli.main(["goal", "--make", "600"])
+    assert json.loads(capsys.readouterr().out)["goal"]["make_usd"] == 600 and state.profile()["goal_make_usd"] == 600
+    cli.main(["profile", "--set", "goal_make_usd="])
+    assert json.loads(capsys.readouterr().out)["answers"]["goal_make_usd"] is None

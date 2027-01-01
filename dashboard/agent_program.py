@@ -34,6 +34,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 ANSWER_SECONDS = 600            # one answer
+STATUS_SECONDS = 15             # asking it whether it is signed in
 MAX_OUTPUT = 4 * 1024 * 1024    # everything it prints, its thinking included
 STOP_SECONDS = 4.0              # how long a stopped group gets before it is killed hard
 
@@ -50,6 +51,7 @@ PROGRAMS: Dict[str, Dict] = {
                  "--permission-mode", "dontAsk", "--no-session-persistence"],
         "system": "--system-prompt=", "model": "--model=",
         "env": {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+        "status": ["auth", "status"], "signed_in": "loggedIn",      # whether it is signed in, without a question
         "sign_in": "Claude Code is signed out. Open it in a terminal, sign in, then run one now.",
     },
 }
@@ -323,6 +325,25 @@ class _Reader:
             self.usage = {"tokens_in": sum(x for x in n if isinstance(x, int)),
                           "tokens_out": u.get("output_tokens") if isinstance(u.get("output_tokens"), int) else 0}
         return None
+
+
+def signed_out(program: Dict) -> bool:
+    """Whether the program itself says it is signed out. No question is asked and nothing of the plan is used. A version that does
+    not know the command would take its words for a question, so its help is read first. Unknown is no."""
+    p = PROGRAMS[program["key"]]
+    folder = tempfile.mkdtemp(prefix="opentradingagents-agent-")
+    try:
+        got: Dict[str, Any] = {}
+        for more in (["--help"], []):
+            got = run([program["path"], *p["status"], *more], env=clean_env(program["path"], p["env"]), cwd=folder, seconds=STATUS_SECONDS)
+            if more and (got["ended"] or f"{p['program']} {' '.join(p['status'])}".encode() not in got["out"]):
+                return False
+        said = json.loads(got["out"])
+        return isinstance(said, dict) and said.get(p["signed_in"]) is False
+    except (OSError, ValueError, RecursionError):
+        return False
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def ask(system: str, prompt: str, model: str = "", stop: Optional[threading.Event] = None,

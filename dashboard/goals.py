@@ -5,6 +5,9 @@ missing: how many dollars to make, per account (``goals.json``, by the account k
 can be lost is never typed twice: it is the account's own loss limit, the tightest one in force, and the
 exchange's own when the dashboard's last read of the account showed it nearer.
 
+Before any account is connected the amount waits in the profile (``state.AMOUNT``), and the total loss limit is the room. The first
+account connected takes it over as its own (``take_over``), unless it has one.
+
 No amount set (``make_usd`` None) means "grow": there is no line to reach, only growth against the drop.
 
 Everything is read from stored files. Nothing here calls an exchange, changes a limit or places an order.
@@ -53,18 +56,44 @@ def read() -> Dict:
     return out
 
 
+def amount(v: Any) -> float:
+    """An amount to make, checked, or ValueError."""
+    n = _num(v)
+    if n is None or not 0 < n <= MAX_USD:
+        raise ValueError("how much to make must be an amount in dollars above 0, or empty to just grow")
+    if not round(n, 2):
+        raise ValueError("how much to make must be at least one cent")
+    return round(n, 2)
+
+
+def connected() -> bool:
+    return bool(_connections())
+
+
+def take_over(connection: str, source: str) -> None:
+    """Hand the amount that waits in the profile to the first account connected, once it is known which account that is. An account
+    that has a target keeps its own, and the waiting one is let go. Nothing waits: nothing happens."""
+    if _num(state.profile().get(state.AMOUNT)) is None:
+        return
+    with state.exclusive(FILE):
+        waits, conns = _num(state.profile().get(state.AMOUNT)), _connections()
+        if waits is None or connection != min(sorted(conns), key=lambda n: (conns[n] or {}).get("added_at") or 0, default=None):
+            return
+        key = accounts.key_for(connection)
+        if not key:
+            return              # its account was not read yet: asked again after the next good read
+        if not _num((_load()["targets"].get(key) or {}).get("make_usd")):
+            set_target(connection, waits, source)
+        state.set_goal_amount(None)
+
+
 def set_target(connection: str, make_usd: Any, source: str) -> Dict:
     """How much to make on the account ``connection`` trades now, in dollars since it started. None takes the
     amount away: the goal is then to grow. Returns ``for_account``."""
     if connection not in _connections():
         raise ValueError(f"no connection called {str(connection)[:60]!r}")
     if make_usd is not None:
-        v = _num(make_usd)
-        if v is None or not 0 < v <= MAX_USD:
-            raise ValueError("how much to make must be an amount in dollars above 0, or empty to just grow")
-        make_usd = round(v, 2)
-        if not make_usd:
-            raise ValueError("how much to make must be at least one cent")
+        make_usd = amount(make_usd)
     key = accounts.key_for(connection)
     if not key:
         raise ValueError(f"the account on {connection} has not been read yet. Open the dashboard and try again in a minute")
@@ -124,7 +153,8 @@ def for_account(connection: Optional[str] = None, live: Optional[Dict] = None) -
     out["lose_usd"], out["lose_from"] = (abs(floor), "your loss limit") if floor else (None, None)
     error = None
     try:
-        out["make_usd"] = _num((_load()["targets"].get(out["account"]) or {}).get("make_usd")) if out["account"] else None
+        out["make_usd"] = _num((_load()["targets"].get(out["account"]) or {}).get("make_usd")) if out["account"] else \
+            _num(state.profile().get(state.AMOUNT))        # no account yet: the amount that waits for one
     except ValueError as e:
         error = str(e)
 
@@ -153,6 +183,9 @@ def for_account(connection: Optional[str] = None, live: Optional[Dict] = None) -
 
 
 def _says(g: Dict) -> str:
+    if not g["connection"] and g["make_usd"] is not None:
+        lose = f" and to stop after losing {usd(g['lose_usd'])}" if g["lose_usd"] is not None else ", and no loss limit is set yet"
+        return f"No account is connected yet. The goal is to make {usd(g['make_usd'])}{lose}."
     if not g["connection"]:
         return "No account is connected yet, so ideas are judged on growth against the drop."
     bits: List[str] = []

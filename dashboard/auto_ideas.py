@@ -56,6 +56,9 @@ before paper starts, so one that is cut off ends as unfinished, never runs twice
 twice. A settings file that cannot be read means off, and says so. ``before`` adds an earlier count to
 the tally, for somebody who tried ideas another way first. ``auto_ideas_prompts`` keeps the last questions word for word.
 
+**The first run** (``first_run.py``): after one yes, 5 ideas one after the other by the same steps, lock and bar. The schedule waits
+for its end.
+
 A run the computer slept through is not made up. After ``FAILS`` runs in a row that did not finish it
 pauses itself and says why.
 """
@@ -72,7 +75,8 @@ import time
 import traceback
 from typing import Any, Callable, Dict, List, Optional
 
-from . import agent_models, agent_program, auto_draft, costs, data, deployments, kept, locked_code, newsgate, spec, state, versions
+from . import (agent_models, agent_program, auto_draft, costs, data, deployments, example, first_run, kept, locked_code, newsgate, spec, state,
+               versions)
 
 try:
     import fcntl
@@ -353,12 +357,13 @@ def _read() -> Dict:
         out["before"] = _before(raw["before"]) if raw.get("before") is not None else None
         st = raw["state"]
         if any(st.get(k) is not None and not _num(st[k]) for k in ("next_at", "last_start", "asked", "fails", "seed")) or \
-                any(st.get(k) is not None and not isinstance(st[k], dict) for k in ("run", "note", "block", "stopped", "nothing_fits")):
+                any(st.get(k) is not None and not isinstance(st[k], dict) for k in ("run", "note", "block", "stopped", "nothing_fits", "example")):
             raise ValueError("its state is not readable")
         if not isinstance(st.get("line") or [], list) or not isinstance(st.get("started") or {}, dict) or \
                 any(not isinstance(x, dict) or not all(isinstance(x.get(k), str) for k in ("id", "name")) or not isinstance(x.get("markets"), list)
                     for x in st.get("line") or []):
             raise ValueError("its line of waiting ideas is not readable")
+        first_run.check(st)
         out["state"] = st
     except Exception as e:  # noqa: BLE001 - whatever is wrong with it: off, and said
         # the strict side of everything, so writing it again from a command loosens nothing
@@ -468,6 +473,7 @@ def _switched(d: Dict, now: float) -> None:
         st.pop(k, None)
     st["next_at"] = max(now, (st.get("last_start") or 0) + d["settings"]["every_hours"] * 3600) \
         if d["settings"]["on"] and not d["settings"]["paused"] else None
+    first_run.switched(d, now)
 
 
 def set_before(text: str, source: str) -> None:
@@ -563,6 +569,11 @@ def view() -> Dict:
     if not got or time.time() - (got.get("at") or 0) > VIEW_OLD:
         _asked_for_view.set()
     return got
+
+
+def ask_view() -> None:
+    """What the pages show of the goal changed: the engine has a new view made at its next look."""
+    _asked_for_view.set()
 
 
 def make_view() -> Dict:
@@ -909,8 +920,10 @@ def set_goal(connection: Any, make_usd: Any, source: str) -> Dict:
     except NoPart as e:
         raise ValueError(str(e)) from None
     name = connection or m.for_account(_read()["settings"]["account"]).get("connection")
-    if not isinstance(name, str) or not name:
-        raise ValueError("there is no account yet: connect one on the dashboard first")
+    if not isinstance(name, str) or not name:       # no account yet: it waits in the profile for the first one
+        state.set_goal_amount(make_usd)
+        make_view()
+        return _for_account(m, None)
     if make_usd is not None and (not _num(make_usd) or make_usd <= 0):
         raise ValueError("how much to make must be an amount in dollars above 0, or empty to just grow")
     got = m.set_target(name, make_usd, source)
@@ -969,9 +982,9 @@ def count_parts() -> Dict[str, Any]:
         return {word: kinds.count(k) for k, word in (("tool", "tools"), ("reason", "reasons"), ("exit", "exits"), ("state", "states"), ("data", "data"))}
 
     out: Dict[str, Any] = {}
-    for k, fn in (("library", library), ("buildable", buildable), ("strategies", lambda: len({r.get("strategy") for r in deployments.load()})),
+    for k, fn in (("library", library), ("buildable", buildable), ("strategies", lambda: len({r.get("strategy") for r in deployments.load()} - example.names())),
                   ("screener", screener), ("events", events), ("tests", lambda: _lines(state.RUNS)),
-                  ("paper", lambda: len({r.get("strategy") for r in deployments.load() if r.get("mode") == "paper"})),
+                  ("paper", lambda: len({r.get("strategy") for r in deployments.load() if r.get("mode") == "paper"} - example.names())),
                   ("live", _closed), ("whatif", refused), ("lessons", lessons)):
         try:
             out[k] = fn()
@@ -1023,6 +1036,10 @@ def status(now: Optional[float] = None) -> Dict:
     goal, nothing = goal_of(), st.get("nothing_fits") if s["on"] else None
     on_trial = [{"id": r["id"], "number": r["number"], **t} for r in rows for t in [_trial_of(r)] if t and t["state"] == "trial"]
     states = [_now_state(r) for r in rows]
+    first = first_run.view(d, rows, now)
+    if first and first["state"] in first_run.ACTIVE and not run and s["on"]:      # its next idea comes first, whatever the schedule or the limit say
+        word, says = "waiting" if word == "cap" else word, first["says"]
+        next_at = max(now, st["first"].get("until") or 0)
     # also kinds of ideas that did not fit, which were never written
     waiting = (seen.get("learned") or {}).get("parked")
     return {
@@ -1039,6 +1056,7 @@ def status(now: Optional[float] = None) -> Dict:
         "recent": _shown(rows[-5:][::-1]), "last": (_shown(rows[-1:]) or [None])[0],
         "problem": {"says": problem["says"], "at": int(problem.get("at") or now)} if problem else None,
         "says": f"Nothing fits this account now. {nothing['says']}" if nothing and word == "waiting" else says,
+        "first_run": first, "first_offer": first_run.offer(d, rows), "example": example.shown(first_run.active(st)),
         "goal": goal, "accounts": seen.get("accounts") or [], "parts": seen.get("parts") or {}, "trial": on_trial, "nothing_fits": nothing,
         "picked": _picked_names(s["mine"]),
         "counts": {"tested": b["tried"] + sum(r["result"] != "unfinished" for r in rows),
@@ -1102,6 +1120,8 @@ def ask_now(source: str, now: Optional[float] = None, seed: Any = None) -> None:
             raise Busy("One is already running. Wait for it.")
         if s["paused"]:
             raise Busy("Auto ideas is paused. Resume it first.")
+        if first_run.active(st):
+            raise Busy("The first ideas are being tried one after the other. The next one starts by itself.")
         if len(_today(ideas(), now)) >= s["max_per_day"]:
             raise Busy(f"Today's limit of {s['max_per_day']} ideas is reached.")
         if crowded():
@@ -1122,7 +1142,12 @@ def ask_now(source: str, now: Optional[float] = None, seed: Any = None) -> None:
 # ================================================================== the engine
 
 class Unfinished(Exception):
-    """A run that has no result, with the one plain reason."""
+    """A run that has no result, with the one plain reason. ``kind``: the technical trouble behind it, when it was one
+    (``first_run`` counts them)."""
+
+    def __init__(self, says: str, kind: Optional[str] = None):
+        super().__init__(says)
+        self.kind = kind
 
 
 class NothingFits(Exception):
@@ -1148,6 +1173,8 @@ class Engine:
         self.viewing: Optional[threading.Thread] = None
         self._view_at = time.monotonic() + VIEW_FIRST
         self._showing = threading.Lock()
+        self.looking: Optional[threading.Thread] = None
+        self.adding: Optional[threading.Thread] = None
         self._lock = threading.Lock()
 
     # ---- the loop
@@ -1166,13 +1193,17 @@ class Engine:
         with self._lock:
             now = time.time() if now is None else now
             if self._lease():
+                first_run.beat(now)
+                self._add_example()
                 if self.busy():
-                    if not _read()["settings"]["on"]:
+                    d = _read()
+                    if not d["settings"]["on"] or d["state"].get("halt") and d["state"]["halt"] == (d["state"].get("run") or {}).get("id"):
                         self.stop.set()
                 elif not (self.house and self.house.is_alive()):
                     self._start_due(now)
                     self._keep_house(now)
                     self._keep_view()
+                self._keep_ready()
             self._tell()
 
     def busy(self) -> bool:
@@ -1218,6 +1249,32 @@ class Engine:
         _asked_for_view.clear()
         self.viewing = threading.Thread(target=self._child, args=("view", VIEW_SECONDS), daemon=True, name="auto-ideas-view")
         self.viewing.start()
+
+    def _keep_ready(self) -> None:
+        """A page shows the offer of a first run: look whether an idea can run here, which starts other programs, and tell the page."""
+        if first_run.asked.is_set() and not (self.looking and self.looking.is_alive()):
+            first_run.asked.clear()
+
+            def work() -> None:
+                if first_run.look():
+                    self.publish("auto_ideas", status())
+            self.looking = threading.Thread(target=work, daemon=True, name="auto-ideas-ready")
+            self.looking.start()
+
+    def _add_example(self) -> None:
+        """The example strategy of a first run, on a thread of its own: no idea waits for it."""
+        d = _read()
+        if not example.wanted(d["state"]) or self.adding and self.adding.is_alive():
+            return
+        if not d["settings"]["on"]:       # turned off before it was there
+            _update(lambda x: x["state"].update(example={"state": "none"}))
+            return
+
+        def work() -> None:
+            if example.add(_update, threading.Event()):
+                self.publish("auto_ideas", status())
+        self.adding = threading.Thread(target=work, daemon=True, name="auto-ideas-example")
+        self.adding.start()
 
     def _child(self, what: str, seconds: float, body: Optional[Dict] = None) -> Dict:
         """Work of the parts in a child. A fault is printed for whoever looks and stops nothing."""
@@ -1280,6 +1337,10 @@ class Engine:
         asked = st.get("asked")
         if not s["on"] or s["paused"]:
             return
+        if first_run.active(st):        # one after the other, and nothing scheduled in between
+            if first_run.next_one(now):
+                self._start(now, ideas(), agent_program.find(), first=True)
+            return
         if asked and now - asked > ASKED_FOR:
             asked = None
             _update(lambda x: x["state"].pop("asked", None))
@@ -1314,25 +1375,30 @@ class Engine:
         if not program:
             _update(lambda x: (x["state"].pop("asked", None), x["state"].update(next_at=now + step)))
             return
-        run = self._begin(now, rows, program)
+        self._start(now, rows, program)
+
+    def _start(self, now: float, rows: List[Dict], program: Optional[Dict], first: bool = False) -> None:
+        run = self._begin(now, rows, program, first) if program else None
         if run:
             self.stop = threading.Event()
             self.thread = threading.Thread(target=self._work, args=(run, program, self.stop), daemon=True, name="auto-ideas")
             self.thread.start()
 
-    def _begin(self, now: float, rows: List[Dict], program: Dict) -> Optional[Dict]:
-        """Put the run on record, before anything of it happens."""
+    def _begin(self, now: float, rows: List[Dict], program: Dict, first: bool = False) -> Optional[Dict]:
+        """Put the run on record, before anything of it happens. ``first``: one of the first run, and only that while it is going."""
         def fn(d: Dict) -> Optional[Dict]:
             s, st = d["settings"], d["state"]
-            if not s["on"] or s["paused"] or st.get("run"):
+            if not s["on"] or s["paused"] or st.get("run") or first != first_run.active(st):
                 return None
             asset = next_asset(s["markets"], st.get("last_asset"))
             number = max([(d["before"] or {}).get("tried", 0), *(r["number"] for r in rows)]) + 1
             run = {"id": os.urandom(5).hex(), "number": number, "asset": asset, "step": "idea", "started_at": int(now),
                    "part": "brief", "seed": int(st["seed"]) if st.get("seed") is not None else int.from_bytes(os.urandom(4), "big"),
                    "step_at": now, "pid": os.getpid(), "agent": program["key"], "took": {}}
+            if first and not first_run.begun(st, run["id"], now):
+                return None
             st.update(run=run, last_asset=asset, last_start=now, next_at=now + s["every_hours"] * 3600)
-            for k in ("asked", "note", "seed"):
+            for k in ("asked", "note", "seed", "halt"):
                 st.pop(k, None)
             return run
         return _update(fn)
@@ -1361,8 +1427,9 @@ class Engine:
         out["learned"] = what_it_taught(out)
         return out
 
-    def _save(self, run: Dict, idea: Dict, failed: bool = False, learn: bool = False) -> None:
-        """Write the one line of this idea, with ``learn`` hand it to the memory, then take the run off the record."""
+    def _save(self, run: Dict, idea: Dict, failed: bool = False, learn: bool = False, kind: Optional[str] = None) -> None:
+        """Write the one line of this idea, with ``learn`` hand it to the memory, then take the run off the record.
+        ``kind``: the technical trouble that ended it, if one did."""
         if run["id"] not in {r["id"] for r in ideas()}:
             kept.append(state.home() / LOG, idea)
             state.journal("auto_idea", **self._tags(run), id=run["id"], number=run["number"], strategy=idea.get("name"),
@@ -1375,12 +1442,15 @@ class Engine:
         def fn(d: Dict) -> None:
             st = d["state"]
             st.pop("run", None)
+            st.pop("halt", None)
+            first_run.ended(d, run["id"], kind, text=idea["reason"])
             if idea["result"] != "unfinished" or idea.get("state") in ("dropped", "parked"):
                 st.pop("fails", None)
                 st.pop("block", None)
             elif failed:
                 st["fails"] = int(st.get("fails") or 0) + 1
-                if st["fails"] >= FAILS and d["settings"]["on"] and not d["settings"]["paused"]:
+                # the person said yes to all of a first run, so it is only looked at after its end
+                if st["fails"] >= FAILS and d["settings"]["on"] and not d["settings"]["paused"] and not first_run.active(st):
                     d["settings"]["paused"] = True
                     st.update(next_at=None, stopped={"at": int(time.time()), "says":
                                                      f"{FAILS} runs in a row did not finish, so Auto ideas paused itself. "
@@ -1403,6 +1473,7 @@ class Engine:
             traceback.print_exc()
 
     def _work(self, run: Dict, program: Dict, stop: threading.Event) -> None:
+        kind = None
         try:
             with _turn():
                 idea = self._one(run, program, stop)
@@ -1412,32 +1483,39 @@ class Engine:
 
                 def fn(d: Dict) -> None:
                     d["state"].pop("run", None)
+                    first_run.ended(d, run["id"], e.kind, listed=False)
                     d["state"]["block"] = {"says": str(e), "at": int(time.time())}
                 _update(fn)
                 self._tell()
                 return
+            kind = e.kind
             idea = self._none(run, stop, str(e))
         except NothingFits as e:        # nothing was asked and nothing was used: no idea to list
             told = {**e.told, "at": int(time.time())}
-            _update(lambda d: (d["state"].pop("run", None), d["state"].update(nothing_fits=told)))
+            _update(lambda d: (d["state"].pop("run", None), first_run.ended(d, run["id"], "nothing", listed=False, text=told["says"]),
+                               d["state"].update(nothing_fits=told)))
             self._child("view", VIEW_SECONDS)
             self._tell()
             return
         except (Unfinished, NoPart, auto_draft.DraftError) as e:
+            kind = "part" if isinstance(e, NoPart) else getattr(e, "kind", None)
             idea = self._none(run, stop, str(e))
         except Exception as e:  # noqa: BLE001 - a fault of ours ends this run, nothing else
             traceback.print_exc()
+            kind = "app"
             idea = self._none(run, stop, f"Something went wrong in the app ({type(e).__name__}).")
-        self._save(run, idea, failed=not stop.is_set(), learn=not stop.is_set())
+        self._save(run, idea, failed=not stop.is_set(), learn=not stop.is_set(), kind=None if stop.is_set() else kind)
         self._tell()
 
     def _none(self, run: Dict, stop: threading.Event, reason: str) -> Dict:
         self._undo(run)
-        return self._line(run, "unfinished", "You turned Auto ideas off while it ran." if stop.is_set() else reason)
+        if stop.is_set():
+            reason = "You stopped it while it ran." if _read()["settings"]["on"] else "You turned Auto ideas off while it ran."
+        return self._line(run, "unfinished", reason)
 
     def _one(self, run: Dict, program: Dict, stop: threading.Event) -> Dict:
         if not locked_code.can_lock():
-            raise Unfinished("The system's sandbox did not work just now, and the code of an idea never runs without it.")
+            raise Unfinished("The system's sandbox did not work just now, and the code of an idea never runs without it.", "sandbox")
         s = _read()["settings"]
         bar = bar_of(s["bar"], _rules())
         ctx = self._prepare(run, s, stop)
@@ -1488,7 +1566,7 @@ class Engine:
         # the saved run is what counts, not what was printed: the strategy's code runs in that process too
         rows = [r for r in state.read_runs(name) if set(r.get("symbols") or []) <= set(markets)]
         if got["rc"] != 0 or not rows:
-            raise Unfinished(_no_result(got["error"], source))
+            raise Unfinished(_no_result(got["error"], source), _price_trouble(got["error"]))
         app = judge(markets[0], rows[-1], bar)
         got = self._judged(run, stop, {**body, "brief": ctx["brief"], "run": rows[-1].get("n")})
         judged, fits = got["judged"], got.get("fits")
@@ -1531,7 +1609,7 @@ class Engine:
         got = auto_draft.part("prepare", {"settings": s, "seed": run["seed"], "asset": run["asset"], "live": live_numbers()}, stop,
                               CHECK_SECONDS)
         if got.get("error"):
-            raise Unfinished(got["error"] if got.get("no_judge") else f"The kind of idea could not be picked: {got['error']}.")
+            raise Unfinished(got["error"] if got.get("no_judge") else f"The kind of idea could not be picked: {got['error']}.", "part")
         run["notes"] = got["notes"]
         if got.get("nothing"):
             raise NothingFits(got["nothing"])
@@ -1550,7 +1628,7 @@ class Engine:
         model = s["model"] or (agent_models.load()["prefs"].get("build") or {}).get("model", "")
         model = model if agent_program.is_model_id(model) else ""     # a free label is no model id: the agent's own
         names = spec.discover()
-        taken = set(names) | {r.get("name") for r in ideas()} | {r.get("strategy") for r in deployments.load()}
+        taken = {example.NAME} | set(names) | {r.get("name") for r in ideas()} | {r.get("strategy") for r in deployments.load()}
         taken |= {r.get("strategy") for r in _plans()}
         prompt, problems = q, []
         for round_ in range(2):
@@ -1589,7 +1667,7 @@ class Engine:
             if got["markets"] and why.startswith("No usable prices"):    # others have prices: the agent may choose one of them
                 raise auto_draft.DraftError([f"{own[0]} has no usable prices to test on. Choose another market from the list, for example "
                                              f"{got['markets'][0]}, and write the rule for it."])
-            raise Unfinished(why)
+            raise Unfinished(why, _price_trouble(got["errors"].get(own[0]) or ""))
         n = len(got["markets"])
         self._check(run, "prices", "Enough prices", True, f"Tested on {n} market{'' if n == 1 else 's'} of {source}."
                     + (f" Left out for want of prices: {', '.join(list(got['errors'])[:4])}." if got["errors"] else ""))
@@ -1731,7 +1809,7 @@ class Engine:
         if not s["to_paper"]:
             return "It passed. Start it on paper yourself, or switch that on in the settings of Auto ideas."
         if not s["on"] or stop.is_set():
-            return "It passed. Auto ideas was turned off meanwhile, so it was not started on paper."
+            return f"It passed. {'You stopped it' if s['on'] else 'Auto ideas was turned off'} meanwhile, so it was not started on paper."
         if auto_draft.digest_of(name) != run.get("files"):
             return "It passed. Its files were changed since the test, so it was not started on paper."
         said = None
@@ -2008,10 +2086,18 @@ def _plans() -> List[Dict]:
     return testplan.read()
 
 
+_PRICES_BUSY = re.compile(r"rate.?limit|\b429\b|too many requests", re.I)
+
+
+def _price_trouble(error: str) -> Optional[str]:
+    """"prices" when the price source is busy or cannot be reached, so the next idea would end the same way."""
+    return "prices" if _PRICES_BUSY.search(error) or re.search(r"urlopen|timed out|http error 5\d\d", error, re.I) else None
+
+
 def _no_result(error: str, source: str) -> str:
     """Why there is no result, in plain words."""
     e = error.lower()
-    if re.search(r"rate.?limit|\b429\b|too many requests", e):
+    if _PRICES_BUSY.search(e):
         return f"The price source ({source}) is busy and asked to wait. The next run writes a new idea."
     if re.search(r"candle|urlopen|http error|timed out|no data|connection|not known|symbol", e):
         return f"No usable prices from {source}: {error}"

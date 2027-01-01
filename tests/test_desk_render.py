@@ -583,14 +583,19 @@ def test_limits_stay_editable_on_the_profile_until_an_account_is_connected(strat
     assert "Set your limits on Connections" in one
 
 
+@pytest.mark.no_per_trade_choice
 def test_an_unanswered_question_is_marked_and_counted(strat_home, tmp_path):
     from dashboard import state
-    # a trade goal makes all six of the other questions apply, so the count reads them
-    state.answer("goal", {"kind": "trade", "text": "grow it"})
-    html = render_profile(state.onboarding(), tmp_path)
-    assert "6 still unanswered" in html
-    assert "not answered" in html
+    # Only the goal blocks setup now, so a brand-new profile has exactly one unanswered question;
+    # the moved questions (experience, trader type, rules, the money ones) are optional and are not
+    # nagged. The counter reads the blocking set, not every question.
+    html = render_profile(state.onboarding(), tmp_path)          # no goal yet
+    assert "1 still unanswered" in html
     assert "never re-asks something you have already told it" in html
+    # with the goal answered, a trade goal does not nag about the optional moved questions
+    state.answer("goal", {"kind": "trade", "text": "grow it"})
+    html2 = render_profile(state.onboarding(), tmp_path)
+    assert "still unanswered" not in html2
 
 
 def test_an_answer_given_in_the_chat_shows_up_here(strat_home, tmp_path):

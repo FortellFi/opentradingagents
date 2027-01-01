@@ -19,7 +19,7 @@ from test_trader import RISK, no_keychain, sig, t  # noqa: F401 - fixtures
 walled = pytest.mark.skipif(locked_code._wall() is None or (sys.platform != "darwin" and not locked_code.can_lock()),
                             reason="Auto ideas needs a system sandbox, and there is none here")
 REPO = Path(ai.__file__).resolve().parents[1]
-FILES = ("auto_ideas.py", "auto_draft.py", "auto_gate.py", "agent_program.py", "locked_code.py", "locked_runner.py")
+FILES = ("auto_ideas.py", "first_run.py", "example.py", "auto_draft.py", "auto_gate.py", "agent_program.py", "locked_code.py", "locked_runner.py")
 BANNED = {"trader", "adapters", "live_accounts", "chat_actions", "switchoff", "practice", "secrets", "risk", "accounts", "dashboard"}
 
 
@@ -128,7 +128,7 @@ def test_the_routes(agent, api):  # noqa: F811
     status, body = api("/api/auto-ideas")
     assert status == 200 and body["state"] == "off" and set(body) == {
         "settings", "state", "agent", "now", "next_at", "next_asset", "tally", "today", "today_left", "recent", "last", "problem", "says",
-        "goal", "accounts", "parts", "trial", "nothing_fits", "counts", "picked"}
+        "goal", "accounts", "parts", "trial", "nothing_fits", "counts", "picked", "first_run", "first_offer", "example"}
     assert api("/api/auto-ideas/list?limit=5") == (200, {"ideas": [], "more": False})
     assert api("/api/auto-ideas/list?before=x")[0] == 400
     how = api("/api/auto-ideas/how")[1]
