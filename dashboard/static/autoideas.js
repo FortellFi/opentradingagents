@@ -124,7 +124,7 @@ const AI_HOW_FALLBACK = {   // the steps of auto_ideas.HOW, for a server that do
     {title: "You turn it on", says: "Pick who chooses, how often and a daily limit. It is off until you do."},
     {title: "Your agent picks and writes", says: "It is sent your goal and your room as a number of trades, a kind of idea with building blocks from the library, the lessons that apply, and the name and first line of your strategies. No keys, no balances, no trades. It has no tools and sees no files."},
     {title: "The plan is locked", says: "The markets, the history, the costs and the pass bar are fixed before any result."},
-    {title: "The app tests it", says: "Years of prices on several markets, with the fees and slippage you would pay. The newest six months stay sealed. Only an idea that passes opens them, once."},
+    {title: "The app tests it", says: "Years of prices on several markets, with the fees, slippage and funding you would pay. The newest six months stay sealed. Only an idea that passes opens them, once."},
     {title: "One honest result", says: "Passed, parked, or dropped with one clear cause. A pass can start on paper, for a trial with a fixed end."},
     {title: "Never live without you", says: "Real money is always your step. Auto ideas cannot trade or change a limit."},
   ],

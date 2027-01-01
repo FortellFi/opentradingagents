@@ -7,6 +7,7 @@
  *  Typing never repaints (the buttons are refreshed in place); a poll that does keeps the unsaved
  *  choice, which lives in WG.edit and WG.cap. */
 import {cls, esc, isNum, setHTML} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {getJSON, post} from "./app.js";
 import {S, fmtUsdS, hereOnly, itip} from "./state.js";
 
@@ -50,7 +51,7 @@ function wgRowHTML(r, i){
   const result = !isNum(avg) ? "no result yet" : isNum(usual) ? `<span class="${cls(avg)}" title="${avgR}, at your ${esc(fmtUsdS(usual).replace("+", ""))} per trade">${esc(fmtUsdS(avg * usual))}</span> a trade on average` : `<span class="${cls(avg)}">${avgR}</span> a trade on average`;
   const heading = isNum(r.target_pct) && !r.held_by && Math.abs(r.target_pct - r.weight_pct) >= 5 ? `, heading to ${esc(r.target_pct)}%` : r.held_by ? ", at your cap" : "";
   return `<div class="wg-row">
-    <div class="wg-who"><b>${esc(r.strategy)}</b> <span>${esc(r.symbol)}, ${esc(r.connection)}</span></div>
+    <div class="wg-who"><b>${esc(r.strategy)}</b> <span>${assetMark(r.symbol)}${esc(r.symbol)}, ${esc(r.connection)}</span></div>
     <div class="wg-nums"><span class="wg-w">${esc(r.weight_pct)}%${heading}</span><span>${esc(r.trades)} trade${r.trades === 1 ? "" : "s"}</span><span>${result}</span></div>
     <p class="${r.fallback ? "pf-err" : "pf-off"}" ${r.fallback ? 'role="alert"' : ""}>${esc(r.fallback ? r.says : r.needs || r.says || "")}</p>
     <div class="pf-line wg-cap">Never above <input class="pf-num" type="number" min="25" max="100" step="any" inputmode="decimal" placeholder="100" data-keep="wgcap.${i}" value="${esc(wgCapValue(r))}" aria-label="Cap for ${esc(r.strategy)} on ${esc(r.symbol)}, in percent"> %

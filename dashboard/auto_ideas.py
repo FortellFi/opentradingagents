@@ -161,7 +161,7 @@ HOW = {
                                                         "and first line of your strategies. No keys, no balances, no trades. It has "
                                                         "no tools and sees no files."},
         {"title": "The plan is locked", "says": "The markets, the history, the costs and the pass bar are fixed before any result."},
-        {"title": "The app tests it", "says": "Years of prices on several markets, with the fees and slippage you would pay. "
+        {"title": "The app tests it", "says": "Years of prices on several markets, with the fees, slippage and funding you would pay. "
                                               "The newest six months stay sealed. Only an idea that passes opens them, once."},
         {"title": "One honest result", "says": "Passed, parked, or dropped with one clear cause. A pass can start on paper, "
                                                "for a trial with a fixed end."},

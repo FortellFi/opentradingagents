@@ -85,6 +85,7 @@ EVENT_KINDS: Dict[str, Tuple[str, ...]] = {
     "auto_idea_trial": (), "goal_set": (),   # a paper trial of an idea ended, or how much to make was set (goals.py)
     "auto_idea": (), "auto_ideas_set": (), "auto_idea_read": (),   # one idea ended, its settings changed, or its code was read
     "data_source": (),   # a data source switched on or off: a setting, not a problem
+    "market_alert": (),  # a "tell me when" price watch added, removed or fired (market_alerts.py)
     "agent_model_set": (),   # a preferred model for a kind of work: a setting, grants no right
     "chat_action": (),   # an action the dashboard chat ran or was refused: the chat shows it
 }
