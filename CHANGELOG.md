@@ -786,6 +786,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **A strategy set to Off still leaves its open trade when it turns to the other side.** Only a plain exit got through
+  before, so a reversal left the trade open. The same for a reversal that comes too late to open a new trade. It closes
+  the trade and opens nothing.
 - **A strategy's exit reaches a trade that outlived its simulated one.** A strategy was asked what to do with the position of
   its simulation. When the simulation was stopped out on its own prices and the real trade was not, it was told it held
   nothing and its exit never came. It is now asked once per closed candle with the side really held, and only a way out is

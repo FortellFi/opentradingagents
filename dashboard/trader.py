@@ -1049,6 +1049,14 @@ class Trader:
         out = book_check.judge(look, order)
         return None if out["action"] == "none" else out
 
+    @staticmethod
+    def _leaves(sig: Dict, pos: Optional[Dict]) -> bool:
+        """Whether ``sig`` says to leave ``pos``: an exit, or an entry to the other side, of the
+        strategy that holds it."""
+        if not pos or pos.get("strategy") != sig["strategy"]:
+            return False
+        return sig["action"] == "exit" or signals.side(sig) not in (None, pos.get("side"))
+
     def _handle_signal(self, sig: Dict, settings: Optional[Dict], strategy_risk: Dict,
                        _retry: Optional[Dict] = None, before_entry: bool = False) -> Optional[Dict]:
         """``handle_signal`` under the lock. ``before_entry``: do all that comes before the entry (a
@@ -1057,19 +1065,23 @@ class Trader:
         if not settings or not settings.get("connection"):
             return None
         self._refresh_config()  # size and check against the limits on disk right now
+        leaves = self._leaves(sig, self.positions().get(f"{settings['connection']}:{sig['symbol']}"))
+        no_entry = None   # why only the way out of this signal may be taken
         if settings.get("mode", "off") == "off":
             # Off means stop TRADING, not abandon a trade. An exit for a position this engine
             # opened still goes through, because the alternative is a live position whose
-            # strategy has decided to leave and cannot - left to its stop-loss alone.
-            held = self.positions().get(f"{settings['connection']}:{sig['symbol']}")
-            if not (sig["action"] == "exit" and held and held["strategy"] == sig["strategy"]):
+            # strategy has decided to leave and cannot - left to its stop-loss alone. A turn to
+            # the other side is such an exit too: it closes, and opens nothing.
+            if not leaves:
                 return None
+            no_entry = "it is set to Off, so nothing new was opened"
         if time.time() > sig["expires_at"]:
             # An exit never expires for a position this app holds for that strategy: a late
-            # exit still beats a position its strategy has left. Entries expire as before.
-            held = self.positions().get(f"{settings['connection']}:{sig['symbol']}")
-            if not (sig["action"] == "exit" and held and held["strategy"] == sig["strategy"]):
+            # exit still beats a position its strategy has left. Entries expire as before. A
+            # retry only ever opens, so an expired one is over.
+            if not leaves or (_retry is not None and sig["action"] != "exit"):
                 return _journal("skipped", signal=sig["id"], reason="signal expired before it could be traded")
+            no_entry = no_entry or "the signal came too late to open a new trade"
         with self.lock:
             key = f"{settings['connection']}:{sig['symbol']}"
             pos = self.positions().get(key)
@@ -1088,6 +1100,11 @@ class Trader:
                 if pos and pos["strategy"] == sig["strategy"]:
                     return self._close(key, "exit signal", timing=exit_tmg)
                 return None
+            if no_entry:
+                if not self._leaves(sig, pos):   # closed meanwhile
+                    return None
+                return self._close(key, f"exit signal (the strategy turned {signals.side(sig)}; {no_entry})",
+                                   timing=exit_tmg)
             want = signals.side(sig)
             if want == "short" and not strategy_risk.get("allow_short", True):
                 # As in the backtest: a short this strategy may not take means "flat". It closes
