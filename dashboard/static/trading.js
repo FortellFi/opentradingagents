@@ -1757,10 +1757,25 @@ const LIMIT_NAMES = {
   max_daily_loss_usd: "Daily loss", max_open_positions: "Positions open at once",
   max_notional_usd: "Biggest position", max_orders_per_hour: "Orders per hour",
 };
+/* The account read can run long (a metered venue, a slow network). After this many ms the
+   loading window shows one extra quiet line. The timer is a module singleton: arming it clears
+   any earlier one, and closing or reopening the window clears it, so it cannot repaint a closed
+   or replaced window. */
+const SETUP_SLOW_MS = 8000;
+let setupSlowTimer = null;
+function clearSetupSlow(){ if (setupSlowTimer){ clearTimeout(setupSlowTimer); setupSlowTimer = null; } }
+function armSetupSlow(name){
+  clearSetupSlow();
+  setupSlowTimer = setTimeout(() => {
+    setupSlowTimer = null;
+    if (T.setup && T.setup.name === name && T.setup.loading){ T.setup.slow = true; paintSetup(); }
+  }, SETUP_SLOW_MS);
+}
 export function openSetup(name){
-  T.setup = {name, loading: true, err: null, data: null, acct: 0, edits: {}, limitErr: null,
+  T.setup = {name, loading: true, slow: false, err: null, data: null, acct: 0, edits: {}, limitErr: null,
     busy: false, limitsDone: false, pick: null, pickBusy: null, pickErr: null, mode: null,
     modeBusy: false, modeErr: null};
+  armSetupSlow(name);
   paintSetup();
   loadSetup(name);
 }
@@ -1768,14 +1783,22 @@ export async function loadSetup(name){
   try {
     const j = await getJSON(`/api/connections/setup?name=${encodeURIComponent(name)}`);
     if (!T.setup || T.setup.name !== name) return;
-    T.setup.data = j; T.setup.loading = false;
+    clearSetupSlow();
+    T.setup.data = j; T.setup.loading = false; T.setup.slow = false;
     // if a strategy is already set to trade here, show it as the current pick
     const on = (j.strategies.active || []).find(a => a.connection === name && a.mode && a.mode !== "off");
     if (on){ T.setup.pick = {strategy: on.strategy, symbol: on.symbol}; T.setup.mode = on.mode; T.setup.limitsDone = !j.limits_chosen_by_you ? false : true; }
-  } catch (e){ if (T.setup && T.setup.name === name){ T.setup.loading = false; T.setup.err = e.message; } }
+  } catch (e){ if (T.setup && T.setup.name === name){ clearSetupSlow(); T.setup.loading = false; T.setup.slow = false; T.setup.err = e.message; } }
   paintSetup();
 }
-export function closeSetup(){ T.setup = null; paintSetup(); }
+export function retrySetup(){
+  const su = T.setup; if (!su) return;
+  su.loading = true; su.slow = false; su.err = null;
+  armSetupSlow(su.name);
+  paintSetup();
+  loadSetup(su.name);
+}
+export function closeSetup(){ clearSetupSlow(); T.setup = null; paintSetup(); }
 const curAcct = () => { const su = T.setup, d = su && su.data; return d && (d.accounts || [])[su.acct || 0]; };
 export async function applySetupLimits(){
   const su = T.setup, acct = curAcct(), rec = acct && acct.recommended;
@@ -1916,12 +1939,21 @@ export function setupModalHTML(){
   const su = T.setup; if (!su) return "";
   const d = su.data;
   const title = `Finish setting up ${esc(su.name)}`;
-  const st = stakesOf(d);
-  const sub = st.warn ? `<p class="cxsay warn" style="margin:0">${st.line}</p>` : `<p class="dnote">${st.line}</p>`;
+  // The stakes line makes a claim about the money (real, evaluation or practice). Show it only
+  // once the account answer is here: while it loads, and after an error with no data, say nothing
+  // about the money rather than fall back to "practice".
+  let sub = "";
   let body;
-  if (su.loading) body = `<section class="cxq"><p class="help">Reading your account…</p></section>`;
-  else if (su.err) body = `<section class="cxq"><p class="cxsay warn">${esc(su.err)}</p></section>`;
-  else {
+  if (su.loading){
+    body = `<section class="cxq" role="status"><p class="help" style="display:flex;align-items:center;gap:8px;margin:0"><span class="bt-spin" aria-hidden="true"></span><span>Reading your account…</span></p>`
+      + (su.slow ? `<p class="dnote" style="margin:9px 0 0">This is taking longer than usual. You can close this window, your account stays connected.</p>` : "")
+      + `</section>`;
+  } else if (su.err){
+    body = `<section class="cxq"><p class="cxsay warn" style="margin:0">${esc(su.err)}</p>`
+      + `<p style="margin:11px 0 0"><button type="button" class="dbtn sm" data-tr="setup-retry">Try again</button></p></section>`;
+  } else {
+    const st = stakesOf(d);
+    sub = st.warn ? `<p class="cxsay warn" style="margin:0">${st.line}</p>` : `<p class="dnote">${st.line}</p>`;
     const accts = (d.accounts || []);
     let step1;
     if (!accts.length){
@@ -2000,6 +2032,7 @@ document.addEventListener("click", e => {
   if (a === "install") return void installCcxt();
   if (a === "conn-setup") return void openSetup(t.dataset.name);
   if (a === "setup-close") return closeSetup();
+  if (a === "setup-retry") return void retrySetup();
   if (a === "setup-bg"){ if (e.target === t) closeSetup(); return; }
   if (a === "setup-limits") return void applySetupLimits();
   if (a === "setup-pick") return void setupPick(t.dataset.strategy, t.dataset.symbol);
