@@ -662,7 +662,13 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   accounts. The accounts are told apart in the Account menu beside it, each with its connection and size
   on a second line, and picking one narrows the Desk (and the What if line, which reads one account) to
   that one account. The Account menu lists the venue's accounts, so picking one no longer empties it, and
-  a scope you saved before this change still leads to its venue.
+  a scope you saved before this change still leads to its venue. Following this, three spots that still
+  read the venue name twice for two accounts of one venue now tell them apart by the account (its label,
+  and its connection when two accounts share a label): the Overview card, which shows the named single
+  account when one is picked under "All venues" instead of the "All accounts" title; the equity chart
+  legend; and the Limits per-venue columns, whose corner reads "Per account" when the columns are one
+  venue. The narrow legend and headings clip a long name with an ellipsis and keep the whole name in the
+  hover.
 - A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
 - The activity log check no longer says "edited" when nobody edited anything. When a program was paused while
   it held the log and others wrote more than 50 entries meanwhile, the check took its entry for a changed one.

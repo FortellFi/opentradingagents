@@ -87,6 +87,26 @@ DV.gv = "venue:fortell"; AC.lookback = "a0"; AC.scope = "a0";
 out.menuLookback = acctBar(venueScopeNames());
 AC.lookback = null; AC.scope = "current";
 
+// 6) the single-account hero: "All venues" with one account picked shows that account's card, named,
+//    not the "All accounts" card. Two Fortell accounts both read "Account 1", so the connection tells
+//    them apart.
+setC([FT("ft-a"), FT("ft-b")], AC2);
+DV.gv = "all"; AC.lookback = null; AC.scope = "a1";
+out.heroPick = heroHTML();
+DV.gv = "all"; AC.scope = "current";
+out.heroAllCur = heroHTML();   // no pick: still the All card, and its equity legend tells the two apart
+
+// 7) the Limits per-venue table. Two accounts of one venue head "Per account" with names that differ;
+//    two venues keep "Per venue" and the venue names.
+setC([FT("ft-a"), FT("ft-b")], AC2);
+S.data.trading.limits = {max_total_loss_usd: 6};
+DV.gv = "all"; AC.scope = "current";
+out.limOneVenue = limitsCard([]);
+setC([FT("ft-a"), CC("cc-a")]);
+S.data.trading.limits = {max_total_loss_usd: 6};
+DV.gv = "all"; AC.scope = "current";
+out.limTwoVenues = limitsCard([]);
+
 console.log(JSON.stringify(out));
 """
 
@@ -169,3 +189,40 @@ def test_the_account_menu_survives_picking_one_account():
     assert "Accounts trading now" in o["menuCurrent"]
     assert 'aria-selected="true" data-acscope="a1"' in o["menuPickA"]   # a1 selected, a2 still listed
     assert "data-acmenu" in o["menuLookback"] and "ac-back" in o["menuLookback"]   # look-back keeps the menu
+
+
+def test_all_venues_with_one_account_picked_shows_that_account_named():
+    """Before, an account picked under "All venues" showed its own numbers but was titled "All
+    accounts". Now it shows the single-account card, with the account named."""
+    o = _run()
+    hero = o["heroPick"]
+    assert "All accounts" not in hero               # not the All card any more
+    assert "Account 1" in hero                      # the account is named
+    assert "ft-a" in hero                           # and the connection tells it from the other one
+
+
+def test_the_equity_legend_tells_two_accounts_of_one_venue_apart():
+    """The legend used to read "Fortell" twice for two accounts of one venue."""
+    o = _run()
+    hero = o["heroAllCur"]
+    assert 'class="eqc-lnm">Account 1 (ft-a)' in hero
+    assert 'class="eqc-lnm">Account 1 (ft-b)' in hero
+    # the old bug: two bare venue names in the legend
+    assert 'class="eqc-lnm">Fortell<' not in hero
+
+
+def test_the_limits_columns_tell_two_accounts_of_one_venue_apart():
+    o = _run()
+    one = o["limOneVenue"]
+    assert ">Per account<" in one                   # the corner word follows the columns
+    assert ">Per venue<" not in one
+    assert 'class="lim-hd">Account 1 (ft-a)<' in one
+    assert 'class="lim-hd">Account 1 (ft-b)<' in one
+
+
+def test_the_limits_columns_keep_the_venue_names_for_two_venues():
+    o = _run()
+    two = o["limTwoVenues"]
+    assert ">Per venue<" in two                      # still venues here
+    assert 'class="lim-hd">Fortell<' in two
+    assert "lim-hd" in two and "Account 1" not in two  # no account disambiguation when venues differ

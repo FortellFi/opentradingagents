@@ -331,6 +331,24 @@ const roomTone = v => v.stopped || (v.room != null && v.room <= 0) ? "down" : ""
 // brand name ("Fortell", "Binance") is kept as it is.
 function venueLabel(c){ const v = venueOf(c) || {}, raw = v.brandName || exName(c) || c.name || ""; return /[A-Z]/.test(raw) ? raw : raw.replace(/\b\w/g, m => m.toUpperCase()); }
 function gvMark(c){ const v = venueOf(c) || {}; return markHTML(v.k, v.mark || (venueLabel(c) || "?").slice(0, 2).toUpperCase()); }
+// the piece that tells two accounts of ONE venue apart: the account's label, and the connection name
+// too when two of the peers share a label ("Account 1" on each of two Fortell connections). peers is
+// the set of connections shown side by side; the whole venue when omitted.
+function acctDistinct(c, peers){
+  peers = peers || conns();
+  const label = (acctOf(c.name) || {}).label || c.name;
+  const twin = peers.some(p => p.name !== c.name && vKey(p) === vKey(c) && ((acctOf(p.name) || {}).label || p.name) === label);
+  return twin ? label + " (" + c.name + ")" : label;
+}
+// one short name for a connection shown beside others (the chart legend, the Limits columns): the
+// venue name when it is the only line of its venue among the peers, otherwise the account piece that
+// tells it apart. So two accounts of one venue never both read "Fortell", and two venues keep their
+// venue names. Narrow spots clip this with an ellipsis and keep the full text in a hover title.
+function scopeName(c, peers){
+  peers = peers || conns();
+  const shared = peers.some(p => p.name !== c.name && vKey(p) === vKey(c));
+  return shared ? acctDistinct(c, peers) : venueLabel(c);
+}
 const PAPER_MARK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>`;
 // item 8: the Paper side of the account toggle. Each paper track starts on the same notional, so its
 // equity is that notional plus its net P&L; the account card sums equity, net P&L and (where present)
@@ -495,7 +513,10 @@ function heroHTML(pos){
   const pt = paperTotals();
   const cs = gvConns();
   // Paper counts the paper tracks, whatever venue or account is in view: the All card draws them
-  if (cs.length === 1 && (DV.gv !== "all" || acctViewed()) && !acctIsAll() && !(DV.heroMode === "paper" && pt)) return heroSingle(venueStats(cs[0], pos), pos);
+  // one connection in scope: the single-account card. An account picked under "All venues" narrows the
+  // scope to one connection too (gvScopeNames() !== null), so it shows the same card, with the account
+  // named. With one connection in total and no scope, gvScopeNames() is null, so the All card stands.
+  if (cs.length === 1 && gvScopeNames() !== null && !acctIsAll() && !(DV.heroMode === "paper" && pt)) return heroSingle(venueStats(cs[0], pos), pos);
   // step 5: with no venue connected and no paper track yet, show the paper account you already have
   // (the practice notional), not a dead "No account yet"; it gives one clear next step.
   if (!cs.length && !pt) return paperEmptyHero();
@@ -560,9 +581,13 @@ function heroSingle(v, pos){
   const c = v.c;
   // fixed skeleton: a header label that is always present ("<venue> · <account>"), the stakes tag on
   // the right where the All card carries the Real | Paper toggle
+  // with more than one account on this venue, name the account in view after the venue, so an account
+  // picked under "All venues" reads "Fortell · Account 1", not a bare venue title
+  const multi = conns().filter(p => vKey(p) === vKey(c)).length > 1;
+  const acctNm = !v.ended && multi ? PART_SEP + esc(acctDistinct(c, conns())) : "";
   const hd = v.ended
     ? `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)}${PART_SEP}${esc(v.ended.label)}</span><span class="gv-tag">Ended</span>${heroToggle(!!paperTotals())}</div>`
-    : `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)}${c.account_id ? PART_SEP + "#" + esc(String(c.account_id)) : ""}</span><span class="gv-tag ${v.tag.cls}">${esc(v.tag.word)}</span>${heroToggle(!!paperTotals())}</div>`;
+    : `<div class="d3-herohd"><span class="d3-herottl">${esc(v.brand)}${acctNm}${c.account_id ? PART_SEP + "#" + esc(String(c.account_id)) : ""}</span><span class="gv-tag ${v.tag.cls}">${esc(v.tag.word)}</span>${heroToggle(!!paperTotals())}</div>`;
   const brkKv = pos.filter(p => isNum(p.openPnl)).sort((a, b) => Math.abs(b.openPnl) - Math.abs(a.openPnl))
     .map(p => [`${shortSym(p.symbol)} ${p.side || ""}`.trim(), fmtUsdS(p.openPnl)]);
   const openStat = `<div class="d3-n has-tip"><span class="k">Open P&L</span><span class="v ${toneOf(v.openPnl)}">${fmtUsdS(v.openPnl)}</span>${tipHTML("", {title: "Unrealised, by position", kv: brkKv, note: brkKv.length ? "" : "No open positions right now."})}</div>`;
@@ -795,7 +820,9 @@ function eqMultiChart(stats, pos, range){
     closes.forEach(c => { eq += c.pnl; pts.push({at: c.at, eq}); });
     pts.push({at: Math.max(end, pts[pts.length - 1].at + 1), eq: isNum(v.value) ? v.value : eq + (v.openPnl || 0)});
     if (isNum(v.value)){ const shift = v.value - pts[pts.length - 1].eq; if (isFinite(shift)) pts.forEach(p => (p.eq += shift)); }
-    return {name: v.name || v.brand, color: EQ_COLORS[i % EQ_COLORS.length], baseline: v.baseline, pts, own: !!v.closes};
+    // per-venue lines name themselves so two accounts of one venue never both read "Fortell"; the
+    // all-accounts units already carry their own "label, connection" name
+    return {name: v.name || scopeName(v.c, stats.map(s => s.c)), color: EQ_COLORS[i % EQ_COLORS.length], baseline: v.baseline, pts, own: !!v.closes};
   });
   const cut = rangeCut(range);
   const tset = new Set();
@@ -822,7 +849,7 @@ function eqMultiChart(stats, pos, range){
   const svg = `<svg class="hchart-svg eqc-svg" viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true">${grid}${zero}${lines}</svg>`;
   const lLabels = ticks.map(v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v * 10) / 10) + "%");
   const leftTk = ticks.map((v, k) => `<span class="eqc-tk ${v > 0 ? "up" : v < 0 ? "down" : "mut"}" style="top:${Y(v).toFixed(1)}%">${esc(lLabels[k])}</span>`).join("");
-  const legend = series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("");
+  const legend = series.map(s => `<span title="${esc(s.name)}"><i style="background:${s.color}"></i><span class="eqc-lnm">${esc(s.name)}</span></span>`).join("");
   const pay = encodeURIComponent(JSON.stringify({mode: "m", t: times, xs: times.map(t => +X(t).toFixed(2)), min: lo, max: hi, series: series.map(s => ({n: s.name, c: s.color, p: s.pct, u: s.usd}))}));
   const plot = `<div class="eqc-wrap"><div class="eqc-yl" style="min-width:${axisW(lLabels)}px">${leftTk}</div>`
     + `<div class="hchart eqc" data-chart="${pay}"><div class="eqc-plot">${svg}`
@@ -3826,7 +3853,12 @@ function limitsCard(pos){
     ["Loss floor", stats.map(v => v.floor != null ? floorUsd(v.floor) : "")],
     ["Loss room", stats.map(v => v.venueRoom != null ? fmtUsd(v.venueRoom) : "")],
   ].filter(r => r[1].some(x => x !== ""));
-  const th = `<tr><th>Per venue</th>${stats.map(v => `<th class="num">${esc(v.brand)}</th>`).join("")}</tr>`;
+  // the columns name themselves the same way the chart legend does: the venue alone when it is the only
+  // column of its venue, the account piece when two columns are accounts of one venue. When every column
+  // is then one venue's account, "Per venue" is wrong, so the corner reads "Per account".
+  const colConns = stats.map(v => v.c);
+  const oneVenue = colConns.length > 1 && colConns.every(c => vKey(c) === vKey(colConns[0]));
+  const th = `<tr><th>${oneVenue ? "Per account" : "Per venue"}</th>${stats.map(v => { const nm = scopeName(v.c, colConns); return `<th class="num" title="${esc(nm)}"><span class="lim-hd">${esc(nm)}</span></th>`; }).join("")}</tr>`;
   const vtr = venueRows.map(([l, vals]) => `<tr><td>${esc(l)}</td>${vals.map(x => `<td class="num">${esc(x)}</td>`).join("")}</tr>`).join("");
   const table = venueRows.length ? `<div class="d3-limtbl-wrap"><table class="d3-limtbl">${th}${vtr}</table></div>` : "";
   const gcaps = globalRows.length ? `<div class="d3-limg"><div class="d3-limgh">Global caps<span class="d3-limgs">apply to every venue</span></div>${globalRows.map(([l, val]) => `<div class="d3-limrow"><span class="lab">${esc(l)}</span><span class="val">${esc(val)}</span></div>`).join("")}</div>` : "";

@@ -41,7 +41,7 @@ export function acctParam(){ return encodeURIComponent(acctScope()); }
  *  OK), its own start balance and its own loss floor. */
 export function acctOf(name){
   const c = acConns()[name] || {}, a = acByKey(c.current) || {};
-  return {held: !!(c.hold && c.hold.kind === "changed"), start: a.start_equity, floor: a.floor_usd, key: c.current || null};
+  return {held: !!(c.hold && c.hold.kind === "changed"), start: a.start_equity, floor: a.floor_usd, key: c.current || null, label: a.label || null};
 }
 /** Whether the Desk is showing the accounts trading now (the normal view). */
 export function acctIsCurrent(){ return acctScope() === "current"; }
