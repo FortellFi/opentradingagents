@@ -657,6 +657,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- The Venue menu now lists each venue once. Two accounts of the same venue used to make two rows that both read the same venue name. There is now one row per venue, with a
+  quiet "2 accounts" when it holds more than one, and choosing it scopes the Desk to all of that venue's
+  accounts. The accounts are told apart in the Account menu beside it, each with its connection and size
+  on a second line, and picking one narrows the Desk (and the What if line, which reads one account) to
+  that one account. The Account menu lists the venue's accounts, so picking one no longer empties it, and
+  a scope you saved before this change still leads to its venue.
 - A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
 - The activity log check no longer says "edited" when nobody edited anything. When a program was paused while
   it held the log and others wrote more than 50 entries meanwhile, the check took its entry for a changed one.

@@ -7,7 +7,7 @@ import {esc, isNum, numHTML} from "./util.js";
 import {S, fmtUsd, fmtUsdS, info, render} from "./state.js";
 import {acctBar, acctScope} from "./accounts.js";
 import {getJSON, writeHash} from "./app.js";
-import {DV, gvBar} from "./desk-v3.js";
+import {DV, gvBar, gvScopeConnNames, venueScopeNames} from "./desk-v3.js";
 import {D, loadPaper} from "./desk.js";
 
 // module state: the last payload, the load flag, the active rule filter and the list filters.
@@ -36,7 +36,9 @@ const WI_VERDICT = {"helped": ["helped", "up"], "cost you": ["cost you", "down"]
   "orders failed": ["orders failed", "mut"]};
 
 // the venue scope comes from the shared Desk selector: a connection name, or null for All.
-function wiScope(){ return DV && DV.gv && DV.gv !== "all" ? DV.gv : null; }
+// the What if server call takes ONE connection name. A venue scope with two connections resolves to
+// neither (null), never to one of them silently; a single connection in scope is used as it is.
+function wiScope(){ const names = gvScopeConnNames(); return Array.isArray(names) && names.length === 1 ? names[0] : null; }
 
 // Fetch the report for the current filters. Called when the mode is switched to What if and
 // when a server-side filter changes; never on a page poll. On completion it re-renders Desk.
@@ -503,7 +505,7 @@ export function whatifPage(data, state){
   // item 2: the Real | Paper | What if switch is removed from the What if PAGE (approved for this page
   // only). The venue and account menus stay alone in the bar, as on the Overview.
   let menu = "";
-  try { menu = acctBar(DV.gv === "all" ? null : [DV.gv]); } catch (e){ /* accounts not ready */ }
+  try { menu = acctBar(venueScopeNames()); } catch (e){ /* accounts not ready */ }
   const top = `<div class="d3-bar"><span class="d3-meta"></span>
     <div class="d3-topctl">${bar}${menu}</div></div>`;
   let inner;

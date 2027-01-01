@@ -19,7 +19,7 @@ import {versionLine} from "./version.js";
 import {logCheckLine} from "./logcheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHTML, stakesTag, stopRowTag, venueOf, faultWords} from "./trading.js";
 import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
-import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
+import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctScope, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
 import {AI, aiCard, aiTileLine, aiCodeNotice} from "./autoideas.js";
 
@@ -107,10 +107,47 @@ const esc2 = v => esc(String(v == null ? "" : v));
 // the trading snapshot as the chosen account view sees it (accounts.js): the accounts trading now by
 // default, one ended account, or all of them
 function tr(){ return acctTrading((S.data && S.data.trading) || {}); }
-// gvReal() is the scope every real-money view reads (the hero, positions and live cards).
-function gvReal(){ return DV.gv; }
-// the connections the venue menu scopes to, for the account menu beside it (null: every connection)
-function acNames(){ return gvReal() === "all" ? null : [gvReal()]; }
+// The venue a connection belongs to, as one grouping key: two connections of the same venue
+// share it, so the venue menu lists the venue once and a venue scope
+// covers them all. Matches the brand key the Connect entries use.
+function vKey(c){ const v = venueOf(c) || {}; return v.brand || v.k || c.kind; }
+// The one connection a chosen account sits on, so picking one account in the Account menu narrows
+// the whole page to it even when its venue has several connections.
+function acctScopeConn(){
+  const sc = acctScope();
+  if (sc === "current" || sc === "all") return null;
+  const a = acctAll().find(x => x.key === sc);
+  return a ? a.connection : null;
+}
+// The venue-level scope, before any account narrowing (null means every real connection): a venue
+// scope is ALL that venue's connections. A saved old choice (a bare connection name) is read as its
+// connection's venue, so it still scopes sensibly.
+export function venueScopeNames(){
+  const g = DV.gv;
+  if (!g || g === "all") return null;
+  const names = g.indexOf("venue:") === 0
+    ? conns().filter(c => "venue:" + vKey(c) === g).map(c => c.name)
+    : (() => { const c = conns().find(x => x.name === g); return c ? conns().filter(x => vKey(x) === vKey(c)).map(x => x.name) : []; })();
+  return names.length ? names : null;
+}
+// The connection names the page is scoped to now (null means every connection). An ended account
+// looked back at focuses its own connection; otherwise a current account picked from the Account
+// menu narrows to its one connection, but only while that account is within the venue in scope (so a
+// stale account pick never overrides a new venue choice); otherwise the venue scope stands.
+function gvScopeNames(){
+  const viewed = acctViewed();
+  if (viewed) return [viewed.connection];
+  const venue = venueScopeNames();
+  const acc = acctScopeConn();
+  if (acc && (venue === null || venue.includes(acc))) return [acc];
+  return venue;
+}
+// For the What if page, whose server call takes ONE connection name: the scoped connections, or null.
+export function gvScopeConnNames(){ return gvScopeNames(); }
+// the connections the page is scoped to, for the hero's all-account rows (null: every connection).
+// The Account menu itself lists the venue's accounts (venueScopeNames), not this narrowed scope, so
+// picking one account never empties the menu and you can still switch to another.
+function acNames(){ return gvScopeNames(); }
 // a connection in scope whose new account waits for your OK, so its loss floor is not set yet
 function acWaitingFloor(){ return gvConns().some(c => acctOf(c.name).held); }
 function priceOf(strategy, symbol){
@@ -171,27 +208,41 @@ function gvScopes(){
   const cs = conns();
   const real = cs.filter(c => stakesTag(c).cls !== "t-paper");
   const out = [{key: "all", label: "All venues", kind: "all"}];
-  real.forEach(c => out.push({key: c.name, label: venueLabel(c), c, kind: "venue"}));
+  // one row per VENUE, not per connection: two connections of one venue
+  // make a single row that scopes to them both. The accounts are told apart in the Account
+  // menu beside this one, so the row only says how many there are.
+  const groups = new Map();
+  real.forEach(c => { const k = vKey(c); (groups.get(k) || groups.set(k, []).get(k)).push(c); });
+  for (const [k, group] of groups) out.push({key: "venue:" + k, label: venueLabel(group[0]), c: group[0], conns: group, count: group.length, kind: "venue"});
   // item 9: the selector doubles as a Connections list. Every other supported venue is a "Connect"
   // entry that opens the Connections page at that venue. "Paper" is gone (the account card's Real/Paper
   // toggle covers it).
-  const bk = c => { const v = venueOf(c) || {}; return v.brand || v.k || c.kind; };
-  const connected = new Set(real.map(bk));
+  const connected = new Set(real.map(vKey));
   brandsOf().forEach(b => { if (!connected.has(b.key)) out.push({key: "connect:" + b.key, label: b.name, brand: b, kind: "connect"}); });
   return out;
 }
-// normalize a stale scope (a venue that no longer exists) back to All
-function gvNorm(){ const s = gvScopes(); if (DV.gv !== "all" && !s.some(x => x.key === DV.gv)) DV.gv = "all"; return s; }
+// normalize a stale scope back to something sensible: an unknown key to All, but a saved old choice
+// that is a bare connection name to that connection's venue row (so it still leads somewhere).
+function gvNorm(){
+  const s = gvScopes();
+  if (DV.gv && DV.gv !== "all" && !s.some(x => x.key === DV.gv)){
+    const c = conns().find(x => x.name === DV.gv), vk = c ? "venue:" + vKey(c) : null;
+    DV.gv = (vk && s.some(x => x.key === vk)) ? vk : "all";
+  }
+  return s;
+}
 function gvConns(){
   const cs = conns();
   const ended = acctViewed();   // looking back at an ended account: its own connection only
   if (ended) return [cs.find(c => c.name === ended.connection) || {name: ended.connection, testnet: ended.testnet, removed: true}];
-  if (gvReal() === "all") return cs;
-  return cs.filter(c => c.name === gvReal());
+  const names = gvScopeNames();
+  if (names === null) return cs;
+  const set = new Set(names);
+  return cs.filter(c => set.has(c.name));
 }
-export function gvHas(name){ if (gvReal() === "all") return true; return gvConns().some(c => c.name === name); }
+export function gvHas(name){ const names = gvScopeNames(); return names === null ? true : names.includes(name); }
 // positions within the current venue scope; the whole Desk (hero, positions, modal) reads from this
-function scopedPositions(){ const p = openPositions(); return gvReal() === "all" ? p : p.filter(x => gvHas(x.connection)); }
+function scopedPositions(){ const p = openPositions(); const names = gvScopeNames(); return names === null ? p : p.filter(x => names.includes(x.connection)); }
 // per-venue figures, never summed with another venue. Mirrors the sidebar venue cards: realised is
 // attributed to a connection by the journal's connection tag (or the sole connection when untagged).
 function venueStats(c, allPos){
@@ -369,12 +420,15 @@ export function gvBar(){
     if (s.kind === "connect") return `<button class="gv-item gv-connect" data-connectven="${esc(s.brand.key)}" title="Connect ${esc(s.label)} on the Connections page">${gvBrandMark(s.brand)}<span class="gv-nm">${esc(s.label)}</span><span class="gv-connectbtn">Connect</span></button>`;
     // with no venue connected there is nothing to scope, so "All venues" is hidden and a venue (none
     // exist in this case) would read as a plain status line rather than a selectable option
+    // a quiet count when a venue holds more than one connection (two accounts of the same venue): the
+    // accounts themselves are told apart in the Account menu beside this one
+    const count = s.kind === "venue" && s.count > 1 ? `<span class="gv-tag gv-count">${s.count} accounts</span>` : "";
     if (!scopeable && (s.kind === "all" || s.kind === "venue")){
       if (s.kind === "all") return "";
-      return `<div class="gv-item gv-static">${gvScopeMark(s)}<span class="gv-nm">${esc(s.label)}</span><span class="gv-tag gv-connected">Connected</span></div>`;
+      return `<div class="gv-item gv-static">${gvScopeMark(s)}<span class="gv-nm">${esc(s.label)}</span>${count}<span class="gv-tag gv-connected">Connected</span></div>`;
     }
     const sel = s.key === DV.gv;
-    const badge = s.kind === "venue" ? `<span class="gv-tag gv-connected">Connected</span>` : "";
+    const badge = s.kind === "venue" ? `${count}<span class="gv-tag gv-connected">Connected</span>` : "";
     return `<button class="gv-item${sel ? " on" : ""}" role="option" aria-selected="${sel}" data-gv="${esc(s.key)}">${gvScopeMark(s)}<span class="gv-nm">${esc(s.label)}</span>${badge}</button>`;
   };
   // the menu is in two labelled sections: "Connected" over the venues already connected (plus the "All"
@@ -441,7 +495,7 @@ function heroHTML(pos){
   const pt = paperTotals();
   const cs = gvConns();
   // Paper counts the paper tracks, whatever venue or account is in view: the All card draws them
-  if ((DV.gv !== "all" || acctViewed()) && cs.length && !acctIsAll() && !(DV.heroMode === "paper" && pt)) return heroSingle(venueStats(cs[0], pos), pos);
+  if (cs.length === 1 && (DV.gv !== "all" || acctViewed()) && !acctIsAll() && !(DV.heroMode === "paper" && pt)) return heroSingle(venueStats(cs[0], pos), pos);
   // step 5: with no venue connected and no paper track yet, show the paper account you already have
   // (the practice notional), not a dead "No account yet"; it gives one clear next step.
   if (!cs.length && !pt) return paperEmptyHero();
@@ -938,7 +992,7 @@ function equityPanel(h, pos, paper){
   // sum across venues (one venue's room cannot cover another's loss), so they are dropped there and the
   // per-venue breach alert and the Limits-card rows carry the story instead.
   const realFloored = paper ? [] : gvConns().filter(x => stakesTag(x).cls !== "t-paper").map(x => venueStats(x, pos)).filter(v => v.room != null);
-  const summedScope = !paper && DV.gv === "all" && realFloored.length >= 2;
+  const summedScope = !paper && realFloored.length >= 2;
   let statsRow = "";
   if (!paper && acctViewed()){
     // a looked-back, ended account has nothing open and no live room: keep the three labels (so the
@@ -997,7 +1051,7 @@ function equityPanel(h, pos, paper){
       // this chart (the one for several venues) has no trade dots and no floor line: each is per account
       c.legend += `<span class="ac-noline">Trade dots and the loss floor line are on each account's own view</span>`;
     }
-    else if (DV.gv === "all" && live.length >= 2) c = eqMultiChart(live, pos, range);
+    else if (live.length >= 2) c = eqMultiChart(live, pos, range);
     else c = eqSingleChart(eqSingleSeries(ser.baseline, ser.floor, h ? h.value : null, ser.openPnl, scopeCloses(), h ? h.endAt : null, h ? h.booked : null), range, false);
   }
   // no chart heading (the headline already labels it). The range switch rides the sub-stat row; the
@@ -2535,7 +2589,7 @@ export function paintActivity(){
    venue polling: open orders are the stop and target we track locally for each open position. ── */
 function durWord(ms){ const s = Math.max(0, ms / 1000), d = s / 86400, h = s / 3600; return d >= 1 ? Math.round(d) + "d" : h >= 1 ? Math.round(h) + "h" : Math.max(1, Math.round(s / 60)) + "m"; }
 function posEmpty(title, line){ return `<div class="pos-empty">${emptyState(EMPTY_ICONS.pos, title, line)}</div>`; }
-function scopedJournal(){ return (tr().journal || []).filter(e => DV.gv === "all" || gvHas(e.connection)); }
+function scopedJournal(){ const names = gvScopeNames(); return (tr().journal || []).filter(e => names === null || names.includes(e.connection)); }
 function paperPositions(){
   return (D.paper || []).filter(t => t.position).map(t => ({symbol: t.symbol, side: t.position.side, strategy: t.strategy,
     connection: "Paper", entry: t.position.entry, price: null, stop: null, target: null, distPct: null, riskUsd: null,
@@ -2967,7 +3021,7 @@ export function positionsPage(){
   // paper's order tabs have nothing to filter; every other tab carries the filter bar
   const filters = (paper && (tab === "orders" || tab === "history")) ? "" : posFilterBar(tab, filterRows, kinds);
   // the Account menu (accounts.js) sits with the venue menu; its notice is in the sidebar now
-  return `<div class="pos-wrap pagepad"><div class="pos-bar"><div class="pos-ctl">${gvBar()}${acctBar(acNames())}${heroToggle(!!pt)}</div></div>
+  return `<div class="pos-wrap pagepad"><div class="pos-bar"><div class="pos-ctl">${gvBar()}${acctBar(venueScopeNames())}${heroToggle(!!pt)}</div></div>
     <div class="pos-tabwrap">${tabBar}</div>${filters}<div class="pos-body">${body}</div></div>`;
 }
 export function paintPositions(){
@@ -3820,7 +3874,7 @@ export function renderDeskV3(){
   startStage();
   return `<div id="deskv3" class="pagepad ${overview ? "d3-overview" : "d3-pipeline"}">
     <div class="d3-bar"><span class="d3-meta" data-livecount="${liveN}">${esc(meta)}</span>
-      <div class="d3-topctl">${!overview && typeof whatifChip === "function" ? whatifChip(WI.data) : ""}${gvBar()}${acctBar(acNames())}</div></div>
+      <div class="d3-topctl">${!overview && typeof whatifChip === "function" ? whatifChip(WI.data) : ""}${gvBar()}${acctBar(venueScopeNames())}</div></div>
     <section class="d3-sub d3-ov"${overview ? "" : " hidden"} aria-label="Overview">
       ${acctWith("current", () => limitBreachAlerts(scopedPositions()))}
       <div class="d3-toprow">${heroHTML(pos)}${positionsPanel(pos)}</div>

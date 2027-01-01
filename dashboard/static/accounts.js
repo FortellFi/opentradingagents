@@ -76,14 +76,22 @@ export function acctTrading(t){
 }
 
 /* ── the account menu, next to the venue menu ─────────────────────────── */
+// a short second line to tell two accounts apart: two connections of one venue can each
+// label their account "Account 1", so the connection's own name, and its size when known, disambiguate.
+function acSize(a){ const v = isNum(a.last_equity) ? a.last_equity : isNum(a.start_equity) ? a.start_equity : null; return isNum(v) ? fmtUsd(v) : ""; }
 function acMenuItems(names){
   const all = acList().filter(a => !names || names.includes(a.connection));
   const cur = all.filter(a => a.current);
   const items = [{key: "current", label: cur.length === 1 ? cur[0].label : "Accounts trading now", tag: "Now", tagCls: "gv-connected"}];
+  // more than one account trades now (two connections of one venue): list each so the user can narrow
+  // to just one, each with the connection name (and size) to tell two same-named accounts apart
+  if (cur.length > 1) cur.slice().sort((x, y) => String(x.connection).localeCompare(String(y.connection)))
+    .forEach(a => { const sz = acSize(a);
+      items.push({key: a.key, label: a.label, sub: `${a.connection}${sz ? ", " + sz : ""}`, tag: "Now", tagCls: "gv-connected"}); });
   all.filter(a => !a.current).sort((x, y) => (y.ended_at || 0) - (x.ended_at || 0)).forEach(a => {
     const r = acResult(a);
     const when = a.legacy ? "Before accounts were kept" : a.state === "ended" ? `Ended ${acDay(a.ended_at)}` : "Not read";
-    items.push({key: a.key, label: a.label, sub: `${when}${isNum(r) ? ", " + fmtUsdS(r) : ""}`, tag: a.state === "ended" ? "Ended" : "", tagCls: ""});
+    items.push({key: a.key, label: a.label, sub: `${a.connection}, ${when}${isNum(r) ? ", " + fmtUsdS(r) : ""}`, tag: a.state === "ended" ? "Ended" : "", tagCls: ""});
   });
   items.push({key: "all", label: "All accounts"});
   return items;

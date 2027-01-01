@@ -2008,7 +2008,7 @@ def test_the_venue_selector_always_shows_and_carries_connect_links(page, d, tmp_
     assert "All venues" in live                                        # "All venues" always reads at the top
     assert 'class="gv gv-static-cur"' not in live                      # one venue: a real dropdown, not static
     assert "No venue yet" not in live                                  # one venue names that venue, not the empty word
-    assert 'data-gv="all"' in live and 'data-gv="demo-exchange"' in live  # both choices are selectable with one venue
+    assert 'data-gv="all"' in live and 'data-gv="venue:fortell"' in live  # both choices are selectable (the venue row is keyed by venue)
     heroall, heropaper = out["heroall"], out["heropaper"]
     for h in (heroall, heropaper):                                     # the switch is in the account card ...
         card = h[h.index('class="d3-herohd"'):h.index('class="d3-nums"')]
@@ -2029,7 +2029,7 @@ def test_the_venue_selector_always_shows_and_carries_connect_links(page, d, tmp_
          "capital_usd": 500, "testnet": False}]}}
     live2 = render(pg2, d, tmp_path)["heroall"]
     assert 'class="gv"' in live2 and 'class="gv-cur"' in live2
-    assert 'data-gv="all"' in live2 and 'data-gv="demo-exchange"' in live2 and 'data-gv="binance-main"' in live2
+    assert 'data-gv="all"' in live2 and 'data-gv="venue:fortell"' in live2 and 'data-gv="venue:ccxt"' in live2
     assert 'data-gv="paper"' not in live2
 
 
