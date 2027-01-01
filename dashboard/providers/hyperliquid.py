@@ -138,7 +138,24 @@ def funding_rows(rows: list) -> List[Tuple[int, float]]:
 def funding(symbol: str, start_ms: int, end_ms: int, timeout: float = 20.0,
             dex: str = "") -> List[Tuple[int, float]]:
     """Settled hourly funding of one perp, paged forward from ``start_ms``."""
-    c, raw, cursor = coin(symbol, dex), [], start_ms - 3_600_000
+    return funding_rows(_funding_raw(symbol, start_ms - 3_600_000, end_ms, timeout, dex))
+
+
+def settled_rows(rows: list) -> List[Tuple[int, float]]:
+    """Hyperliquid funding rows -> [(settled_ms, fraction of notional, longs pay)], each hour's
+    rate as paid. Split out so tests can feed it."""
+    return sorted((int(r["time"]), float(r["fundingRate"])) for r in rows)
+
+
+def funding_settled(symbol: str, start_ms: int, end_ms: int, timeout: float = 20.0,
+                    dex: str = "") -> List[Tuple[int, float]]:
+    """Every hourly settlement of one perp in ``[start_ms, end_ms]``, as paid. Hyperliquid
+    charges ``position size x oracle price x rate`` every hour."""
+    return settled_rows(_funding_raw(symbol, start_ms, end_ms, timeout, dex))
+
+
+def _funding_raw(symbol: str, start_ms: int, end_ms: int, timeout: float, dex: str) -> list:
+    c, raw, cursor = coin(symbol, dex), [], start_ms
     while cursor <= end_ms:
         until = ratelimit.blocked_until("hyperliquid")
         if until:
@@ -166,4 +183,4 @@ def funding(symbol: str, start_ms: int, end_ms: int, timeout: float = 20.0,
         if nxt <= cursor:
             break
         cursor = nxt
-    return funding_rows(raw)
+    return raw

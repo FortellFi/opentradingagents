@@ -1075,3 +1075,32 @@ def test_an_open_trade_of_the_ended_account_does_not_hide_the_new_ones(strat_hom
         r = _held("ZEPH", hour, 20)
         rows.append({**r, "account": account})
     assert len(whatif.dedupe_state_floods(rows)) == 2
+
+
+def test_each_account_is_judged_on_its_own_floor(strat_home):
+    # One connection, two accounts one after the other, and the second one has a tighter floor of its
+    # own ($3) than the shared one ($50): $4 at risk on it is past its floor. The first account's
+    # $40 gain is another account's money.
+    from dashboard import accounts
+    data = accounts._empty()
+    data["accounts"] = {"a1": {"key": "a1", "label": "Account 1", "connection": "demo-exchange", "state": "ended"},
+                        "a2": {"key": "a2", "label": "Account 2", "connection": "demo-exchange", "state": "active", "floor_usd": 3.0}}
+    data["connections"] = {"demo-exchange": {"current": "a2", "legacy": {"to": "a1", "earlier": "a1"}}}
+    accounts._save(data)
+    day = 86400
+    old, new = f"s:ZEPH:{T0 * 1000}:enter_long", f"s:NODE:{(T0 + 9 * day) * 1000}:enter_long"
+    log = ([{**_rej(old, conn="demo-exchange", at=T0 + 3700)}]
+           + _took("GLID", T0 + day, 4.0, 40.0, conn="demo-exchange")
+           + [{**_rej(new, conn="demo-exchange", at=T0 + 9 * day + 3700), "account": "a2"}]
+           + [{**e, "account": "a2"} for e in _took("GLID", T0 + 20 * day, 4.0, 1.0, conn="demo-exchange")])
+    sigs = [_sig("s", "ZEPH", T0 * 1000, 98.0, 104.0), _sig("s", "NODE", (T0 + 9 * day) * 1000, 98.0, 104.0)]
+    outcomes = {whatif._okey(k, "demo-exchange"): {"ended": "target", "r": 1.0, "exit_ts": x}
+                for k, x in ((old, (T0 + 7200) * 1000), (new, (T0 + 10 * day) * 1000))}
+    cfg = {"limits": {"max_risk_per_trade_usd": 10.0, "max_open_positions": 1, "max_total_loss_usd": 50.0}}
+    kw = dict(home=strat_home, cfg=cfg, trade_log=log, signals=sigs, outcomes=outcomes)
+    a = whatif.build(account="current", **kw)["all_at_once"]
+    assert a["accounts"] == 1 and a["floor_usd"] == 3.0
+    assert a["worst_case_low_usd"] == pytest.approx(-4.0) and a["floor_breached"] is True
+    a = whatif.build(account="all", **kw)["all_at_once"]
+    assert a["accounts"] == 2 and a["floor_usd"] == 3.0 and a["floor_breached"] is True
+    assert a["worst_case_connection"] == "demo-exchange (Account 2)"

@@ -209,7 +209,8 @@ def _problem() -> Optional[str]:
 # ------------------------------------------------------------------ the offer
 
 def cost(count: int = COUNT) -> str:
-    return f"Uses your own AI plan: usually {count} to {2 * count} questions. An idea that passes starts on paper, never with real money."
+    second = " One or two more for each idea that passes, to check it with a second build." if _ai()._read()["settings"]["second_build"] else ""
+    return f"Uses your own AI plan: usually {count} to {2 * count} questions.{second} An idea that passes starts on paper, never with real money."
 
 
 def _set_now() -> Dict[str, Any]:

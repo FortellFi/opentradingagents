@@ -255,8 +255,52 @@ return {"action": "flat", "reason": "crowd not short"}
   USD-M perpetual while prices are spot), `hyperliquid` and `tradexyz` (funding only). Others
   have none, and backtest or paper says so. The backtest JSON's `inputs` block shows the
   coverage; say it to the user when it is short ("open interest covers the last 29 of 250 days").
-- The funding a strategy READS is not the funding it is CHARGED. Charging is still
-  `--funding-bps` on the backtest, a flat rate you choose; reading it changes no cost.
+- The funding a strategy READS is not the funding it is CHARGED. A backtest charges the venue's
+  funding on every perpetual, whether the strategy reads it or not (see "Costs" below); reading it
+  changes no cost.
+
+**Inputs from an outside source** (SEC, CFTC, GDELT, alternative.me) come by market symbol, not from the
+candle source, so they work on any `data:`. Each needs its source switched on under Data
+(`opentradingagents sources`). Say so to the user before you use one: while the source is off the value
+is `None` and the strategy opens nothing.
+
+- `insider_buy_usd`, `insider_buyers` (US stocks, from SEC Form 4): dollars of open-market insider
+  purchases and the number of distinct insiders who bought over the trailing 90 days, known at the
+  filing's acceptance time. `None` off a US stock, before coverage, or when the source is off.
+
+```yaml
+inputs: [insider_buyers]   # needs the "Insider buying" source on; US stocks only
+```
+
+```python
+b = candles[-1]["insider_buyers"]       # distinct insiders who bought in the last 90 days; None if unknown
+if b is not None and b >= 3:
+    return {"action": "long", "stop": candles[-1]["close"] * 0.95, "reason": f"{b} insiders buying"}
+return {"action": "flat", "reason": "no insider cluster"}
+```
+
+- `spec_net_pct`, `spec_net_pct_rank` (commodities OTA knows, from the CFTC Commitments of Traders
+  report): large speculators' net futures position as a percent of open interest, and where that sits
+  in its own trailing 3-year range (0-100), mapped by exact contract code. Known only from the day the
+  report is published (Friday weekly, now Wednesday and Friday), never the position date. `None` off a
+  mapped commodity or when the source is off.
+- `fund_holders`, `fund_holders_chg`, `fund_shares_chg_pct` (US stocks and ETFs, from SEC Form 13F):
+  how many investment managers reported holding it at the latest quarter end, the change from the
+  quarter before, and the percent change in their shares. Known only from 30 days after the SEC's
+  quarterly data set window closed, never the quarter end. Read from data the user built with
+  `funds TICKER --build`; a strategy never downloads it. `fund_shares_chg_pct` is `None` when a split
+  or a CUSIP change cannot be ruled out. `None` too when the quarter is over 120 days old.
+- `news_tone`, `news_tone_z` (any market, from GDELT): the article-weighted average tone of the news
+  matching `news_phrase` over the last 7 complete UTC days (below 0 is negative), and that number in
+  standard deviations from its own last 180 days. A day with no articles is unknown, never neutral.
+  `news_phrase` is required: the exact words to search, never a bare ticker.
+- `crypto_mood` (any market, from alternative.me): the Crypto Fear and Greed Index, 0 to 100. One
+  value for the whole crypto market, computed from Bitcoin, not a reading of the coin traded.
+
+```yaml
+inputs: [news_tone, fund_holders_chg]
+news_phrase: "Apple Inc"          # or one per market: {AAPL: "Apple Inc", MSFT: "Microsoft"}
+```
 
 ### `market_open`: for a stock that trades 24/7
 
@@ -364,7 +408,22 @@ If the result warns that costs were assumed, say so and ask where the user plans
 On a stock that trades 24/7 a stop hit as the US market opens also loses up to 0.25 R more than planned
 (`costs.open_stop`); say how many stops paid it. Never compare such a run with one made without it.
 
-For a strategy that holds for days on a perpetual market, add `--funding-bps PER_8H` (positive means longs pay shorts, pro-rated by the time held, so hours missing from the data count too); leave it at 0 for spot, since the backtester does not know the instrument type.
+Costs are five things, and the result's `costs` has each one: the fee, the slippage, the slippage of
+a stop (`stop_slippage_bps`), funding, and the stops at the US open just described. `costs.charged_usd`
+is what each took over the run in dollars (the slippage of a stop is in `slippage`), and `costs.says`
+and `costs.funding.says` are the plain sentences to pass on.
+
+- **Funding** is charged at every settlement a position was held through: the venue's own settled
+  history, else a named stand-in (the Binance perpetual of the same coin), else a stated typical rate.
+  When `costs.funding.assumed` is true a warning says so: tell the user that part is a guess.
+  `--funding-bps PER_8H` charges a flat rate in its place (positive means longs pay shorts, pro-rated
+  by the time held, so hours missing from the data count too) and `--funding-bps 0` charges none. Spot prices with no venue picked pay none.
+- **Slippage** is the venue's usual number until the user has 30 real entries on that venue; from
+  there it is the mean of their own fills. Stops get their own mean from 30 stop fills on, without the
+  stops that filled as the US market opened: those are the cost above.
+  `--slippage-bps` and `--stop-slippage-bps` replace them.
+- A run saved before funding was charged says "made without funding" on the page. Do not compare
+  its return with a newer run: run it again, or give the new one `--funding-bps 0`.
 
 Read the result and check each of these. Every one is a real bug that passes `validate`:
 

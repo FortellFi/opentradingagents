@@ -18,6 +18,7 @@ NOW = 1798761600000   # 2027-01-01 00:00 UTC
 def _module(name):
     src = (STATIC / f"{name}.js").read_text()
     src = re.sub(r"^import .*;$", "", src, flags=re.M)
+    src = 'var assetMark = () => "";\n' + src  # stub the asset-mark import the harness drops
     return re.sub(r"^export ", "", src, flags=re.M)
 
 

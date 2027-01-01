@@ -348,7 +348,26 @@ candles); switching one off or loosening it is done in the dashboard, where the 
 `$CLI trading` and `limits --set` show whether a pause is running right now. Choosing a pause
 is not choosing the money limits, so it never flips `limits_are_default`.
 
-Offer these only when the user asks for them or talks about a run of losses or a losing streak,
+**Trade size while losing.** Off by default (`same`). `smaller`: once part of the total loss limit is
+used (the nearer of the user's limit and the venue's), your agent risks less per trade, and the usual
+size again under that mark. Shipped as from 50% used, half the usual risk; up to 3 steps. `bigger` is
+the opposite and reaches the loss limit faster: say so whenever it comes up. New entries only; the
+hard limits all apply after it. A loss that cannot be read means the smallest size. With strategy weights
+on, both apply, the weight first (80%, then half of that); `bigger` never lifts a trade over its weight,
+unless the user let weights go above 100%.
+
+```
+$CLI size-rule                               # the rule, and is_default until somebody chose one
+$CLI size-rule --now                         # also reads each account: what a new trade would risk
+$CLI size-rule --mode smaller --step 50:50 --step 75:25   # after the user said yes
+```
+
+The CLI can switch `smaller` on or make it stricter. Going back to `same`, a later mark, a larger size
+and `bigger` are the user's own step on the dashboard (Connections, Your limits); the CLI refuses and
+says so. `limits` shows the rule as `size_while_losing`, an approval and a position say why their size
+changed in `size_note`. Never choose it for the user. Backtests and paper do not model it.
+
+Offer the pauses only when the user asks for them or talks about a run of losses or a losing streak,
 and never pick the numbers for them silently: say what each does and let the user choose. They
 are not modelled in backtests or paper. Try them knowing: in one past-data test of 180 strategy
 and market pairs on 4h crypto, pausing after 3 stops in 24 hours made the worst drop somewhat
@@ -592,6 +611,13 @@ raise risk or loosen a limit. It is read-only and never places, closes or change
 checked while the dashboard runs: `stale: true` means nothing has checked them for a while,
 so what `positions` shows may already be out of date - say so. `foreign` lists positions open
 on the account that opentradingagents did not open (another agent's, or opened by hand).
+
+## When the position check is late
+
+`$CLI trading` starts with `says` and shows `position_check.late: true` when the open positions were not
+checked at the venue for three times their pace. Tell the user, in those words. Stops placed at the exchange
+still work. Look whether the dashboard runs, and whether the computer is overloaded (many programs or tests at
+once). The page says the same, and "This computer is busy" while its numbers are old.
 
 ## Waiting for something to happen
 

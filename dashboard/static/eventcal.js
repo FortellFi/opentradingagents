@@ -9,6 +9,7 @@
  *  Names are prefixed `ec`/`EC` so the render harness, which inlines every module into one scope,
  *  sees no clash. */
 import {$, esc, setHTML} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {getJSON, post} from "./app.js";
 import {itip} from "./state.js";
 
@@ -66,7 +67,7 @@ export function ecSection(){
       ${cov.map(c => `<span>${esc(c.name)}: ${esc(ecDay(c.covered_to_day))}, checked ${esc(ecDay(c.checked_day))}</span>`).join("")}</div>
     ${(d.past || []).length ? `<details class="sr-details"><summary>Latest releases</summary><ul class="ec-list">${d.past.map(e => ecRow(e, now)).join("")}</ul></details>` : ""}
     ${held.length ? `<details class="sr-details"><summary>New trades held lately (${held.length})</summary><ul class="ec-list ec-held">${held.map(h =>
-      `<li><b>${esc(h.symbol || "")}</b><span>${esc(h.strategy || "")}</span><span>${esc(ecLocal(Number(h.at) * 1000))}</span></li>`).join("")}</ul></details>` : ""}
+      `<li><b>${assetMark(h.symbol || "")}${esc(h.symbol || "")}</b><span>${esc(h.strategy || "")}</span><span>${esc(ecLocal(Number(h.at) * 1000))}</span></li>`).join("")}</ul></details>` : ""}
     <p class="dnote">The pause that holds new trades around these is ${rule.on ? "on" : "off"}. <a class="link" data-view="profile" role="button" tabindex="0">Set it on Your profile</a></p>
     ${on ? `<div class="sr-actions"><button type="button" class="dbtn sr-test" data-ecrefresh ${EC.busy ? "disabled" : ""}>${EC.busy ? "Checking…" : "Check for changed dates"}</button></div>`
       : `<p class="dnote">To check for changed dates, switch on Fed meeting dates or US jobs and CPI dates above.</p>`}

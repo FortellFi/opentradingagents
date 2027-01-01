@@ -74,3 +74,18 @@ def test_auto_ideas_set_reads_as_on_off_paused_resumed_run_or_settings():
 def test_a_hostile_reason_is_escaped():
     html = _run({"event": "auto_idea", "strategy": "x", "result": "fail", "says": "<img src=x onerror=1>"})
     assert "<img" not in html
+
+
+def test_a_second_build_reads_as_a_measuring_line_not_a_pass_or_fail():
+    same = _run({"event": "second_build", "strategy": "sample-trend", "symbol": "BTCUSDT",
+                 "state": "same", "says": "Both builds entered together.", "id": "sb-1"})
+    assert "Second build" in same and "sample-trend" in same
+    assert "same build" in same and "Both builds entered together." in same
+    differ = _run({"event": "second_build", "strategy": "box-fade", "state": "differ",
+                   "says": "The second built a wider stop."})
+    assert "builds differ" in differ and "The second built a wider stop." in differ
+    nb = _run({"event": "second_build", "strategy": "gap-go", "state": "not_built",
+               "says": "The words did not pin the exit."})
+    assert "could not rebuild" in nb
+    # not the raw fallback ("second build" lower-case with the symbol dangling)
+    assert "Second build" in same
