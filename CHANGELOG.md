@@ -786,6 +786,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **A strategy's exit reaches a trade that outlived its simulated one.** A strategy was asked what to do with the position of
+  its simulation. When the simulation was stopped out on its own prices and the real trade was not, it was told it held
+  nothing and its exit never came. It is now asked once per closed candle with the side really held, and only a way out is
+  taken from the answer. Nothing opens because of it.
 - **An open gain that a stop can still give back now counts as risk.** The room before your loss limit comes from the
   account's value, which already holds open gains and losses, but an open trade was counted from its entry to its stop. A
   trade with $0.70 at risk and a $2.00 open gain can give back $2.70 and counted as $0.70, and an open loss counted twice

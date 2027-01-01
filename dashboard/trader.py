@@ -213,6 +213,19 @@ def _trade_changed(row: Dict, since: int) -> bool:
     return max(float(x or 0) for x in (row.get("since"), row.get("changed_at"), switched)) >= since
 
 
+def opened_before_close(pos: Dict, bar_ts: int, tf_ms: int) -> bool:
+    """Whether the candle ``bar_ts`` closed after ``pos`` opened, so an exit may be decided on it.
+    Both its open time and the candle its entry signal was made on must be older; without a
+    readable open time the answer is no."""
+    opened = pos.get("opened_at")
+    if not _finite(opened) or bar_ts + tf_ms <= opened * 1000:
+        return False
+    try:
+        return bar_ts > int(str(pos.get("signal") or "").split(":")[-2])
+    except (IndexError, ValueError):   # a position found at the venue has no signal on record
+        return True
+
+
 #: Journal fields that can hold text a venue sent back.
 _VENUE_TEXT = ("error", "reason", "reasons", "detail", "warnings", "message", "note", "account_loss_error")
 
