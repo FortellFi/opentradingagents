@@ -37,7 +37,8 @@ const svRow = (k, v) => v ? `<div class="tprow"><span class="cakey">${k}</span><
 /* ── the facts: one row a question, the figure the fact worked out, and where it can mislead on hover ── */
 const SV_LABEL = {best_trades: "Without the best 5 trades", quarters: "Best quarter taken away", costs_doubled: "Costs doubled",
   costs_doubled_rerun: "Costs doubled", nearby: "Settings moved 20%", untuned: "Newest part, never tuned", baselines: "Against holding",
-  sides: "Long and short", span: "Trades and years", tries: "Ideas tried", overlap: "Same bet as another"};
+  sides: "Long and short", span: "Trades and years", tries: "Ideas tried", overlap: "Same bet as another",
+  late_entry: "If you enter late"};
 const SV_ORDER = Object.keys(SV_LABEL);
 /* A result in R said in dollars at the user's usual risk, the percent beside it. Null without both. */
 function svMoney(r, pct){
@@ -59,6 +60,10 @@ function svResult(f){
     return svMoney(n.without_best_r, n.without_best_return_pct) || [`${n.without_best_return_pct}%`, n.best ? `best ${n.best}` : ""];
   if (k === "costs_doubled" && isNum(n.estimated_return_pct)) return [`${n.estimated_return_pct}%`, was];
   if (k === "costs_doubled_rerun" && isNum(n.doubled_return_pct)) return [`${n.doubled_return_pct}%`, `was ${n.base_return_pct}%`];
+  if (k === "late_entry" && Array.isArray(n.rows) && n.rows.length){
+    const row = n.rows.find(x => x.key === "candle") || n.rows[0];
+    return [row.word || "", isNum(row.left_pct) ? `${row.left_pct}% left` : ""];
+  }
   if (k === "nearby" && n.counts && n.counts.ran) return [`${n.counts.held} of ${n.counts.ran} hold up`, ""];
   if (k === "untuned" && isNum(n.untuned_return_pct))
     return svMoney(n.untuned_r, n.untuned_return_pct) || [`${n.untuned_return_pct}%`, isNum(n.untuned_trades) ? `${n.untuned_trades} trades` : ""];

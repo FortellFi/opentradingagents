@@ -284,7 +284,7 @@ def _page_forward(symbol: str, timeframe: str, newest: int) -> List[dict]:
 # ------------------------------------------------------------------ disk cache (closed candles)
 
 def _cache_path(symbol: str, timeframe: str):
-    return state.home() / "cache" / f"phoenix-{market(symbol)}-{timeframe}.csv"
+    return state.home() / "cache" / f"phoenix-{state.safe_name(market(symbol))}-{timeframe}.csv"
 
 
 def _read_cache(path) -> List[dict]:

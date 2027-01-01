@@ -7,6 +7,7 @@
  *  the entire reason paper runs at all.
  */
 import {DASH, esc, fmtPct, isNum, marketHoursLine, PART_SEP, pct1} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {getJSON} from "./app.js";
 import {D, PRACTICE_USD, RULE_ROWS, costed, fundingOf, openStopOf, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
@@ -670,7 +671,7 @@ export function btDetail(r, runs){
   const mk = [...byMk.values()].sort((a, b) => (b.sh ?? -99) - (a.sh ?? -99));
   const shMax = Math.max(1, ...mk.map(x => Math.abs(x.sh || 0)));
   const markets = mk.length ? `<table class="btv-mk"><thead><tr><th>Market</th><th class="num">Return</th><th class="btv-mksh">Sharpe</th></tr></thead><tbody>${mk.slice(0, 8).map(x =>
-    `<tr${x.n === r.n ? ` class="on"` : ""}><td class="btv-mkm">${esc(shortSymSafe(x.sym))}</td><td class="num ${toneOf(x.ret)}">${fmtPct(x.ret, 1)}</td>
+    `<tr${x.n === r.n ? ` class="on"` : ""}><td class="btv-mkm">${assetMark(x.sym)}${esc(shortSymSafe(x.sym))}</td><td class="num ${toneOf(x.ret)}">${fmtPct(x.ret, 1)}</td>
       <td class="btv-mksh"><div class="barbg sm"><i class="${(x.sh || 0) >= (rules.sharpe_min || 1) ? "up" : (x.sh || 0) < 0 ? "down" : "warn"}" style="width:${(Math.abs(x.sh || 0) / shMax * 100).toFixed(0)}%"></i></div><span class="btv-mkshv">${isNum(x.sh) ? x.sh.toFixed(2) : "n/a"}</span></td></tr>`).join("")}</tbody></table>`
     : `<div class="dempty" style="padding:4px 0">Only this market has a saved run.</div>`;
   // parameters + pass/fail rules
@@ -693,7 +694,7 @@ export function btDetail(r, runs){
   return `${crumb(0, "Desk")}
   ${runningBannerFor(r.strategy)}
   <div class="btv-head">
-    <div class="btv-who"><h1><a class="stratlink" href="${stratHref(r.strategy)}" title="Open the ${esc(r.strategy)} strategy page">${esc(r.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>${sym ? ` <span class="btv-sym">${esc(shortSymSafe(sym))}${tf ? PART_SEP + esc(tf) : ""}</span>` : ""}
+    <div class="btv-who"><h1><a class="stratlink" href="${stratHref(r.strategy)}" title="Open the ${esc(r.strategy)} strategy page">${esc(r.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>${sym ? ` <span class="btv-sym">${assetMark(sym)}${esc(shortSymSafe(sym))}${tf ? PART_SEP + esc(tf) : ""}</span>` : ""}
       ${tries > 1 ? `<span class="btv-trypick">${themedSelect("det.try", String(r.n),
         runs.slice().sort((a, b) => b.n - a.n).map(x => [String(x.n), `try #${x.n} of ${tries}, ${x.verdict === "pass" ? "passed" : "failed"}`]),
         "Which backtest run")}</span>` : ""}</h1>
@@ -1071,7 +1072,7 @@ export function paperDetail(t, run, cmp){
     : `<button class="dbtn ${allowLive ? "primary" : ""}" data-golive="${esc(t.strategy)}|${esc(t.symbol)}" ${allowLive ? "" : "disabled"} title="Only you can switch an exchange on">Go live</button>`;
   const head = `<div class="btv-head">
     <div class="btv-who"><h1><a class="stratlink" href="${stratHref(t.strategy, t.symbol)}" title="Open the ${esc(t.strategy)} strategy page">${esc(t.strategy)}<span class="mxgo" aria-hidden="true">→</span></a>
-      <span class="btv-sym">${esc(shortSymSafe(t.symbol))}${t.timeframe ? PART_SEP + esc(t.timeframe) : ""}</span></h1>
+      <span class="btv-sym">${assetMark(t.symbol)}${esc(shortSymSafe(t.symbol))}${t.timeframe ? PART_SEP + esc(t.timeframe) : ""}</span></h1>
       ${stageRow.description ? `<p class="btv-desc">${esc(stageRow.description)}</p>` : ""}</div>
     <div class="btv-verdict ${ans.cls}">
       <span class="btv-vic">${ans.vic}</span>

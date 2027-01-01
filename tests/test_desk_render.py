@@ -29,7 +29,12 @@ def module(name: str) -> str:
     src = (STATIC / f"{name}.js").read_text()
     # no re.S: with it, ".*?;" spans lines and swallows the code after the imports
     src = re.sub(r"^import .*;$", "", src, flags=re.M)
-    return re.sub(r"^export ", "", src, flags=re.M)
+    src = re.sub(r"^export ", "", src, flags=re.M)
+    # assetMark (assetmark.js) is imported by many views to show a logo beside a ticker; the mark
+    # is aria-hidden decoration, so a faithful stub returns nothing. `var`, so inlining several
+    # modules together never trips a redeclaration. assetmark.js itself is rendered for real in
+    # test_asset_marks.py.
+    return 'var assetMark = () => "";\n' + src
 
 
 def state_line(name: str) -> str:
@@ -1282,6 +1287,7 @@ __LIBRARY__
 __NEWS__
 __DESK__
 const aiCodeNotice = () => "";      // autoideas.js, rendered in test_autoideas_render.py
+const aeCard = () => "", leCard = () => "";
 __SCEPTIC__
 __STRATEGY__
 Object.assign(SV, __SV_STATE__);

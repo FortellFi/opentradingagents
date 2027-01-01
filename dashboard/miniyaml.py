@@ -6,7 +6,7 @@ maps, quoted/unquoted strings, numbers, booleans, null and ``#`` comments.
 """
 import json
 import re
-from typing import Any, List, Tuple
+from typing import Any, List, Optional, Tuple
 
 
 class YAMLError(ValueError):
@@ -61,10 +61,7 @@ def _block(lines, pos, indent):
     out = {}
     while pos < len(lines) and lines[pos][0] == indent:
         text = lines[pos][1]
-        m = re.match(r"^([^:]+?):(?:\s+(.*))?$", text)
-        if not m:
-            raise YAMLError(f"expected 'key: value', got {text!r}")
-        key, rest = m.group(1).strip().strip("\"'"), (m.group(2) or "").strip()
+        key, rest = _key_value(text)
         pos += 1
         if rest:
             out[key] = _scalar(rest)
@@ -75,6 +72,22 @@ def _block(lines, pos, indent):
     return out, pos
 
 
+def _quoted_key(text: str) -> Optional[Tuple[str, str]]:
+    """``(key, value)`` of a pair whose key is quoted, so it may hold a colon (``"xyz:GOLD": 2``)."""
+    m = re.match(r"""^\s*("[^"]*"|'[^']*')\s*:(?:\s+|$)(.*)$""", text)
+    return (m.group(1)[1:-1], m.group(2).strip()) if m else None
+
+
+def _key_value(text: str) -> Tuple[str, str]:
+    quoted = _quoted_key(text)
+    if quoted:
+        return quoted
+    m = re.match(r"^([^:]+?):(?:\s+(.*))?$", text)
+    if not m:
+        raise YAMLError(f"expected 'key: value', got {text!r}")
+    return m.group(1).strip().strip("\"'"), (m.group(2) or "").strip()
+
+
 def _scalar(s: str) -> Any:
     s = s.strip()
     if s.startswith("[") and s.endswith("]"):
@@ -82,7 +95,7 @@ def _scalar(s: str) -> Any:
     if s.startswith("{") and s.endswith("}"):
         out = {}
         for part in _split(s[1:-1]):
-            k, _, v = part.partition(":")
+            k, v = _quoted_key(part) or part.partition(":")[::2]
             out[k.strip().strip("\"'")] = _scalar(v)
         return out
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":

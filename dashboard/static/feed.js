@@ -2,6 +2,7 @@
 import {$, DASH, cls, esc, fmtPct, isNum, orderWords, PART_SEP} from "./util.js";
 import {detailsButton} from "./details.js";
 import {S, actCls, actWord, active, ago, byId, fmtClock, fmtDT, fmtFeedTime, fmtP, fmtUsd, human, idOf, now, p2, sigKey, sigLog, upnl} from "./state.js";
+import {assetMark} from "./assetmark.js";
 import {accountLabel, exName, markHTML, paintExpiry, stakesTag, venueOf} from "./trading.js";
 import {stratHref} from "./desk.js";
 import {gvHas, positionOpenPnl, positionStopDist} from "./desk-v3.js";
@@ -47,7 +48,7 @@ export function feedHTML(limit, keep){
       <button class="fline" data-sigopen="${esc(key)}" aria-expanded="${open}">
         <span class="t">${fmtFeedTime(ts)}</span>
         <span class="a ${actCls(s.action)}">${actWord(s.action)}</span>
-        <span class="sym ell">${esc(s.symbol)}</span>
+        <span class="sym ell">${assetMark(s.symbol)}${esc(s.symbol)}</span>
         <span class="p">${fmtP(s.price)}</span>
         <span class="who ell">${esc(s.strategy)}${s.timeframe ? PART_SEP + esc(s.timeframe) : ""}</span>
       </button>${detail}
@@ -131,6 +132,8 @@ export function paintClock(){
   const killed = !!(S.data && S.data.trading && S.data.trading.kill_switch);
   let s = "live", txt = "Live";
   if (!S.sse){ s = "wait"; txt = S.data ? "Reconnecting…" : "Connecting…"; }
+  else if (S.behind){ s = "wait"; txt = "This computer is busy"; }
+  else if (((S.data && S.data.trading) || {}).position_check && S.data.trading.position_check.late){ s = "wait"; txt = "Position check late"; }
   else if (polled.length && ws.polled_ok === false){ s = "wait"; txt = "Market feed retrying…"; }
   else if (!active().length){ s = "idle"; txt = "Connected"; }
   // a polled source has no socket to connect, so a down socket (ws.connected false) is not a
@@ -212,7 +215,7 @@ function stripItems(){
     if (near) fields.push({f: "near", v: `${dist.toFixed(1)}% to stop`, cls: "warn"});
     if (pnl != null) fields.push({f: "pnl", v: stripUsd(pnl), cls: pnl >= 0 ? "up" : "down"});
     const short = noStop ? `${sym} no stop` : near ? `${sym} ${dist.toFixed(1)}% to stop` : pnl != null ? `${sym} ${stripUsd(pnl)}` : sym;
-    out.push({key: "pos:" + (id || sym), u: noStop ? 85 : near ? 80 : 40, cls: (noStop || near) ? "warn" : "",
+    out.push({msym: p.symbol, key: "pos:" + (id || sym), u: noStop ? 85 : near ? 80 : 40, cls: (noStop || near) ? "warn" : "",
       goto: "positions", id, lab: noStop ? "No stop" : near ? "Near stop" : "Open", short, fields});
   });
   // 3. a fill or close from the journal in the last few minutes
@@ -221,7 +224,7 @@ function stripItems(){
       const sym = stripSym(e.symbol); if (!sym) return;
       const closed = e.event === "closed";
       const pnl = closed && isNum(e.pnl) ? " " + stripUsd(e.pnl) : "";
-      out.push({key: "fill:" + e.event + ":" + sym + ":" + (e.at || 0), u: 60, goto: "activity",
+      out.push({msym: e.symbol, key: "fill:" + e.event + ":" + sym + ":" + (e.at || 0), u: 60, goto: "activity",
         id: e.strategy ? idOf(e.strategy, e.symbol) : "", lab: "Just " + (closed ? "closed" : "opened"),
         short: `${closed ? "closed" : "opened"} ${sym}${pnl}`,
         fields: [{f: "v", v: sym + pnl, cls: closed && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down") : ""}]});
@@ -231,7 +234,7 @@ function stripItems(){
     const sym = stripSym(r.symbol || ""), ph = r.phase || "running";
     const pct = isNum(r.progress) ? ` ${Math.round(Math.max(0, Math.min(1, r.progress)) * 100)}%` : "";
     const who = [r.strategy, sym].filter(Boolean).join(" ") || "a backtest";
-    out.push({key: "bt:" + (r.strategy || sym || "bt"), u: 50, goto: "desk",
+    out.push({msym: r.symbol, key: "bt:" + (r.strategy || sym || "bt"), u: 50, goto: "desk",
       id: r.strategy ? idOf(r.strategy, r.symbol) : "", lab: "Backtest",
       short: `${sym || r.strategy || "backtest"}${pct}`,
       fields: [{f: "v", v: `${who}, ${ph}${pct}`, cls: "warn"}]});
@@ -240,7 +243,7 @@ function stripItems(){
   (sigLog() || []).filter(sg => { const ts = sg.logged_at ? sg.logged_at * 1000 : sg.bar_ts; return isNum(ts) && nowMs - ts <= RECENT; })
     .slice(0, 2).forEach(sg => {
       const sym = stripSym(sg.symbol); if (!sym) return;
-      out.push({key: "sig:" + sym + ":" + (sg.logged_at || sg.bar_ts || ""), u: 45, goto: "desk",
+      out.push({msym: sg.symbol, key: "sig:" + sym + ":" + (sg.logged_at || sg.bar_ts || ""), u: 45, goto: "desk",
         id: sg.strategy ? idOf(sg.strategy, sg.symbol) : "", lab: "Signal",
         short: `${actWord(sg.action)} ${sym}`,
         fields: [{f: "v", v: `${actWord(sg.action)} ${sym}`, cls: actCls(sg.action)}]});
@@ -280,7 +283,7 @@ function stripItems(){
   }
   // 6. the next candle to close, among everything watched: the calm, always-useful fallback
   const next = active().filter(a => a.candle && isNum(a.candle.close_ts)).sort((a, b) => a.candle.close_ts - b.candle.close_ts)[0];
-  if (next) out.push({key: "candle", u: 10, goto: "desk", id: next.id || idOf(next.strategy, next.symbol),
+  if (next) out.push({msym: next.symbol, key: "candle", u: 10, goto: "desk", id: next.id || idOf(next.strategy, next.symbol),
     lab: "Next candle", short: `${stripSym(next.symbol)} ${fmtLeft(next.candle.close_ts - nowMs)}`,
     fields: [{f: "v", v: `${stripSym(next.symbol)} ${fmtLeft(next.candle.close_ts - nowMs)}`, cls: ""}]});
   out.sort((a, b) => b.u - a.u || (a.key < b.key ? -1 : 1));
@@ -293,14 +296,17 @@ function stripItems(){
 }
 function stripItemHTML(it, short){
   const attr = it.id ? ` data-id="${esc(it.id)}"` : it.goto ? ` data-goto="${esc(it.goto)}"` : "";
+  // a mark before the text when the item is about one market (the item carries its raw symbol);
+  // the text is left exactly as it was built
+  const mk = it.msym ? assetMark(it.msym) : "";
   if (short){
     // the phone form: no label chip, one short line that fits next to the Stop-all button at 360px
     const txt = it.short || it.fields.map(f => f.v).join(" ");
-    return `<button type="button" class="ts-item short${it.cls ? " u-" + it.cls : ""}" data-k="${esc(it.key)}"${attr} title="${esc(it.lab)}: open"><span class="ts-f${it.cls ? " " + it.cls : ""}" data-f="short">${esc(txt)}</span></button>`;
+    return `<button type="button" class="ts-item short${it.cls ? " u-" + it.cls : ""}" data-k="${esc(it.key)}"${attr} title="${esc(it.lab)}: open">${mk}<span class="ts-f${it.cls ? " " + it.cls : ""}" data-f="short">${esc(txt)}</span></button>`;
   }
   const inner = it.fields.map(f => `<span class="ts-f${f.cls ? " " + f.cls : ""}" data-f="${esc(f.f)}">${esc(f.v)}</span>`).join(" ");
   return `<button type="button" class="ts-item${it.cls ? " u-" + it.cls : ""}" data-k="${esc(it.key)}"${attr} title="${esc(it.lab)}: open">`
-    + `<span class="ts-lab">${esc(it.lab)}</span>${inner}</button>`;
+    + `<span class="ts-lab">${esc(it.lab)}</span>${mk}${inner}</button>`;
 }
 function stripUpdateNums(el, items){
   // refresh only the value spans, leaving the scrolling track in place so the motion never restarts
