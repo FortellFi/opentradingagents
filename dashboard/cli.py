@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, busy, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
                fewtrades, fingerprint, first_run, floor_odds, ideas, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, paper_account, paper_group, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
@@ -2192,7 +2192,10 @@ def cmd_trading(args) -> None:
         summ["account_scope"] = scope
     dashboard.add_market_hours(cfg, summ["positions"])
     bets = dashboard.effective_bets_for(cfg, summ["positions"]) if summ["positions"] else None
-    _print({**summ, "floors": t.floors(), "effective_bets": bets})
+    # first, and in words, when the open positions are not checked on time (busy.py)
+    late = busy.position_check(summ["checks"], t.positions())
+    _print({**({"says": late["says"]} if late["late"] else {}), **summ, "position_check": late,
+            "floors": t.floors(), "effective_bets": bets})
 
 
 def cmd_liquidation(args) -> None:

@@ -665,6 +665,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **An overloaded computer could stop the position check.** Every page request worked out the whole state on its
+  own, part of it while holding a lock the trading loops need, and read the whole backtest history each time.
+  With a dozen requests at once the open positions went unchecked for 16 minutes. Now the state and the other
+  heavy answers are worked out once for all who ask, never under that lock, and the loops only ask for the state
+  to be sent. When too many requests work at once the page is told "busy" and asks again by itself; Stop all
+  trading, Stop new trades and approvals always go first. A state that could not be renewed in time shows its age.
+  The app also says itself when the position check is late (three times its pace): a line on the page, an item
+  under Alerts, a message to your alert channels when positions are open and it lasts two minutes, and
+  `position_check` in `opentradingagents trading` (`dashboard/busy.py`). No trading rule is changed.
 - A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
 - The activity log check no longer says "edited" when nobody edited anything. When a program was paused while
   it held the log and others wrote more than 50 entries meanwhile, the check took its entry for a changed one.
