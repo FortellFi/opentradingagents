@@ -396,6 +396,9 @@ def test_an_event_stream_never_runs_while_it_holds_a_place(live, page, monkeypat
     got, s = raw(page, "GET /api/events")
     s.close()
     assert b" 503 " in got.split(b"\r\n")[0] and not live.subscribers
+    end = time.time() + 2       # the answer arrives a moment before the place is given back
+    while busy.gate(live)._working._value != busy.WORKING and time.time() < end:
+        time.sleep(0.01)
     assert busy.gate(live)._working._value == busy.WORKING
 
 
