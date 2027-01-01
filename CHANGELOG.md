@@ -21,6 +21,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   loop: it reads the journal, signals and the background price cache and never calls a venue or changes
   a setting. Each account is sized by its own real trades and judged against its own loss floor, and a gain
   is never shown as used from it.
+- **Which ideas pay off**: which kinds of ideas passed your tests, by kind, asset class and timeframe, and a suggestion
+  of what kind to test next. It is a page of its own (`#ideaspay`), opened beside "How it works" of Auto ideas, on or off.
+  Also `opentradingagents ideas` and `ideas next`, `GET /api/ideas` and `/api/ideas/next`. Each strategy counts once, by
+  the main run of each market (`mainrun.py`), judged by today's pass rules. Below 10 passes no kind is named as better.
+  Report only: it starts nothing and changes no setting.
 - **A shorter start: three screens, then your agent finds ideas for you.** The first screens ask what you want to do (with
   "Make" and "Stop if I lose" when you want to trade an account), where you will trade, and "Find ideas for you?". Only the
   goal is needed. Experience, trader type and the pass rules are answered under Your profile, and the loss per trade before
@@ -50,6 +55,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   `/blocks`, `GET` and `POST /api/goal`, `POST /api/auto-ideas/lesson` (the last two never over the remote link); 48
   more indicator functions; `library/blocks/` and `library/facts.json`, this project's own words. It is still off until
   you turn it on, settings from before keep working, and nothing here switches trading on.
+- Auto ideas judges a new idea on the whole account (`goals.from_the_start`): all of its loss limit and all of its goal,
+  as on the first day, not what is left today. Near the limit every idea used to be turned away for that reason alone,
+  though it needs weeks on paper first. The pages still show what is left, and a real order is still held to it.
 - **Auto ideas**, off by default (`auto_ideas.py`, `opentradingagents auto-ideas`, `GET /api/auto-ideas`, `/list`
   and `/how`, `POST /api/auto-ideas/on`, `/pause`, `/run` and `/settings`, the `auto_ideas` event). While the
   dashboard is open, every 2, 4, 8 or 24 hours, your own agent program writes one new idea, the app locks the
@@ -573,6 +581,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- **A signal that is checked too long after its candle closed no longer opens a trade.** It opened before, at
+  whatever the price was by then. Now that one entry is skipped, on Auto and on Ask me, and the journal says "this
+  signal was checked N min after its candle closed, so it may be old". The limit is 5 minutes on candles of 1h and
+  longer and a tenth of the candle on shorter ones, never less than 2 minutes. Every other trade opens as usual, and
+  exits, stops and closes always go out. A signal missed while the app was off or asleep still follows your late
+  signal setting; retries, approvals and a strategy switched on in the middle of a candle work as before.
 - Turning trading back on after the kill switch is the user's step, in the dashboard: `unkill` is
   removed, and **Resume trading** now shows on every banner that says trading is stopped, also while
   a position is still open. The dashboard's web address refuses what loosens when the call does not
@@ -654,6 +668,9 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 
 ### Fixed
 - A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
+- The activity log check no longer says "edited" when nobody edited anything. When a program was paused while
+  it held the log and others wrote more than 50 entries meanwhile, the check took its entry for a changed one.
+  It now says that the order of these entries cannot be checked, as it did for fewer of them.
 - The backtest now fills four edge cases the way live trading does. **A backtest you run again can show
   other numbers than before, with the same rules and the same prices**; a saved run keeps its numbers until
   you run it again, paper results are worked out again by themselves. Longs and shorts are treated the same.

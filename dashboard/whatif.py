@@ -94,6 +94,7 @@ RULE_LABELS: List[Tuple[str, str]] = [
     ("no_stop", "The signal had no stop"),
     ("stop_wrong_side", "The stop was on the wrong side"),
     ("late_signal", "Missed while the app was off"),
+    ("delayed_signal", "Checked too long after its candle closed"),
     ("other", "Other rule"),
 ]
 _RULE_LABEL = dict(RULE_LABELS)
@@ -104,6 +105,7 @@ _RULE_LABEL = dict(RULE_LABELS)
 _REASON_GROUPS: Tuple[Tuple[str, str], ...] = (
     ("around a scheduled event", "event_pause"),   # events.PHRASE: first, before the looser words
     ("late signal setting", "late_signal"),
+    ("so it may be old", "delayed_signal"),
     ("kill switch", "trading_off"),
     ("trading is off", "trading_off"),
     ("trading was off", "trading_off"),
