@@ -657,6 +657,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- The live price stream no longer drops again and again with many markets. After a reconnect every market was read and
+  worked out again before the stream was read, which took longer than the minute the venue waits for an answer, so it ended
+  the stream and everything began again, at full processor use. The stream is read at once now, missed candles are read
+  beside it, and only a market with a new closed candle or an open position is worked out again. A closed candle is never
+  decided on while candles before it are missing.
 - A goal you are typing on Your profile is no longer lost when the page repaints. Only a goal with a kind was kept.
 - The activity log check no longer says "edited" when nobody edited anything. When a program was paused while
   it held the log and others wrote more than 50 entries meanwhile, the check took its entry for a changed one.
