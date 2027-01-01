@@ -33,7 +33,8 @@ from . import inputs as inputs_mod
 from . import (accounts, adapters, agent_models, alerts, backtest, book_check, book_record, certs, costs, data, deployments, desk_stats,
                effective_bets as effbets, events,
                exits, floor_odds, leadtime, lessons, library, live_accounts, live_check, logchain,
-               losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, sessions, signals, sources,
+               losing_streak, news_sources, newsgate, odds, orderbook, paper, paper_account, paper_group,
+               review, risk, sceptic, sessions, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
 from . import auto_ideas, busy, first_run, ideas, kept, late_signal, locked_code, plain_words, secrets, weights
@@ -1855,6 +1856,8 @@ class Live:
         threading.Thread(target=self.auto_ideas_loop, daemon=True, name="auto-ideas-clock").start()
         alerts.start_if_needed()   # away alerts: no thread at all unless the user set one up
         threading.Thread(target=self.whatif_loop, daemon=True).start()
+        # paper accounts under a rule set: played again as their bars close, never on a page request
+        threading.Thread(target=paper_account.Refresher().loop, daemon=True, name="paper-accounts").start()
         threading.Thread(target=self.book_record_loop, daemon=True, name="book-record").start()
 
     def _book_markets(self) -> List[Tuple[str, str]]:
@@ -2131,6 +2134,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, {"paper": paper.tracks(self.live.cfg)})
         elif u.path == "/api/paper/detail":
             self._json(200, paper.detail(q["strategy"], q["symbol"], self.live.cfg))
+        elif u.path == "/api/paper-account":
+            # Paper accounts, saved replays and (``?group=ID``) one paper group, from their saved files
+            # only: no price is read, nothing is played and no order can come from here.
+            if q.get("group"):
+                self._json(200, paper_group.page(q))
+            else:
+                self._json(200, {**paper_account.view(), "groups": paper_group.summaries()})
         elif u.path == "/api/live-check":
             # Live vs backtest, computed ON DEMAND when the detail page opens, never on the
             # 2-second state poll. Cached by (last journal row, bar) so a page reopen is free

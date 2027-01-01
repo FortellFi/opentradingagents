@@ -26,3 +26,14 @@ def test_what_it_writes_it_can_read_back(value):
 
 def test_block_documents_still_parse():
     assert miniyaml.safe_load("a:\n  b: 1\nc: [1, 2]\n") == {"a": {"b": 1}, "c": [1, 2]}
+
+
+@pytest.mark.parametrize("text", [
+    'markets:\n  "xyz:GOLD": 10\n  BTC: 8\n',
+    "markets: {'xyz:GOLD': 10, BTC: 8}\n",
+    'markets: {"xyz:GOLD":  10, "BTC": 8}   # a note\n',
+])
+def test_a_quoted_key_may_hold_a_colon(text):
+    want = {"markets": {"xyz:GOLD": 10, "BTC": 8}}
+    assert miniyaml.safe_load(text) == want
+    assert pytest.importorskip("yaml").safe_load(text) == want
