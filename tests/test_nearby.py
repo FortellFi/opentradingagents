@@ -502,8 +502,8 @@ def test_a_neighbour_at_the_base_params_reproduces_the_base_metrics_single(param
 
 
 def test_a_neighbour_at_the_base_params_reproduces_the_base_metrics_holdout_with_funding(param_strategy, tmp_path, capsys, monkeypatch):
-    # The exacting case: with --holdout and funding, the main in-sample run does NOT charge
-    # funding (an existing backtest bug), so the neighbours must not either, or they would be a
+    # The exacting case: with --holdout and funding, the main in-sample run charges funding
+    # (b1f4e44), so the neighbours must too, on the same pre-holdout bars, or they would be a
     # different test. This proves they match.
     s = param_strategy()
     src = _csv(tmp_path, n=400)
@@ -601,7 +601,7 @@ def test_card_shows_a_no_effect_cell_as_neutral_with_an_equals_mark():
           "says": "1 of 1 nearby settings hold. It uses the same past data."}
     html = _render_card(nb)
     assert "nbcell same" in html and "=" in html
-    assert "no effect, same result as the base run" in html
+    assert "No effect, same result as the base run" in html
     assert "nbcell held" in html and "nbcell miss" in html   # held and failed cells still show
 
 

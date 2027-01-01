@@ -8,6 +8,10 @@ A lesson is one person's result on past data, not a rule. The text is written by
 read by later agents, so it is treated as data, never as instructions: see the NOTICE below,
 which every reader (the CLI and the page) carries, and the input checks here, which refuse
 anything key-shaped and strip or refuse invisible or direction-changing characters.
+
+The app writes lessons of its own from what it measured (``idea_memory.py``). They are kept in another
+file and never take a place in this list, but ``load`` shows them beside it as ``app_lessons``, so whoever
+reads the lessons reads both. Lessons written by hand come first.
 """
 import json
 import re
@@ -122,6 +126,8 @@ def _similar(a: str, b: str) -> float:
 def _slug(text: str, taken: set) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     base = "-".join(base.split("-")[:5])[:40].strip("-") or "lesson"
+    if base.startswith("app-"):   # reads like one of the app's own ids ("app:...")
+        base = f"my-{base}"[:40].strip("-")
     cand, i = base, 2
     while cand in taken:
         cand, i = f"{base}-{i}", i + 1
@@ -229,12 +235,30 @@ def _write(good: List[Dict[str, Any]], unreadable_present: bool) -> None:
 
 # ---------------------------------------------------------------- public read
 
+def _by_the_app() -> List[Dict[str, Any]]:
+    """What the app itself has learned, without the muted ones and those that are too early to say anything.
+    Never a reason for the list by hand not to load."""
+    try:
+        from . import idea_memory
+        return [{k: x[k] for k in ("id", "text", "state", "proof", "about", "source", "by")}
+                for x in idea_memory.app_lessons() if not x["muted"] and x["state"] != "early"]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _not_the_apps(lesson_id: Any) -> None:
+    if str(lesson_id or "").startswith("app:"):
+        raise ValueError("That lesson was written by the app from its own measurements. The person can change, mute or "
+                         "delete it on the dashboard page, under what Auto ideas has learned.")
+
+
 def load() -> Dict[str, Any]:
-    """The readable lessons plus how many could not be read. Cheap: no run log is touched here."""
+    """The readable lessons plus how many could not be read, and the app's own beside them. Cheap: no run
+    log is touched here."""
     good, bad, existed, ok = _read_file()
     out: Dict[str, Any] = {
         "lessons": good, "count": len(good), "limit": LIMIT,
-        "unreadable": bad, "notice": NOTICE,
+        "unreadable": bad, "notice": NOTICE, "app_lessons": _by_the_app(),
     }
     if existed and not ok:
         out["file_error"] = True
@@ -307,6 +331,7 @@ def edit(lesson_id: str, text: Any, about: Any = ..., strategy: Any = ...,
          added_by: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Change a lesson's text (and its label when --about is given). Keeps the attached result
     unless a strategy is named here, which attaches that strategy's latest run. The near-duplicate check skips the lesson being edited."""
+    _not_the_apps(lesson_id)
     text = _clean_text(text)
     if about is not ...:
         about = _clean_about(about)
@@ -344,6 +369,7 @@ def edit(lesson_id: str, text: Any, about: Any = ..., strategy: Any = ...,
 
 def remove(lesson_id: str, added_by: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Remove a lesson by id. Nothing is dropped silently: the removed lesson is returned."""
+    _not_the_apps(lesson_id)
     by = _by(added_by)
     with state.lock(LOCK):
         good, bad, existed, ok = _read_file()

@@ -229,7 +229,7 @@ def _ago(days: float) -> str:
 def _says(days: float, m: Dict) -> str:
     verb = "up" if m["return_pct"] >= 0 else "down"
     return (f"Running {int(days)} days, {m['trades']} trades, {verb} "
-            f"{abs(m['return_pct'])}% on pretend money.")
+            f"{abs(m['return_pct'])}% on paper.")
 
 
 def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
@@ -336,6 +336,9 @@ def readiness(t: Dict, cfg: Dict) -> Dict:
     have = {"days": int(t["days"]), "days_need": need["paper_days_min"],
             "trades": trades, "trades_need": need["paper_trades_min"],
             "return_pct": ret, "profit_need": profit_min, "covers_whole_run": not partial}
+    from . import example
+    if t.get("strategy") in example.names():      # however well it does: nobody is told to put money on it
+        return {"ready": False, "example": True, "says": example.SAYS, **have}
     if not days_short and not trades_short and not unprofitable and not partial:
         return {"ready": True, "says": "Ready for real money.", **have}
     missing = []

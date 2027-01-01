@@ -40,7 +40,8 @@ def test_next_reports_the_goal_and_the_first_step(capsys):
     code, out = run(capsys, "next")
     assert code == 0
     assert out["goal"] == "just looking" and out["goal_kind"] == "learn"
-    assert out["step"] == "setup"           # onboarding not finished yet
+    # In the short flow the goal alone finishes setup, so next moves straight on to describe.
+    assert out["step"] == "describe"
     assert [s["id"] for s in out["steps"]] == list(next_step.PATH)
 
 

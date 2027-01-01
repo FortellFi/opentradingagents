@@ -105,13 +105,15 @@ def _load_copy(name: str, fp: str) -> Tuple[Optional[spec.Strategy], Optional[st
         hit = _locked_cache.get(key)
     if hit and hit[0] == sig:
         return hit[1], hit[2]
+    from . import locked_code
     s, problem = None, None
     if not sig or not any(n == "strategy.md" for n, *_ in sig):
         problem = "missing"
     else:
         try:
+            locked_code.mend(folder, name)
             got = spec.load_strategy(folder)
-            if fingerprint.of(got) != fp:
+            if fp not in (fingerprint.of(got), fingerprint.of(got, inputs=False)):
                 problem = "changed"
             else:
                 got.fingerprint = fp
@@ -175,6 +177,7 @@ def save(s: spec.Strategy) -> str:
 
 
 def _save(s: spec.Strategy) -> str:
+    from . import locked_code
     fp = fingerprint.of(s)
     if fp is None:
         raise ValueError(f"{s.name} has no signal.py, so there is nothing to lock")
@@ -190,6 +193,7 @@ def _save(s: spec.Strategy) -> str:
             _write(tmp / n, (src / n).read_bytes())
         if fingerprint.of(spec.load_strategy(tmp)) != fp:
             raise ValueError(f"{s.name} changed on disk while it was being copied; try again")
+        locked_code.carry(src, tmp, s.name)      # before it is in place: code nobody has read stays locked
         for n in names:
             os.chmod(tmp / n, 0o444)   # a reminder, not a guard: the check against the id is the guard
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -369,6 +373,77 @@ def for_row(row: Dict, cfg: Dict) -> Dict:
         s, problem = _heal(name, lf, problem)
     return {"strategy": s, "fingerprint": lf, "locked": lf, "follows": False, "unlocked": False,
             "problem": None if s is not None else _problem_words(problem)}
+
+
+def in_play() -> Dict:
+    """What ``code_in_use`` looks at, read once by a caller that asks for many strategies. ``held`` is None
+    when the open positions cannot be read: then nobody can say which versions are in use."""
+    from . import deployments, trader
+    out: Dict[str, Any] = {"items": deployments.load(), "cfg": {}, "held": None}
+    try:
+        out["cfg"] = state.load_config()
+    except Exception:  # noqa: BLE001 - an unreadable config: the locked copies run, as everywhere
+        pass
+    try:
+        out["held"] = [p for p in state.read_json(trader.POSITIONS, {}).values() if isinstance(p, dict)]
+    except Exception:  # noqa: BLE001 - said by whoever asks
+        pass
+    return out
+
+
+def code_in_use(name: str, symbol: Optional[str] = None, now: Optional[Dict] = None) -> List[Dict]:
+    """Every ``signal.py`` of a strategy of Auto ideas that can run now, live before paper::
+
+        {"version": its short id, "where": ["live ZEPH on v", ...], "path": the file, "runs": True}
+
+    The locked version of each row, the file in the folder for a row that follows the files, and the
+    version each open position was opened under, which still decides its exits (``exit_strategy``, whose
+    fallbacks count too). When nothing runs: the file alone, with ``runs`` False. Empty for every other
+    strategy. It only looks: nothing is healed, locked or run here."""
+    from . import locked_code
+    now = now or in_play()
+    rows = sorted((d for d in now["items"] if d.get("strategy") == name and symbol in (None, d.get("symbol"))),
+                  key=lambda d: d.get("mode") != "live")
+    held = [p for p in now["held"] or [] if p.get("strategy") == name and symbol in (None, p.get("symbol"))]
+    folder = spec.user_dir() / name
+    if not (folder / "strategy.md").exists():   # in another strategies folder: they are gone through once for all
+        if "folders" not in now:
+            now["folders"] = spec.discover()
+        folder = now["folders"].get(name, folder)
+    file = folder / "signal.py"
+    live = {id(p): row_for(name, p.get("symbol") or "", "live", p.get("connection"), now["items"]) for p in held}
+    fps = [d.get("fingerprint") for d in rows] + [position_fp(p, live[id(p)]) for p in held]
+    if not any(locked_code.is_locked(p, name) for p in [file, *(copy_dir(fp, name) / "signal.py" for fp in fps if fp)]):
+        return []
+    out: Dict[Any, Dict] = {}
+
+    def use(fp: Optional[str], where: str, runs: bool = True) -> bool:
+        """``fp`` None: the file in the folder. False when that version is nowhere to be found."""
+        path = file
+        if fp and _load_copy(name, fp)[0] is not None:
+            path = copy_dir(fp, name) / "signal.py"
+        elif fp and current(name)[0] != fp:     # (else the files are that very version, and it is healed from them)
+            return False
+        fp = fp or current(name)[0]
+        e = out.setdefault(fp or str(path), {"version": short(fp) or None, "where": [], "path": path, "runs": runs})
+        e["where"] += [where] if where not in e["where"] else []
+        return True
+
+    def of_row(d: Dict) -> Optional[str]:
+        return None if follows(d, now["cfg"]) else d.get("fingerprint")
+    for d in rows:
+        use(of_row(d), f"{d.get('mode')} {d.get('symbol')}" + (f" on {d['venue']}" if d.get("venue") else ""))
+    for p in held:
+        row, where = live[id(p)], f"open position {p.get('symbol')}" + (f" on {p['connection']}" if p.get("connection") else "")
+        if row and follows(row, now["cfg"]):
+            use(None, where)
+            continue
+        fp = position_fp(p, row)
+        if not (fp and use(fp, where)) and not (row and row.get("fingerprint") and use(row["fingerprint"], where)):
+            use(None, where)
+    if not out:
+        use(None, "not running", runs=False)
+    return list(out.values())
 
 
 def _problem_words(problem: Optional[str]) -> str:
@@ -613,6 +688,15 @@ def _cached_changes(name: str, old_fp: str, old: spec.Strategy, new_fp: str, new
     return hit
 
 
+def _edited(name: str, lf: Optional[str], fpc: Optional[str]) -> bool:
+    """Whether the files are another version than the locked one. A copy locked before the inputs
+    counted has an older id for the same rules, so it is compared by the id it would get now."""
+    if not (lf and fpc) or fpc == lf:
+        return False
+    old, _ = _load_copy(name, lf)
+    return old is None or fingerprint.of(old) != fpc
+
+
 def _day(ts: Optional[int]) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(int(ts))) if ts else "an unknown date"
 
@@ -628,7 +712,7 @@ def status(row: Dict, cfg: Optional[Dict] = None, held: Optional[Dict[str, Dict]
     out = {"mode": row["mode"], "venue": row.get("venue"), "fingerprint": lf, "short": short(lf),
            "locked_at": row.get("locked_at"), "origin": row.get("lock_origin"),
            "follows_files": r["follows"] and bool(lf), "current": fpc, "current_short": short(fpc),
-           "edited": bool(lf and fpc and fpc != lf), "folder": "ok" if sc is not None else "unreadable",
+           "edited": _edited(name, lf, fpc), "folder": "ok" if sc is not None else "unreadable",
            "folder_error": err if sc is None else None, "problem": r["problem"] if lf else None,
            "opens_trades": r["strategy"] is not None,
            "tested": verdict(name, lf, symbol) if lf else None, "changes": None, "edited_tested": None,
@@ -703,13 +787,13 @@ def diff(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str] =
     lf, fpc = row.get("fingerprint"), st["current"]
     old, _ = _load_copy(strategy, lf) if lf else (None, None)
     _, new, _ = current(strategy)
-    if lf and fpc and fpc != lf and old is not None and new is not None:
+    if st["edited"] and old is not None and new is not None:
         out["changes"] = changes(old, new, full=True)
         out["says"] = (f"Edited since it started: {out['changes']['says']}. "
                        f"{st['edited_tested']['says']} Switch with `opentradingagents version-switch {strategy} "
                        f"--symbol {symbol.upper()}" + (f" --venue {row.get('venue')}" if mode == "live" else "")
                        + " --confirm-switch` once the user said yes.")
-    elif lf and fpc == lf:
+    elif lf and fpc and not st["edited"]:
         out["says"] = "Not edited since it started: the files are the version it runs."
     else:
         out["says"] = st["says"]
@@ -753,6 +837,7 @@ def switch(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str]
     s_new = spec.get(strategy)          # the files now; one that cannot be read cannot be switched to
     if not s_new.built:
         raise ValueError(f"{strategy} has no signal.py now, so there is nothing to switch to")
+    spec.refuse_unclear_names(s_new.path, strategy)
     if s_new.is_universe:
         raise ValueError(deployments.universe_refusal(strategy))
     fp_new = fingerprint.of(s_new)

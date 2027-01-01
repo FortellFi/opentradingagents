@@ -1,5 +1,6 @@
 """`opentradingagents` command line. Every command prints JSON so agents can parse it."""
 import argparse
+import calendar
 import json
 import math
 import re
@@ -8,11 +9,12 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from . import (__version__, accounts, alerts, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
-               fewtrades, fingerprint, floor_odds, funding as funding_mod, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
+from . import (__version__, accounts, alerts, auto_draft, auto_ideas, backtest, book_check, book_record, case_against, certs, codecheck, costs as costs_mod, dashboard, data, deflated, deployments, events, exits,
+               fewtrades, fingerprint, first_run, floor_odds, funding as funding_mod, inputs as inputs_mod, kept, late_signal, leadtime, lessons, library, liquidation,
                live_accounts, live_check, logchain, losing_streak, markets, nearby, news_sources, newsgate, odds, paper, pauses, pooled,
                random_entry, review, risk, sceptic, sessions, share, sources, spec, state, switchoff, testplan,
                trader, universes, variants, versions, weights, whatif)
+from . import plain_words
 from .providers import sec_edgar, treasury
 
 
@@ -21,7 +23,8 @@ def _print(obj) -> None:
         obj = {**obj, "error": f"This could not be saved ({kept.status()['error']}), so it has no effect once this "
                                f"command ends. Orders to close that it sent did go out. Free some space and run it "
                                f"again, or do it on the dashboard page."}
-    json.dump(obj, sys.stdout, indent=2, default=str)
+    # errors and reasons in plain words, the original beside each as ``detail`` (plain_words.py)
+    json.dump(plain_words.payload(obj), sys.stdout, indent=2, default=str)
     sys.stdout.write("\n")
 
 
@@ -63,7 +66,7 @@ def cmd_list(args) -> None:
                 "note": "Each list is today's members, so a backtest over it carries "
                         "survivorship bias."})
         return
-    rows = []
+    rows, now = [], versions.in_play()
     for name, folder in spec.discover().items():
         try:
             s = spec.load_strategy(folder)
@@ -73,7 +76,7 @@ def cmd_list(args) -> None:
                          "markets": s.markets, "data": s.data,
                          "tags": s.tags, "description": s.description,
                          "backtest": {k: summary[k] for k in ("return_pct", "max_drawdown_pct", "trades", "sharpe")}
-                         if summary else None})
+                         if summary else None, **deployments.auto_code(s.name, now=now)})
         except spec.SpecError as e:
             rows.append({"name": name, "error": str(e)})
     if not rows:
@@ -98,7 +101,7 @@ def cmd_show(args) -> None:
         out["inputs"] = s.inputs
     if s.warnings:
         out["warnings"] = s.warnings
-    _print(out)
+    _print({**out, **deployments.auto_code(s.name)})
 
 
 def cmd_validate(args) -> None:
@@ -228,6 +231,42 @@ def _open_stop_for(args, cfg: dict, source: str, symbol: str, timeframe: str) ->
     return sessions.open_stop(cfg, source, symbol, timeframe, typed=getattr(args, "open_stop_cost", None))
 
 
+def _day(ms: int) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(ms / 1000))
+
+
+def _until_arg(text: str) -> int:
+    """``--until``: the start of a day (UTC) in ms. Only candles closed by then are used."""
+    try:
+        at = calendar.timegm(time.strptime(text, "%Y-%m-%d")) * 1000
+    except ValueError:
+        raise argparse.ArgumentTypeError("a date as YYYY-MM-DD") from None
+    if at > time.time() * 1000:
+        raise argparse.ArgumentTypeError("a date in the past")
+    return at
+
+
+def _history(args, source: str, symbols: List[str], timeframe: str):
+    """The candles of a run, ``(by market, skipped)``. With ``--until`` the same number of them, before that day."""
+    until, newer = getattr(args, "until", None), 0
+    if until:
+        size = data.timeframe_ms(timeframe)
+        newer = int((time.time() * 1000 - until) // size) + 2
+    if len(symbols) > 1:
+        got, skipped = data.load_many(source, symbols, timeframe, args.bars + newer)
+    else:
+        got, skipped = {symbols[0]: data.load(source, symbols[0], timeframe, args.bars + newer)}, []
+    if until:
+        for m in list(got):
+            got[m] = [c for c in got[m] if c["ts"] + size <= until][-args.bars:]
+            if len(got[m]) < data.MIN_BARS:
+                skipped.append({"symbol": m, "error": f"only {len(got.pop(m))} candles before {_day(until)}, "
+                                                      f"need at least {data.MIN_BARS}"})
+        if len(got) < min(2, len(symbols)):
+            raise SystemExit("too few prices: " + "; ".join(f"{x['symbol']}: {x['error']}" for x in skipped))
+    return got, skipped
+
+
 def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_for) -> dict:
     """What a backtest does, in the words a test plan keeps (``testplan.differences``). The same
     function writes the plan and reads a run, so the two never name a setting differently.
@@ -240,7 +279,9 @@ def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_f
     # the event pause in force on each market; a pooled or ranked run does not apply it
     rec = {testplan.market_word(m): events.rule_record(events.gate_for(s, m[0])) for m in markets if len(m) == 1}
     held = {k: v for k, v in rec.items() if v}
-    return {"markets": markets, "timeframe": s.timeframe, "bars": args.bars, "data_source": source,
+    # history that stops before a date is another history: a run without it is not the planned one
+    bars = f"{args.bars} up to {_day(args.until)}" if getattr(args, "until", None) else args.bars
+    return {"markets": markets, "timeframe": s.timeframe, "bars": bars, "data_source": source,
             "holdout_pct": args.holdout or 0, "oos_gap": str(args.oos_gap),
             "exits": None if s.is_universe else _exits(args, s, cfg), "rules": dict(cfg["rules"]),
             "costs": {testplan.market_word(m): cost(m) for m in markets}, **({"event_pause": held} if held else {})}
@@ -248,7 +289,7 @@ def _plan_now(args, s, cfg: dict, source: str, markets: List[List[str]], costs_f
 
 #: The backtest flags a test plan locks. ``--plan`` runs with the plan's own.
 PLAN_FLAGS = ("symbol", "symbols", "universe", "all_markets", "bars", "data", "venue", "fee_bps", "slippage_bps",
-              "funding_bps", "stop_slippage_bps", "open_stop_cost", "time_limit", "trail", "holdout", "oos_gap")
+              "funding_bps", "stop_slippage_bps", "open_stop_cost", "time_limit", "trail", "holdout", "oos_gap", "until")
 
 
 def _typed(args, name: str) -> bool:
@@ -269,8 +310,8 @@ def _use_plan(args, s) -> None:
     plan = mine[-1]
     if plan["problem"]:
         raise ValueError(f"plan {plan['id']} cannot be run: {plan['problem']}. Lock a new one with --change")
-    # a plan from before these costs names none
-    flags = {"open_stop_cost": None, "stop_slippage_bps": None, **plan["flags"]}
+    # a plan from before these costs, or from before --until, names none
+    flags = {"open_stop_cost": None, "stop_slippage_bps": None, "until": None, **plan["flags"]}
     planned = flags.pop("symbol") or []
     other = [k for k, v in flags.items() if _typed(args, k) and getattr(args, k) != v]
     if args.symbol and args.symbol.upper() not in planned:
@@ -486,7 +527,7 @@ def _backtest_pooled(args, s: spec.Strategy, cfg: dict, source: str) -> None:
                          "e.g. csv:data/{symbol}.csv")
     charged = _costs(args, cfg, s)
     inputs_mod.require(s, source)
-    candles, skipped = data.load_many(source, wanted, s.timeframe, args.bars)
+    candles, skipped = _history(args, source, wanted, s.timeframe)
     pooled_inputs = {}
     if s.inputs:
         for sym in list(candles):
@@ -591,7 +632,8 @@ def cmd_backtest(args) -> None:
     ti["now"] = _plan_now(args, s, cfg, source, [this_symbols], lambda m: charged)
     _plan_or_refuse(args, s, ti)
     if s.is_universe:
-        candles = {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols}
+        candles = (_history(args, source, symbols, s.timeframe)[0] if getattr(args, "until", None) else
+                   {sym: data.load(source, sym, s.timeframe, args.bars) for sym in symbols})
         funds = {sym: _funding_for(charged, sym, candles[sym], s.timeframe) for sym in candles}
         paid = {"funding_bps": args.funding_bps or 0.0,
                 "funding_by_symbol": {k: v["events"] for k, v in funds.items() if v["events"] is not None} or None}
@@ -604,7 +646,7 @@ def cmd_backtest(args) -> None:
         _event_not_applied(res, s, symbols)
     else:
         inputs_mod.require(s, source)
-        candles = data.load(source, symbol, s.timeframe, args.bars)
+        candles = _history(args, source, [symbol], s.timeframe)[0][symbol]
         candles, used_inputs = inputs_mod.attach(s, source, symbol, candles)
         funds = {symbol: _funding_for(charged, symbol, candles, s.timeframe)}
         paid = {"funding_bps": args.funding_bps or 0.0, "funding_events": funds[symbol]["events"],
@@ -914,6 +956,7 @@ def _finish_backtest(args, s, res, cfg, source, ti, fp,
             **({"inputs": res["inputs"]} if res.get("inputs") else {}),
             code=ti["this"]["code"],   # the rules without their settings: a copy under another name shares it
             **({"test_plan": res["test_plan"]} if res.get("test_plan") else {}),
+            **({"until": args.until} if getattr(args, "until", None) else {}),
             **(record_extra or {}),
         )
         res["run"] = run["n"]
@@ -1222,11 +1265,93 @@ def cmd_promote(args) -> None:
                                   tags=state.agent_tags(), checked=ready["track"].get("fingerprint"))
     st = versions.status(res)
     _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol), "version": st,
+            **deployments.auto_code(args.name),
             "says": (f"It runs version {st['short']}, the rules it was "
                      + ("tested on paper with" if args.to == "live" else "started with")
                      + ". An edit to its files reaches it only when the user switches it "
                        "(opentradingagents version-switch)."
                      + (" " + st["says"] if st.get("edited") else ""))})
+
+
+def _names(text: Optional[str]) -> Optional[List[str]]:
+    return None if text is None else [x.strip() for x in text.split(",") if x.strip()]
+
+
+def cmd_auto_ideas(args) -> None:
+    """Auto ideas from the command line, after the person's yes in the chat. The runs are the dashboard's:
+    this writes the settings, and a dashboard that is open follows within seconds."""
+    act, src = args.action, state.agent_source()
+    if args.learned:
+        _print(auto_ideas.what_is_known())
+        return
+    if args.blocks is not None:
+        auto_ideas.make_view()
+        _print(auto_ideas.find_blocks(args.blocks, args.kind, args.limit))
+        return
+    if act == "how":
+        _print({**auto_ideas.HOW, "says": "The steps of a run, and what each part of the dashboard teaches the next idea."})
+        return
+    if act in ("show", "list"):
+        auto_ideas.make_view()      # how the trials stand now
+    if act == "show":
+        if not str(args.target or "").isdigit():
+            raise SystemExit("Say which idea: opentradingagents auto-ideas show NUMBER (the numbers are in auto-ideas list)")
+        _print(auto_ideas.one(int(args.target), prompt=args.prompt))
+        return
+    if act == "lesson":
+        if not (args.target and args.act):
+            raise SystemExit("Say which lesson and what to do: opentradingagents auto-ideas lesson ID --act edit|mute|unmute|delete "
+                             "[--text \"...\"]. The ids are in auto-ideas --learned")
+        _print(auto_ideas.lesson(args.target, args.act, args.text, src))
+        return
+    if act == "first-run":
+        _first_run(args, src)
+        return
+    if args.target is not None:
+        raise SystemExit(f"auto-ideas {act} takes nothing after it")
+    if act == "list":
+        got = auto_ideas.listing(args.before_number, args.limit)
+        keep = ("number", "name", "asset", "market", "text", "result", "state", "reason", "cause", "learned", "on_paper", "paper_note", "model")
+        _print({"ideas": [{k: r[k] for k in keep} for r in got["ideas"]], "more": got["more"],
+                "says": "opentradingagents auto-ideas show NUMBER gives one idea in full."})
+        return
+    if act in ("on", "off"):
+        auto_ideas.set_settings({"on": act == "on"}, src)
+    elif act in ("pause", "resume"):
+        auto_ideas.set_settings({"paused": act == "pause"}, src)
+    elif act == "run":
+        if not auto_ideas.dashboard_runs():
+            raise SystemExit("The dashboard is not running, and it does the runs. Open it first: opentradingagents dashboard")
+        auto_ideas.ask_now(src, seed=args.seed)
+    elif act == "settings":
+        bar = {k: getattr(args, k) for k in auto_ideas.BAR if getattr(args, k) is not None}
+        mine = {k: v for k, v in (("families", _names(args.families)), ("reasons", _names(args.reasons)), ("tools", _names(args.tools)),
+                                  ("data", _names(args.data)), ("markets", _names(args.only_markets)),
+                                  ("hold", None if args.hold is None else "" if args.hold == "any" else args.hold),
+                                  ("text", args.words)) if v is not None}
+        learn = {**{k: True for k in _names(args.learn_from) or []}, **{k: False for k in _names(args.not_from) or []}}
+        new = {**{k: v for k, v in (("every_hours", args.every), ("max_per_day", args.max_per_day), ("model", args.model),
+                                    ("markets", args.markets.split(",") if args.markets else None),
+                                    ("to_paper", None if args.to_paper is None else args.to_paper == "on"), ("who", args.who),
+                                    ("mix", args.mix), ("blocks_max", args.blocks_max), ("side", args.side),
+                                    ("test_markets", args.test_markets)) if v is not None},
+               **({"account": args.account or None} if args.account is not None else {}),
+               **({"mine": mine} if mine else {}), **({"learn_from": learn} if learn else {}), **({"bar": bar} if bar else {})}
+        if args.before is not None:
+            auto_ideas.set_before(args.before, src)
+        if new:
+            auto_ideas.set_settings(new, src)
+    auto_ideas.make_view()        # a page reads what is stored; a command works it out, and stores it for the page too
+    st = auto_ideas.status()
+    out = {k: st[k] for k in ("state", "says", "goal", "settings", "agent", "now", "next_at", "next_asset", "tally", "counts", "trial",
+                              "example", "nothing_fits", "today_left", "problem")}
+    if st["last"]:
+        out["last"] = {k: st["last"][k] for k in ("number", "name", "result", "state", "reason", "cause", "learned", "on_paper")}
+    if act == "run":
+        out["says"] = "Asked. The dashboard starts it within a few seconds."
+    elif st["settings"]["on"] and not auto_ideas.dashboard_runs():
+        out["dashboard"] = "The dashboard is not running. Auto ideas only runs while it is open."
+    _print(out)
 
 
 def cmd_news_check(args) -> None:
@@ -1272,6 +1397,68 @@ def cmd_news_check(args) -> None:
     _print(out)
 
 
+def _first_run(args, src: str) -> None:
+    """The first ideas of Auto ideas, 5 one after the other. A start needs the person's yes in the chat (``--yes``)."""
+    what = args.target
+    if what not in (None, "start", "stop", "more", "not-now"):
+        raise SystemExit("Say start, stop, more or not-now after first-run, or nothing to see how far it is")
+    if what == "start" and not args.yes:
+        said, n = first_run.look(), first_run.would_run()
+        _print({"started": False, "ready": not said, "problem": said, "count": n, "cost": first_run.cost(n),
+                "also": "Somebody with no strategy yet also gets one simple example on paper to watch: a moving average cross on BTCUSDT.",
+                "says": said or "Ask the user first. After their yes: opentradingagents auto-ideas first-run start --yes"})
+        return
+    if what in ("start", "more") and not auto_ideas.dashboard_runs():
+        raise SystemExit("The dashboard is not running, and it does the runs. Open it first: opentradingagents dashboard")
+    if what:
+        first_run.act(what.replace("-", "_"), src, args.over_limit)
+    elif args.over_limit or args.yes:
+        raise SystemExit("--yes goes with first-run start, --over-limit with first-run more")
+    else:
+        first_run.look()        # so the offer says whether it can run here
+    st = auto_ideas.status()
+    out = {k: st[k] for k in ("first_run", "first_offer", "example", "state", "today_left", "next_at")}
+    ids = (st["first_run"] or {}).get("ids") or []
+    rows = {r["id"]: r for r in auto_ideas.ideas() if r["id"] in ids}
+    out["ideas"] = [{k: r[k] for k in ("number", "name", "result", "state", "reason", "on_paper")}
+                    for r in auto_ideas._shown([rows[i] for i in ids if i in rows])]
+    out["says"] = (st["first_run"]["says"] if st["first_run"] else "The first ideas were not started." if st["first_offer"] else
+                   "Auto ideas was used here before, so there is no first run.")
+    if what == "not-now":
+        out["says"] = "Noted. Start it any time: opentradingagents auto-ideas first-run start"
+    if (st["first_run"] or {}).get("state") in first_run.ACTIVE and not auto_ideas.dashboard_runs():
+        out["dashboard"] = "The dashboard is not running. The first ideas go on when it is open."
+    _print(out)
+
+
+def cmd_goal(args) -> None:
+    """How much to make and how much can still be lost on an account. The amount to make is set after the
+    person's yes; what can be lost is that account's own limit and is never changed here."""
+    if args.make is not None and args.clear:
+        raise SystemExit("Give --make or --clear, not both.")
+    if args.make is not None or args.clear:
+        got = auto_ideas.set_goal(args.connection, None if args.clear else args.make, state.agent_source())
+        _print({"goal": got, "says": "Saved. " + str(got.get("says") or "")})
+        return
+    got = auto_ideas.goal_now(args.connection)
+    _print({"goal": got, "says": got.get("says"),
+            "next": "opentradingagents goal --make DOLLARS [--connection NAME] sets how much to make; --clear just grows"})
+
+
+def cmd_idea_test(args) -> None:
+    """Put one strategy before the judge of Auto ideas: several markets together, with costs, against the goal. The newest six months
+    stay sealed. It starts nothing, and it counts as a try."""
+    s, cfg = spec.get(args.name), state.load_config()
+    if s.is_universe:
+        raise SystemExit(f"{s.name} ranks markets against each other. The judge tests a rule for one market on several.")
+    markets = [m.upper() for m in _names(args.symbols) or s.markets]
+    # on record before the result: a test that is not saved is a try all the same, and one list of markets is one
+    state.journal("test_not_saved", **state.agent_tags(), strategy=s.name,
+                  **{"try": {"strategy": s.name, "symbols": sorted(markets), "timeframe": s.timeframe,
+                             "fingerprint": fingerprint.of(s), "code": testplan.code_id(s)}})
+    _print(auto_ideas.test_one(s.name, markets, args.data or s.data or cfg["data"]["source"], s.timeframe, args.bars, args.connection))
+
+
 def cmd_news_sources(args) -> None:
     """The two-source rule of the news check: is it on, what counts as a source, and the official list.
     Your agent may make it stricter; back to one source, or a new official site, is the person's choice."""
@@ -1310,10 +1497,11 @@ def cmd_sources(args) -> None:
         _print(sources.test(args.test))
         return
     if args.on:
-        _print(sources.change(args.on, on=True, contact=args.contact, says=args.says or "cli"))
+        _print(sources.change(args.on, on=True, contact=args.contact, says=args.says or "cli",
+                               by=state.agent_source()))
         return
     if args.off:
-        _print(sources.change(args.off, on=False, says=args.says or "cli"))
+        _print(sources.change(args.off, on=False, says=args.says or "cli", by=state.agent_source()))
         return
     if args.contact:
         raise SystemExit("--contact goes with --on, e.g. sources --on sec-edgar --contact you@example.com")
@@ -1470,17 +1658,62 @@ def cmd_version_lock(args) -> None:
 
 
 def cmd_agent(args) -> None:
-    """Show, save or clear the agent label this desk credits actions to.
+    """Show, save or clear the agent label this desk credits actions to, or, with ``models``, the
+    preferred model per kind of work.
 
     An agent often runs each command in a fresh shell, so an exported OPENTRADINGAGENTS_AGENT is
     lost between commands. A saved name survives. It is only a label for the journal: it grants no
-    right, and a reserved word (such as "dashboard") is refused."""
+    right, and a reserved word (such as "dashboard") is refused.
+
+    ``opentradingagents agent models`` shows the preferred model per kind of work, the model each
+    kind last used (from the journal), and one sentence on what to do if the agent cannot choose.
+    ``--set design=<model>`` sets one kind (an empty value, or ``--clear``, resets to the default,
+    "whatever my agent uses"). It grants no right and changes no permission; always report the model
+    you really used through OPENTRADINGAGENTS_MODEL, never the preferred one."""
+    topic = getattr(args, "topic", None)
+    listing = getattr(args, "list_models", None)      # None: not asked for, else the text to search for
+    if topic is None and listing == "models":         # "agent --list models"
+        topic, listing = "models", ""
+    raw = args.set            # action="append" gives a list; a direct caller may pass one string
+    sets = [] if raw is None else ([raw] if isinstance(raw, str) else list(raw))
+    if topic == "models":
+        from . import agent_models
+        if listing is not None or getattr(args, "refresh", False):
+            from . import model_list
+            # the CLI fetches in the foreground so the printed list is the new one, not a thread that
+            # ends with the command: a refresh, or a first list with no saved copy, waits for the fetch
+            cat = model_list.catalog(force=bool(getattr(args, "refresh", False)), blocking=True)
+            search = (getattr(args, "search", None) or listing or "").strip().lower()
+            if search:
+                groups = []
+                for g in cat.get("groups", []):
+                    ms = [m for m in g["models"]
+                          if search in m["name"].lower() or search in m["id"].lower()
+                          or search in g["company"].lower()]
+                    if ms:
+                        groups.append({**g, "models": ms, "count": len(ms)})
+                cat = {**cat, "groups": groups}
+            _print(cat)
+            return
+        if args.clear and not sets:
+            for key in agent_models.KEYS:
+                agent_models.set_kind(key, "", source=state.agent_source())
+        for item in sets:
+            if "=" not in item:
+                raise SystemExit("set a kind like --set design=<model> (kinds: "
+                                 + ", ".join(agent_models.KEYS) + ")")
+            kind, _, value = item.partition("=")
+            agent_models.set_kind(kind.strip(), value, source=state.agent_source())
+        _print(agent_models.status())
+        return
     if args.clear:
         removed = state.clear_saved_agent_name()
         _print({"cleared": removed, **state.agent_source_detail()})
         return
-    if args.set:
-        saved = state.set_saved_agent_name(args.set)
+    if sets:
+        if len(sets) > 1:
+            raise SystemExit("give one agent name, e.g. agent --set grokbot")
+        saved = state.set_saved_agent_name(sets[0])
         _print({"set": saved, **state.agent_source_detail()})
         return
     _print({**state.agent_source_detail(), "saved_name": state.saved_agent_name() or None})
@@ -1606,7 +1839,7 @@ def _next_step() -> dict:
         except Exception:  # noqa: BLE001
             attention = None
     return next_step.compute(onb, deployments.stages(), summ, conns, positions,
-                             None, paper_rows, attention)
+                             None, paper_rows, attention, first_run.for_next())
 
 
 def cmd_rules(args) -> None:
@@ -1805,6 +2038,9 @@ def cmd_limits(args) -> None:
         # have tightened one on the page in between
         cfg = state.set_limits(proposed, judge)
         changed = dict(proposed)
+        # Note: tightening the per-trade loss from the CLI does NOT unlock live. An agent holding a
+        # number down is not the user choosing their risk; that choice is made on the dashboard
+        # (Settings or the connect window). See state.per_trade_chosen / deployments.go_live.
     if changed:
         # record which agent set these, so the Desk's recent-actions panel can say so (a person
         # typing the command themselves is attributed to "agent", not to any named agent)
@@ -1817,7 +2053,10 @@ def cmd_limits(args) -> None:
     conns = list(state.read_json(trader.CONNECTIONS, {}))
     _print({"limits": cfg["limits"], "strategy_weights": weights.status(), "chosen_by_you": not state.limits_are_default(),
             "config": str(state.config_path()),
-            "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time())})
+            "pauses": pauses.snapshot(conns, rows, torn, cfg["limits"], time.time()),
+            # Tightening the per-trade loss from here holds the number lower but does not switch live trading on
+            **({"note": "Choose your loss per trade on the dashboard while connecting; this tighten "
+                        "does not switch live trading on."} if "max_risk_per_trade_usd" in changed else {})})
 
 
 def cmd_market(args) -> None:
@@ -2420,6 +2659,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--all-markets", action="store_true",
                     help="a pooled run over every market in the strategy's markets:")
     sp.add_argument("--bars", type=int, default=3000)
+    sp.add_argument("--until", type=_until_arg, metavar="YYYY-MM-DD",
+                    help="use only candles closed before this day (UTC): the newer prices stay unseen")
     sp.add_argument("--data", help="a source name (see `opentradingagents list --sources`), csv:<path> or -")
     sp.add_argument("--param", action="append", help="override a param, e.g. --param fast=12")
     sp.add_argument("--venue", help="charge this venue's usual costs: a venue name or one of your "
@@ -2493,6 +2734,67 @@ def build_parser() -> argparse.ArgumentParser:
                     help="embargo gap between the in-sample and out-of-sample parts; 'auto' sizes it from "
                          "the typical holding time. Default 0 keeps older runs comparable")
 
+    sp = add("auto-ideas", cmd_auto_ideas, "your agent writes one new idea on a schedule while the dashboard is open, the "
+                                          "app tests it with costs, and never goes further than paper. Off by default")
+    sp.add_argument("action", nargs="?", default="status",
+                    choices=("status", "on", "off", "pause", "resume", "run", "first-run", "settings", "list", "show", "lesson", "how"),
+                    help="after the user's yes in the chat: on, off, pause, resume, run (one now), settings, first-run start (5 ideas, one "
+                         "after the other). To read: status, list, show NUMBER (one idea in full), how, first-run. lesson ID --act changes a lesson")
+    sp.add_argument("target", nargs="?", help="with show: the number of an idea; with lesson: its id; with first-run: start, stop, more "
+                                              "(5 further ideas) or not-now")
+    sp.add_argument("--yes", action="store_true", help="with first-run start: the user said yes in the chat. Without it, it only says what it uses")
+    sp.add_argument("--over-limit", action="store_true", help="with first-run more: the user said yes to going over today's limit, for this run only")
+    sp.add_argument("--learned", action="store_true", help="what it learned: lessons with their proof, parked ideas, three measures")
+    sp.add_argument("--blocks", nargs="?", const="", metavar="WORD", help="the building blocks an idea is made of, all or those with a word")
+    sp.add_argument("--kind", choices=("reason", "exit", "state", "tool", "data"), help="with --blocks: one kind")
+    sp.add_argument("--prompt", action="store_true", help="with show: also the exact question it was asked with")
+    sp.add_argument("--seed", type=int, help="with run: the random number of an earlier idea, to draw the same way again")
+    sp.add_argument("--act", choices=("edit", "mute", "unmute", "delete"), help="with lesson: what to do")
+    sp.add_argument("--text", help="with lesson --act edit: the new words")
+    sp.add_argument("--who", choices=auto_ideas.WHO, help="who picks: agent (by what fits and what is known), random (among what fits) or "
+                                                         "mine (within what the user chose, below)")
+    for flag, what in (("--families", "kinds of idea: " + ", ".join(auto_ideas.FAMILIES)), ("--reasons", "reasons, by their id in --blocks"),
+                       ("--tools", "tools, by their id in --blocks"), ("--data", "data beside price, by its id in --blocks")):
+        sp.add_argument(flag, metavar="LIST", help=f"with --who mine: {what}. \"\" for any")
+    sp.add_argument("--only-markets", dest="only_markets", metavar="LIST", help="with --who mine: crypto,stocks,commodities. \"\" for any")
+    sp.add_argument("--hold", choices=(*auto_ideas.HOLDS, "any"), help="with --who mine: how long a trade lasts")
+    sp.add_argument("--words", help="with --who mine: the idea in the user's own words. It is a wish, never a rule")
+    sp.add_argument("--account", metavar="CONNECTION", help="whose goal, room and costs count. \"\" for the one that trades")
+    sp.add_argument("--mix", choices=auto_ideas.MIX, help="new ideas, a mix, or make better what runs")
+    sp.add_argument("--blocks-max", dest="blocks_max", type=int, choices=(1, 2, 3), help="most tools, states and data one idea may combine")
+    sp.add_argument("--side", choices=auto_draft.SIDES, help="long, short or both")
+    sp.add_argument("--test-markets", dest="test_markets", type=int, choices=auto_ideas.TEST_MARKETS,
+                    help="how many markets each idea is tested on. Only more works here: fewer is set on the dashboard page")
+    learns = ", ".join(k for k, *_ in auto_ideas.SOURCES)
+    sp.add_argument("--learn-from", dest="learn_from", metavar="LIST", help=f"what an idea may learn from, switched on: {learns}")
+    sp.add_argument("--not-from", dest="not_from", metavar="LIST", help="the same, switched off (the goal always counts)")
+    sp.add_argument("--every", type=int, choices=auto_ideas.HOURS, metavar="HOURS", help="one idea every 2, 4, 8 or 24 hours")
+    sp.add_argument("--markets", metavar="LIST", help="which markets it rotates through: crypto,stocks,commodities")
+    sp.add_argument("--max-per-day", type=int, choices=auto_ideas.PER_DAY, metavar="N", help="most ideas a day: 4, 8 or 12")
+    sp.add_argument("--model", help="the model's own id; empty (\"\") for the agent's default")
+    sp.add_argument("--to-paper", choices=("on", "off"), help="put a pass on paper by itself. Only off works here: "
+                                                             "switching it on is the user's own, on the dashboard page")
+    for k, what in (("trades_min", "fewest trades"), ("sharpe_min", "lowest Sharpe"), ("profit_factor_min", "lowest profit factor"),
+                    ("max_drawdown_pct", "deepest drop in percent"), ("oos_min", "least return of the newest part in percent")):
+        sp.add_argument("--" + k.replace("_", "-"), type=float, metavar="N",
+                        help=f"the bar: {what}. Only stricter here; a looser bar is set on the dashboard page")
+    sp.add_argument("--before", metavar="TRIED:PASSED", help="with settings, while the list is empty: ideas tried another "
+                                                             "way before, added to the count, e.g. 120:6")
+    sp.add_argument("--before-number", type=int, metavar="N", help="with list: ideas with a lower number")
+    sp.add_argument("--limit", type=int, default=20, help="with list and --blocks: how many")
+
+    sp = add("goal", cmd_goal, "how much to make on an account, beside what can still be lost there (its own limit)")
+    sp.add_argument("--connection", help="which account (default: the one Auto ideas aims at, else the one that trades)")
+    sp.add_argument("--make", type=float, metavar="DOLLARS", help="after the user's yes: how much to make, counted from its start")
+    sp.add_argument("--clear", action="store_true", help="take the amount away: the goal is then to grow")
+
+    sp = add("idea-test", cmd_idea_test, "ask the judge of Auto ideas about a strategy: several markets together, with costs, against "
+                                         "the goal. The newest six months stay sealed; it starts nothing")
+    sp.add_argument("name")
+    sp.add_argument("--symbols", metavar="A,B,C", help="the markets (default: those in its strategy.md)")
+    sp.add_argument("--data", help="price source (default: its own)")
+    sp.add_argument("--bars", type=int, help="candles before the sealed months (default: as Auto ideas does)")
+    sp.add_argument("--connection", help="whose goal and costs (default: the one Auto ideas aims at)")
     sp = add("sceptic", cmd_sceptic, "the sceptic check (off by default): facts against a strategy, a brief for a "
                                      "different reviewer, its verdict, where it stands, and the setting")
     sp.add_argument("action", choices=["facts", "brief", "record", "status", "setting"])
@@ -2529,6 +2831,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument(flag, help="lock: as in backtest")
     sp.add_argument("--all-markets", action="store_true", help="lock: as in backtest")
     sp.add_argument("--bars", type=int, default=3000, help="lock: as in backtest")
+    sp.add_argument("--until", type=_until_arg, metavar="YYYY-MM-DD", help="lock: as in backtest")
     for flag, default in (("--fee-bps", None), ("--slippage-bps", None), ("--stop-slippage-bps", None),
                           ("--funding-bps", None), ("--holdout", None)):
         sp.add_argument(flag, type=float, default=default, help="lock: as in backtest")
@@ -2760,9 +3063,20 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the cursor from the last answer: continue exactly after it (default: from now)")
 
     sp = add("agent", cmd_agent, "show, save or clear the agent name this desk credits actions to")
-    sp.add_argument("--set", metavar="NAME",
-                    help="save the agent label (letters, digits, dash, dot, underscore; e.g. grokbot)")
-    sp.add_argument("--clear", action="store_true", help="remove the saved agent label")
+    sp.add_argument("topic", nargs="?", choices=["models"],
+                    help="models: the preferred model per kind of work (a preference your agent reads)")
+    sp.add_argument("search", nargs="?",
+                    help="with 'models --list', keep only models whose name or id contains this text")
+    sp.add_argument("--set", metavar="NAME|kind=model", action="append",
+                    help="save the agent label (e.g. grokbot); with 'models', set a kind (e.g. design=model-a)")
+    sp.add_argument("--clear", action="store_true",
+                    help="remove the saved agent label; with 'models', reset every kind to the default")
+    # it takes the search text itself: before Python 3.12 a second positional after an option is refused
+    sp.add_argument("--list", dest="list_models", nargs="?", const="", metavar="TEXT",
+                    help="with 'models', print the models the picker offers (from a public source), "
+                         "or only those whose name or id contains TEXT")
+    sp.add_argument("--refresh", action="store_true",
+                    help="with 'models --list', renew the saved copy of the model list before printing")
 
     sp = add("library", cmd_library, "indicators and concepts to build a strategy from (by LuxAlgo)")
     sp.add_argument("--kind", choices=list(library.KINDS), default="indicators")

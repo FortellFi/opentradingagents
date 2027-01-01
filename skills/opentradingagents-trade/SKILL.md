@@ -25,7 +25,8 @@ account. Risk appetite belongs to the person, not to the tool or the strategy.
    it while connecting.
 3. **How much per trade.** Read the balance first (`$CLI trading`) and propose a number
    from it. The strategy's `risk:` is a suggestion from its author about someone else's
-   money.
+   money. Like the floor, this is the user's to choose on the dashboard while connecting, and
+   trading cannot be switched on until they have.
 4. **Ask me or auto.** Default to ask.
 5. **If more than one position may be open at once:** how much they would lose if every
    open stop hit together (`max_open_risk_usd`), and how many positions may sit on one side
@@ -50,7 +51,10 @@ cap, a shorter symbol list). Loosening a limit, and setting the floor the first 
 refused and have to be done in the dashboard (Connections, Limits), where the user is. So
 never reach for the CLI to raise a cap; send the user there. The floor
 (`max_total_loss_usd`) is set in the dashboard while connecting, as above; from the CLI you
-may only lower it.
+may only lower it. The per-trade loss (`max_risk_per_trade_usd`) is the same: **going live is
+refused until the user has chosen it on the dashboard** (Settings, or the connect window). A
+smaller number from `limits --set` holds while it trades, but a CLI tighten alone is not the
+user's choice, so it does not let a strategy start trading.
 
 Then read back what you are about to do in two sentences and wait for a yes.
 You explain, guide and report; the user connects and decides in the dashboard.
