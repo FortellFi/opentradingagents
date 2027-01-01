@@ -566,6 +566,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- **A signal that is checked too long after its candle closed no longer opens a trade.** It opened before, at
+  whatever the price was by then. Now that one entry is skipped, on Auto and on Ask me, and the journal says "this
+  signal was checked N min after its candle closed, so it may be old". The limit is 5 minutes on candles of 1h and
+  longer and a tenth of the candle on shorter ones, never less than 2 minutes. Every other trade opens as usual, and
+  exits, stops and closes always go out. A signal missed while the app was off or asleep still follows your late
+  signal setting; retries, approvals and a strategy switched on in the middle of a candle work as before.
 - Turning trading back on after the kill switch is the user's step, in the dashboard: `unkill` is
   removed, and **Resume trading** now shows on every banner that says trading is stopped, also while
   a position is still open. The dashboard's web address refuses what loosens when the call does not
