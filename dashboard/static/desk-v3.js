@@ -19,9 +19,10 @@ import {versionLine} from "./version.js";
 import {logCheckLine} from "./logcheck.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, floorFor, markHTML, stakesTag, stopRowTag, venueOf, faultWords} from "./trading.js";
 import {lessonsButton, lessonsEnsure, lessonsKeepForm, lessonsKeepModal, lessonsModalHTML} from "./lessons.js";
-import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctTrading, acctViewed, acctWith} from "./accounts.js";
+import {acctAll, acctAllExtras, acctAllRows, acctBar, acctEndedExtras, acctEndedPnl, acctIsAll, acctOf, acctScope, acctTrading, acctViewed, acctWith} from "./accounts.js";
 import {WI, whatifChip, wireWhatif} from "./whatif.js";
 import {ensurePaperAccounts, paperTestCount, paperTestSection} from "./paperaccounts.js";
+import {LPG_WAIT, lpgAfter, lpgBar, lpgCut, lpgEnsure, lpgKeepFocus, lpgListAttrs, lpgRecord, lpgState, lpgTop, lpgUpto, lpgWhole} from "./paging.js";
 import {AI, aiCard, aiTileLine, aiCodeNotice} from "./autoideas.js";
 
 /* The classic step view has been removed: the v3 Desk is the only Desk. */
@@ -107,7 +108,16 @@ const esc2 = v => esc(String(v == null ? "" : v));
 /* ── reading the snapshot ─────────────────────────────────────────────────── */
 // the trading snapshot as the chosen account view sees it (accounts.js): the accounts trading now by
 // default, one ended account, or all of them
-function tr(){ return acctTrading((S.data && S.data.trading) || {}); }
+function tr(){ return REC.on ? REC.on.trading : acctTrading((S.data && S.data.trading) || {}); }
+/* The Activity and Agents pages read the whole record (paging.js), not only the newest rows the
+   snapshot carries. Inside withRecord the trading view and the signals are that record, with the same
+   account view applied; everywhere else on the dashboard they stay the snapshot's own. */
+const REC = {on: null};
+function withRecord(rec, fn){
+  const was = REC.on;
+  REC.on = {signals: rec.signals, trading: acctTrading({...((S.data && S.data.trading) || {}), journal: rec.journal})};
+  try { return fn(); } finally { REC.on = was; }
+}
 // gvReal() is the scope every real-money view reads (the hero, positions and live cards).
 function gvReal(){ return DV.gv; }
 // the connections the venue menu scopes to, for the account menu beside it (null: every connection)
@@ -2204,7 +2214,7 @@ function accountSay(e){
 }
 function activityItems(pos, withClaude){
   const out = [];
-  sigLog().forEach(s => {
+  (REC.on ? REC.on.signals : sigLog()).forEach(s => {
     const ts = s.logged_at ? s.logged_at * 1000 : s.bar_ts;
     const word = s.action === "long" ? "long" : s.action === "short" ? "short" : "exit";
     out.push({type: "signal", ts, symbol: s.symbol, strategy: s.strategy, title: word, sub: s.reason || "", det: detOf(s)});
@@ -2495,15 +2505,30 @@ function apTimeRow(){
     </span>
   </div>`;
 }
-function activityPage(){
+const AP_KEEP = {signals: null, journal: null, view: "", lists: {}};
+function apRows(rec, part, upto){
+  const view = JSON.stringify([acctScope(), acctAll().map(a => [a.key, a.label, a.connection, a.current]), ((S.data.trading || {}).limits || {}).max_open_positions]);
+  if (AP_KEEP.signals !== rec.signals || AP_KEEP.journal !== rec.journal || AP_KEEP.view !== view)
+    Object.assign(AP_KEEP, {signals: rec.signals, journal: rec.journal, view, lists: {}});
   // builds and backtests are research, not trading: the Agents page lists them, and hundreds of
   // them here would bury the trades
   const research = x => x.type === "claude" && ["built", "backtest"].includes((x.ev || {}).event);
-  const all = activityItems(openPositions(), true).filter(x => isNum(x.ts) && !research(x)).sort((a, b) => b.ts - a.ts);
-  const items = all.filter(apMatch);
+  const key = part === "all" ? part : `${part}:${upto}`;
+  return AP_KEEP.lists[key] || (AP_KEEP.lists[key] = withRecord(part === "all" ? rec : lpgUpto(rec, upto, part === "new"),
+    () => activityItems(openPositions(), true).filter(x => isNum(x.ts) && !research(x)).sort((a, b) => b.ts - a.ts)));
+}
+function activityPage(){
+  lpgEnsure();
+  const f = DV.ap, rec = lpgRecord(), all = apRows(rec, "all"), live = all.filter(apMatch);
+  const pg = lpgState("ap", JSON.stringify([f.type, f.strat, f.mkt, f.ven, f.q, f.when, f.from, f.to, acctScope()]), rec);
+  // a later page is held on the rows that were there when it was opened; newer ones are only counted
+  const held = pg.p > 1 && rec.seq > pg.upto;
+  const items = held ? apRows(rec, "held", pg.upto).filter(apMatch) : live;
+  const fresh = held ? apRows(rec, "new", pg.upto).filter(apMatch).length : 0;
+  const cut = lpgCut("ap", items);
   const days = [];
   let cur = null;
-  items.forEach(x => { const key = new Date(x.ts).toDateString();
+  cut.rows.forEach(x => { const key = new Date(x.ts).toDateString();
     if (!cur || cur.key !== key){ cur = {key, label: dayLabel(x.ts), items: []}; days.push(cur); } cur.items.push(x); });
   const row = x => {
     // the quiet second line: strategy, market and venue as small tags, no " · " separators
@@ -2521,17 +2546,23 @@ function activityPage(){
       <div class="ap-tx"><div class="ap-line"${tt ? ` title="${esc(tt)}"` : ""}>${evLine(x, true)}</div>${meta}</div>
       <div class="ap-right">${evPnl(x)}<span class="ap-tm">${esc(fmtClock(x.ts))}</span></div></div>`;
   };
-  const body = days.length ? days.map(d => `<section class="ap-day" data-m-list="pageact:${esc(d.label)}"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(row).join("")}</section>`).join("")
+  const body = days.length ? days.map(d => `<section class="ap-day" data-m-list="pageact:${cut.p > 1 ? `${cut.p}:` : ""}${esc(d.label)}"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(row).join("")}</section>`).join("")
+    : cut.wait ? LPG_WAIT
     : emptyState(EMPTY_ICONS.search, "No matching activity", "No events match these filters.");
   return `<div class="ap-wrap pagepad">
-    <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${items.length === all.length ? `${all.length}` : `${items.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
+    <div class="ap-top ap-metaonly">${acctBar(null)}<span class="ap-count">${live.length === all.length ? `${all.length}` : `${live.length} of ${all.length}`} event${all.length === 1 ? "" : "s"}</span></div>
     ${logCheckLine()}
     ${apFilters(all)}
-    <div class="ap-timeline">${body}</div></div>`;
+    ${lpgTop(cut, fresh)}
+    <div class="lpg-list"${lpgListAttrs(cut, "Events")}>
+    <div class="ap-timeline">${body}</div></div>${lpgBar(cut, "Events")}</div>`;
 }
 export function paintActivity(){
   const el = document.getElementById("v-activity");
-  if (el) el.innerHTML = activityPage();
+  if (!el) return;
+  const refocus = lpgKeepFocus(el);
+  el.innerHTML = activityPage();
+  refocus(); lpgAfter("ap");
 }
 /* ── item C: the Positions page. Four tabs over the data we already have (positions state + the
    journal), scoped by the same global venue selector and Real | Paper switch as Overview. No new
@@ -2633,8 +2664,35 @@ function pastPositions(){
   rows.sort((a, b) => (b.e.at || 0) - (a.e.at || 0));                  // newest first
   return rows;
 }
-function pastPositionsTable(){
-  const rows = pastPositions().filter(({e}) => posMatch({strategy: e.strategy, symbol: e.symbol, side: e.side, connection: e.connection}));
+/* The rows of Past positions ("past") and Order history ("history") over the whole record (paging.js),
+   kept until a row is added or the view changes, as apRows does. An open and its close are paired over
+   the whole record, so a trade finds its partner whatever page either would be on. */
+const POS_KEEP = {signals: null, journal: null, view: "", lists: {}};
+function posRows(kind, rec, upto){
+  const view = JSON.stringify([acctScope(), acctAll().map(a => [a.key, a.connection, a.current]), DV.gv, conns().map(c => c.name),
+    scopedPositions().map(p => [p.connection, p.strategy, p.symbol, p.entry, p.openedAt])]);
+  if (POS_KEEP.journal !== rec.journal || POS_KEEP.view !== view) Object.assign(POS_KEEP, {journal: rec.journal, view, lists: {}});
+  const key = `${kind}:${upto === undefined ? "all" : upto}`;
+  return POS_KEEP.lists[key] || (POS_KEEP.lists[key] = withRecord(upto === undefined ? rec : lpgUpto(rec, upto),
+    () => kind === "past" ? pastPositions() : orderHistoryItems(scopedJournal())));
+}
+const pastMatch = ({e}) => posMatch({strategy: e.strategy, symbol: e.symbol, side: e.side, connection: e.connection});
+const orderMatch = x => posMatch({strategy: x.strategy, symbol: x.symbol, side: x.side, connection: x.connection})
+  && (!DV.pos.kind || x.label === DV.pos.kind) && (!DV.pos.trade || x.trade === DV.pos.trade);
+/* One page of either list, with the line above it and the bar under it. The rows of one trade that
+   follow each other in Order history (the entry, its stop, its take profit) stay on one page. */
+function posPaged(kind, table){
+  const id = kind === "past" ? "pp" : "ph", what = kind === "past" ? "Past positions" : "Orders", match = kind === "past" ? pastMatch : orderMatch;
+  lpgEnsure();
+  const f = DV.pos, rec = lpgRecord(), all = posRows(kind, rec).filter(match);
+  const pg = lpgState(id, JSON.stringify([f.ven, f.strat, f.mkt, f.side, f.kind, f.q, f.trade, DV.gv, acctScope()]), rec);
+  const held = pg.p > 1 && rec.seq > pg.upto;
+  const items = held ? posRows(kind, rec, pg.upto).filter(match) : all;
+  const seen = held ? new Set(items.map(x => x.e)) : null, fresh = held ? all.filter(x => !seen.has(x.e)).length : 0;
+  const cut = lpgCut(id, items, kind === "past" ? null : (a, b) => !!a.trade && a.trade === b.trade);
+  return `${lpgTop(cut, fresh)}<div class="lpg-list"${lpgListAttrs(cut, what)}>${cut.wait ? LPG_WAIT : table(cut.rows)}</div>${lpgBar(cut, what)}`;
+}
+function pastPositionsTable(rows){
   if (!rows.length) return posActive() ? posNoMatch() : posEmpty("No closed positions yet", "Closed trades show here as they settle.");
   const body = rows.map(({e, op}) => {
     const openedMs = op ? (op.opened_at != null ? tsMs(op.opened_at) : (op.at != null ? tsMs(op.at) : null)) : null;
@@ -2692,7 +2750,7 @@ function posFilterBar(tab, rows, kinds){
   // Venue options cover every connected venue and every venue that appears in this tab's rows or the
   // journal, so a venue that shows only in Order history is still selectable.
   const venOpts = [...new Set([...conns().map(c => c.name), ...rows.map(x => x.connection).filter(Boolean),
-    ...scopedJournal().map(e => e.connection).filter(Boolean)])];
+    ...(tab === "past" || tab === "history" ? withRecord(lpgRecord(), scopedJournal) : scopedJournal()).map(e => e.connection).filter(Boolean)])];
   const sideSel = (tab === "open" || tab === "past") ? posSel("side", f.side, uniq("side"), "Side") : "";
   const kindSel = (tab === "orders" || tab === "history") ? posSel("kind", f.kind, kinds || [], "Kind") : "";
   const label = (tab === "orders" || tab === "history") ? "orders" : "positions";
@@ -2908,11 +2966,9 @@ function orderHistoryItems(journal){
   });
   return rows.sort((a, b) => (b.at || 0) - (a.at || 0) || (b.ord || 0) - (a.ord || 0));
 }
-function orderHistoryTable(journal){
-  const srcCount = journal.filter(e => ORDER_EVENTS[e.event]).length;
-  let items = orderHistoryItems(journal).filter(x => posMatch({strategy: x.strategy, symbol: x.symbol, side: x.side, connection: x.connection}) && (!DV.pos.kind || x.label === DV.pos.kind));
+function orderHistoryTable(items){
+  const srcCount = lpgWhole() ? 0 : scopedJournal().filter(e => ORDER_EVENTS[e.event]).length;   // the whole record has no cap
   const trade = DV.pos.trade || "";
-  if (trade) items = items.filter(x => x.trade === trade);
   if (!items.length) return posActive() ? posNoMatch() : posEmpty("No order events yet", "Entries, stops, take profits, closes, rejects and skips show here.");
   const cut = srcCount >= ORDER_CAP ? ` <span class="pos-cap-note">Showing the most recent ${ORDER_CAP} order records.</span>` : "";
   const tradeBar = trade ? `<div class="pos-cap">Showing one trade's orders. <button type="button" class="pos-clear" data-posclear>Show all</button></div>` : "";
@@ -2945,7 +3001,6 @@ export function positionsPage(){
   const paper = DV.heroMode === "paper", pt = paperTotals();
   const tab = ["open", "orders", "past", "history"].includes(DV.posTab) ? DV.posTab : "open";
   const pos = (paper ? paperPositions() : scopedPositions()).filter(posMatch);
-  const journal = scopedJournal();
   const simCap = `<div class="pos-cap">Paper tracks are simulated, so they keep no venue orders or order journal.</div>`;
   // four tabs answering different questions: what you hold now (Open positions), the resting orders on
   // those holdings (Open orders), closed trades (Past positions), and the journal of every order event
@@ -2958,12 +3013,12 @@ export function positionsPage(){
     kinds = openOrdersKinds(pos);
     body = paper ? simCap + posEmpty("No orders on paper", "Paper tracks place no venue orders.") : openOrdersTable(pos);
   } else if (tab === "past"){
-    filterRows = pastPositions().map(r => ({strategy: r.e.strategy, symbol: r.e.symbol, side: r.e.side, connection: r.e.connection}));
-    body = paper ? simCap + posEmpty("No closed paper positions here", "Follow a track on the Desk Paper stage for its trades.") : pastPositionsTable();
+    filterRows = posRows("past", lpgRecord()).map(r => ({strategy: r.e.strategy, symbol: r.e.symbol, side: r.e.side, connection: r.e.connection}));
+    body = paper ? simCap + posEmpty("No closed paper positions here", "Follow a track on the Desk Paper stage for its trades.") : posPaged("past", pastPositionsTable);
   } else if (tab === "history"){
-    const items = orderHistoryItems(journal);
+    const items = posRows("history", lpgRecord());
     filterRows = items; kinds = [...new Set(items.map(x => x.label))];
-    body = paper ? simCap + posEmpty("No order journal on paper", "Paper tracks keep no order journal.") : orderHistoryTable(journal);
+    body = paper ? simCap + posEmpty("No order journal on paper", "Paper tracks keep no order journal.") : posPaged("history", orderHistoryTable);
   } else {
     body = openPositionsTable(pos);
   }
@@ -2983,8 +3038,11 @@ export function paintPositions(){
   const act = document.activeElement;
   const had = act && act.matches && act.matches("[data-possearch]");
   const caret = had ? [act.selectionStart, act.selectionEnd] : null;
+  const refocus = lpgKeepFocus(el);
   el.innerHTML = positionsPage();
   if (had){ const box = el.querySelector("[data-possearch]"); if (box){ box.focus(); if (caret && caret[0] != null){ try { box.setSelectionRange(caret[0], caret[1]); } catch (e){ /* no selection API */ } } } }
+  refocus();
+  if (DV.posTab === "past" || DV.posTab === "history") lpgAfter(DV.posTab === "past" ? "pp" : "ph");
 }
 /* ── the Claude actions page (item 64): every action Claude took, in one place, filterable by type,
    searchable and date-filtered, newest first, with the same colour-coded icons and keywords as the
@@ -3257,6 +3315,10 @@ export function paintAgentModal(){
   if (steps) steps.innerHTML = acmStepsHTML(a);
 }
 function claudePage(){
+  lpgEnsure();
+  return withRecord(lpgRecord(), claudeListPage);
+}
+function claudeListPage(){
   const all = claudeActionItems().sort((a, b) => b.ts - a.ts);
   // one count per type over the whole log, so the chips carry a count and the empty ones can be hidden
   const counts = all.reduce((m, x) => { m[x.type] = (m[x.type] || 0) + 1; return m; }, {});
@@ -3264,7 +3326,11 @@ function claudePage(){
   // a filter that no longer has any matching type (its chip would be hidden) falls back to Everything
   const liveKeys = new Set(["all", ...(riskN ? ["risk"] : []), ...CP_TYPE_CHIPS.filter(([k]) => counts[k]).map(([k]) => k)]);
   if (!liveKeys.has(DV.cp.type)) DV.cp.type = "all";
-  const items = cpCollapse(all.filter(cpMatch));
+  const rec = lpgRecord(), pg = lpgState("cp", JSON.stringify([DV.cp.type, DV.cp.q, DV.cp.when]), rec);
+  const held = pg.p > 1 && rec.seq > pg.upto;   // as on the Activity page: a later page does not move
+  const matching = part => withRecord(lpgUpto(rec, pg.upto, part), () => cpCollapse(claudeActionItems().sort((a, b) => b.ts - a.ts).filter(cpMatch)));
+  const items = held ? matching(false) : cpCollapse(all.filter(cpMatch));
+  const fresh = held ? matching(true).length : 0, cut = lpgCut("cp", items);
   // chips: Everything, then one per type that has actions (with its count), then Risk changes last
   const chip = (k, l, extra) => `<button class="d3-chip${DV.cp.type === k ? " on" : ""}${extra || ""}" data-cpfilter="${esc(k)}" aria-pressed="${DV.cp.type === k}">${esc(l)}</button>`;
   const typeChips = CP_TYPE_CHIPS.filter(([k]) => counts[k]).map(([k, l]) => chip(k, `${l} ${counts[k]}`)).join("");
@@ -3277,11 +3343,12 @@ function claudePage(){
   const pinned = (DV.cp.type === "all" && risk.length)
     ? `<div class="ap-pinned"><div class="ap-pinh">Pinned risk changes</div>${risk.map(claudeRowHTML).join("")}</div>` : "";
   const days = []; let cur = null;
-  items.forEach(x => { const key = new Date(x.ts).toDateString();
+  cut.rows.forEach(x => { const key = new Date(x.ts).toDateString();
     if (!cur || cur.key !== key){ cur = {key, label: dayLabel(x.ts), items: []}; days.push(cur); } cur.items.push(x); });
   // nothing logged at all reads differently from a real filter miss: with no filter and an empty log,
   // say there are no actions yet; only when the log has entries that the filters hide say "no match".
-  const body = days.length ? days.map(d => `<section class="ap-day"><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(claudeRowHTML).join("")}</section>`).join("")
+  const body = days.length ? days.map(d => `<section class="ap-day"${cut.p > 1 ? ` data-m-list="pagecp:${cut.p}:${esc(d.label)}"` : ""}><div class="ap-dayh">${esc(d.label)}</div>${d.items.map(claudeRowHTML).join("")}</section>`).join("")
+    : cut.wait ? LPG_WAIT
     : all.length === 0
       ? emptyState(EMPTY_ICONS.spark, "No agent actions yet", "When an agent builds, backtests or changes a limit at the command line, it shows here.")
       : emptyState(EMPTY_ICONS.search, "No matching actions", "No agent actions match these filters.");
@@ -3296,7 +3363,9 @@ function claudePage(){
       <div class="ap-time"><span class="ap-timel">When</span>${whenChips}</div>
     </div>
     ${pinned}
-    <div class="ap-timeline">${body}</div>
+    ${lpgTop(cut, fresh)}
+    <div class="lpg-list"${lpgListAttrs(cut, "Actions")}>
+    <div class="ap-timeline">${body}</div></div>${lpgBar(cut, "Actions")}
     ${lessonsModalHTML()}
     ${DV.agentModal ? agentConnectModal() : ""}</div>`;
 }
@@ -3444,9 +3513,11 @@ export function paintClaude(){
   const putFormBack = lessonsKeepForm();     // a lesson being typed survives the repaint
   const putModalBack = lessonsKeepModal();   // the open Lessons window is kept as the same node (no flicker)
   const el = document.getElementById("v-agents");
-  if (el) el.innerHTML = DV.cpSel ? claudeDetail(DV.cpSel) : claudePage();
+  const refocus = lpgKeepFocus(el);
+  if (el) el.innerHTML = withRecord(lpgRecord(), () => DV.cpSel ? claudeDetail(DV.cpSel) : claudePage());
   putModalBack();
   putFormBack();
+  refocus(); lpgAfter("cp");
   lessonsEnsure();   // loads the list, and again now and then so an agent's new lesson shows
 }
 /* The live detail page for one strategy: its open positions, where it trades (venue, mode, what

@@ -211,6 +211,7 @@ ACTION_RIGHTS = ("stop", "full", "keys")
 FRESH_SETUP_RIGHTS = ("full", "keys")
 
 GET_RIGHTS: Dict[str, str] = {
+    "/api/activity": "view",   # read-only: the whole activity record, paged (the Activity page)
     "/api/agent-models": "view",   # read-only: the preferred models and what each kind last used
     "/api/model-list": "view",     # read-only: the picker's list (a public directory, cached on disk)
     "/api/log-check": "view",

@@ -19,6 +19,15 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   the start and a count of how many would pass by luck. The What if page and the Desk's Paper step show
   them. None of it can send an order. See `docs/paper-accounts.md`. For its rule files, a quoted key that
   holds a colon (`"xyz:GOLD": 2`) now also reads without PyYAML.
+- **Pages for the long lists.** Past positions, Order history, the Activity page and the Agents
+  page's actions now page the whole record, newest first, rather than a cramped recent window. A
+  page bar sits under each list (Previous, numbered pages, Next, and a per-page size of 25, 50 or
+  100); it only appears when a list runs longer than one page, so a short list looks exactly as
+  before. The page number is in the address (`#activity/2`, `#positions/past/3`), so Back and a
+  reload land on it. Filters and search still work over the whole list, and a later page holds its
+  rows still while new events arrive (counted as "3 new"). The whole record is read once from
+  `GET /api/activity` while one of these pages is open; if that read fails, the newest rows still
+  page and a note says the older ones could not be loaded. Works down to 390px.
 - **Which ideas pay off**: which kinds of ideas passed your tests, by kind, asset class and timeframe, and a suggestion
   of what kind to test next. It is a page of its own (`#ideaspay`), opened beside "How it works" of Auto ideas, on or off.
   Also `opentradingagents ideas` and `ideas next`, `GET /api/ideas` and `/api/ideas/next`. Each strategy counts once, by
