@@ -1,9 +1,9 @@
 /* The first-run gate, lifted from onboard.js and checked both ways.
  *
- * The wizard asks the chat-unanswerable questions (the loss floor). A genuine new user has
- * answered experience/trader type/capital in the chat already, so gating on "nothing answered
- * yet" would never show it to the people who need it. The gate opens whenever a
- * question is missing UNLESS the user is clearly set up (a connection or an open position).
+ * The short flow shows three screens (goal, venue, Auto ideas offer) to a genuinely new user --
+ * one who has not onboarded (no goal yet). It opens UNLESS the user is clearly set up (a connection
+ * or an open position) or was set up before (``returning``). The goal is the only blocking question,
+ * so "onboarded" is the signal, not a list of missing questions.
  */
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
@@ -28,24 +28,23 @@ const shouldOpenFirstRun = (0, eval)("(" + lift("shouldOpenFirstRun").replace(/^
 let fails = 0;
 const ok = (cond, msg) => { if (!cond){ fails++; console.error("FAIL:", msg); } };
 
-// A genuine new user: the loss floor is still missing and nothing is set up yet -> open the wizard.
-ok(shouldOpenFirstRun({missing: ["max_total_loss_usd"]}, false) === true,
-   "a missing question with no connection/position must open the wizard");
+// A genuine new user: not onboarded and nothing is set up yet -> open the three screens.
+ok(shouldOpenFirstRun({onboarded: false}, false) === true,
+   "a new user with no connection/position must open the screens");
 
-// A returning, set-up user: a question is missing but a connection or a position exists ->
-// never trap them behind the blocking overlay; the Profile nudge handles it.
-ok(shouldOpenFirstRun({missing: ["max_total_loss_usd"]}, true) === false,
-   "a set-up user (connection or open position) must NOT be trapped behind the overlay");
+// A set-up user: a connection or an open position exists -> never dropped back onto screen 1.
+ok(shouldOpenFirstRun({onboarded: false}, true) === false,
+   "a set-up user (connection or open position) must NOT be shown the screens");
 
-// Set up before the goal question existed, or has something deployed: not asked again.
-ok(shouldOpenFirstRun({missing: ["goal"], returning: true}, false) === false,
-   "a returning user must not get the wizard again after an upgrade");
-ok(shouldOpenFirstRun({missing: ["goal"], returning: false}, false) === true,
-   "a truly new user must still get it");
+// Set up before, or returning: not asked again.
+ok(shouldOpenFirstRun({onboarded: false, returning: true}, false) === false,
+   "a returning user must not get the screens again");
+ok(shouldOpenFirstRun({onboarded: false, returning: false}, false) === true,
+   "a truly new user must still get them");
 
-// Nothing missing: never open, regardless of setup.
-ok(shouldOpenFirstRun({missing: []}, false) === false, "an answered profile must not open the wizard");
-ok(shouldOpenFirstRun({}, false) === false, "no missing list must not open the wizard");
+// Onboarded (a goal is set): never open, regardless of setup.
+ok(shouldOpenFirstRun({onboarded: true}, false) === false, "an onboarded profile must not open the screens");
+ok(shouldOpenFirstRun(null, false) === false, "no profile data must not open the screens");
 
 if (fails){ console.error(`${fails} assertion(s) failed`); process.exit(1); }
 console.log("ok");

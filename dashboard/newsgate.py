@@ -25,7 +25,7 @@ question is whether the past the backtest measured still describes this market.
 Three rules hold whatever the settings say:
 
 * **At the live step a concern is always the user's to answer.** An agent may decide what runs on
-  pretend money. It may not talk itself past a warning on the way to real money. A clear check
+  paper. It may not talk itself past a warning on the way to real money. A clear check
   opens the live step but never takes it: every other rule about going live still applies.
 * **What the user answers, an agent cannot undo.** While a concern waits for the user, or after
   they said no, a new check from an agent is refused until the user asks for one.

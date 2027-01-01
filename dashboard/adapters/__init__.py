@@ -384,6 +384,16 @@ class BaseAdapter:
         one = self.account_summary(symbol)
         return [one] if one else []
 
+    @classmethod
+    def plain_error(cls, status: Optional[int], code: Optional[str], body: Optional[Dict],
+                    method: Optional[str] = None, path: Optional[str] = None) -> Optional[str]:
+        """OPTIONAL. One short plain sentence for this venue's own error ``code`` (from the JSON
+        ``body`` of a refused ``method`` ``path`` with HTTP ``status``), or None to leave it to
+        the general rules (``dashboard/plain_words.py``). Keep the numbers that matter, and say
+        an order was or was not placed only when this answer, to that order's own request, says
+        so. Called with no keys and no network: a pure mapping."""
+        return None
+
     def account_identity(self) -> Optional[Dict]:
         """OPTIONAL. Which account this connection trades right now, from a read the adapter
         already makes (never a new call just for this)::
@@ -599,6 +609,10 @@ def mixed_up(connection: Dict, secret: Dict[str, str]) -> Optional[str]:
 
 
 def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
+    # the keys this adapter calls with (a connect test passes them straight from the form) are
+    # hidden from any text that comes back from its calls, wherever that text is shown or stored
+    from .. import secrets as _secrets
+    _secrets._remember(secret)
     return adapter_class(connection)(connection, secret)
 
 

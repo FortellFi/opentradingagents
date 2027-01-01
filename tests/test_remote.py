@@ -1182,6 +1182,14 @@ def test_nothing_sent_over_the_link_ever_holds_a_stored_key(runner, signed_in, n
     assert "[hidden]" in str(res.body)
 
 
+def test_a_refusal_reads_the_same_over_the_link_as_on_the_computer(signed_in):
+    """In plain words with the original in ``detail`` (plain_words.py), not the venue's raw answer."""
+    raw = 'Fortell POST /perps/open failed (422): {"error":"stopped now","code":"entries_stopped"}'
+    trader._journal("failed", signal="s1", error=raw)
+    row = next(e for e in signed_in.get("/api/state").json()["trading"]["journal"] if e["event"] == "failed")
+    assert row["error"] == "Fortell paused new positions. No order was placed." and row["detail"] == raw
+
+
 def test_a_reset_keeps_an_emptied_remote_block_read_only():
     state.set_config_path("remote", None)
     assert remote.settings()["access"] == "read"
@@ -2046,7 +2054,9 @@ def test_the_local_page_keeps_source_dashboard(api, built):
 def test_remote_is_a_reserved_name_and_never_an_agent():
     assert "remote" in state.RESERVED_AGENT_NAMES and state.valid_agent_name("Remote") is None
     desk = (dash.STATIC / "desk.js").read_text()
-    assert 'e.source !== "remote"' in desk.split("export const isClaudeAction", 1)[1].split("\n", 1)[0]
+    # isClaudeAction (now actorOf-based in #166) still excludes the user's own hand over the link,
+    # so a remote action is never credited to an agent in the feed
+    assert '!== "remote"' in desk.split("export const isClaudeAction", 1)[1].split("};", 1)[0]
     assert 'if (s === "remote") return {name: "Remote link"' in desk
 
 
@@ -2215,3 +2225,12 @@ def test_the_code_page_does_not_promise_a_right_the_link_may_not_have():
     page = remote.login_page().decode()
     assert "Stop all trading" not in page and "read only" not in page
     assert "Full control also needs your passphrase" in page
+
+
+def test_how_much_to_make_is_not_set_over_the_link(runner):
+    approve("keys")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    s.unlock()
+    r = s.post("/api/profile", {"answers": {"notes": "x", "goal_make_usd": 500}})
+    assert r.status == 403 and b"on the computer" in r.body and not {"goal_make_usd", "notes"} & set(state.profile())
+    assert s.post("/api/profile", {"answers": {"notes": "x"}}).status == 200

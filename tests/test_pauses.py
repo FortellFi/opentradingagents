@@ -450,6 +450,7 @@ def test_summary_pauses_use_the_same_functions_as_the_check(t):
 
 # =============================================================== choosing a pause is not choosing money limits
 
+@pytest.mark.no_per_trade_choice
 def test_choosing_only_a_pause_keeps_limits_at_default():
     # start from true defaults (the fixture seeds a floor, which would read as chosen)
     state.config_path().unlink()
