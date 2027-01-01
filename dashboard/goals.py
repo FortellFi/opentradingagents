@@ -182,6 +182,17 @@ def for_account(connection: Optional[str] = None, live: Optional[Dict] = None) -
     return out
 
 
+def from_the_start(goal: Dict) -> Dict:
+    """The same account as on its first day: all of its loss limit and all of its goal still ahead. A new idea is
+    judged on this, since it needs months on paper first, and an account near its limit would turn every idea away
+    for a reason that is not about the idea. What is really left stays in ``left_now``. It lets nothing trade: a
+    real order is still held to what the account has left."""
+    whole = goal.get("lose_usd")
+    if whole is None or goal.get("left_to_lose") is None or "left_now" in goal:
+        return goal
+    return {**goal, "left_now": goal["left_to_lose"], "left_to_lose": whole, "made_usd": 0.0, "left_to_make": goal.get("make_usd")}
+
+
 def _says(g: Dict) -> str:
     if not g["connection"] and g["make_usd"] is not None:
         lose = f" and to stop after losing {usd(g['lose_usd'])}" if g["lose_usd"] is not None else ", and no loss limit is set yet"
