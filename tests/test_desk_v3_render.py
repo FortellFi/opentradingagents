@@ -2067,6 +2067,14 @@ def test_a_late_signal_your_setting_skipped_is_calm(page, d, tmp_path):
     assert "missed while the app was off" in feed and "ZEPH order refused" not in feed
 
 
+def test_a_signal_checked_too_late_is_calm(page, d, tmp_path):
+    ev = {"event": "skipped", "delayed_signal": True, "at": int(time.time()) - 60, "strategy": "sample-trend", "symbol": "ZEPHUSDT",
+          "reason": "this signal was checked 16 min after its candle closed, so it may be old"}
+    out = render({**page, "trading": {**page["trading"], "journal": [ev]}}, d, tmp_path)
+    feed = out["activity"] if "activity" in out else json.dumps(out)
+    assert "checked too late, the price may be old" in feed and "ZEPH order refused" not in feed
+
+
 def test_a_full_slots_skip_is_calm_not_an_attention_fault(page, d, tmp_path):
     html = render(page, d, tmp_path)["live"]
     # donchian-breakout could not open only because every slot is in use: a calm skip, not a fault

@@ -36,7 +36,7 @@ from . import (accounts, adapters, agent_models, alerts, backtest, book_check, b
                losing_streak, news_sources, newsgate, odds, orderbook, paper, review, risk, sceptic, sessions, signals, sources,
                spec, state, strategy_page, switchoff, testplan, trader, variants, versions, whatif)
 from .providers import hyperliquid, sec_edgar, treasury
-from . import auto_ideas, first_run, kept, late_signal, locked_code, plain_words, secrets, weights
+from . import auto_ideas, first_run, ideas, kept, late_signal, locked_code, plain_words, secrets, weights
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -2253,6 +2253,20 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(e)})
             except Exception as e:  # noqa: BLE001
                 self._json(400, {"error": str(e)})
+        elif u.path in ("/api/ideas", "/api/ideas/next"):
+            # Which kinds of ideas pass, from the runs, deployments, journal and lessons on file. Read
+            # only; paper results are not read here (they need prices). next: a suggestion, seedable.
+            rep = ideas.report(cfg=self.live.cfg)
+            if u.path == "/api/ideas":
+                self._json(200, rep)
+            else:
+                try:
+                    seed = int(q["seed"]) if q.get("seed") else None
+                    n = max(1, min(int(q.get("n") or 1), 5))
+                except ValueError:
+                    return self._json(400, {"error": "seed and n must be whole numbers"})
+                self._json(200, ideas.suggest(rep, seed=seed, n=n,
+                                              exclude=[x for x in (q.get("exclude") or "").split(",") if x]))
         elif u.path == "/api/lessons":
             # Cheap and read-only: no run log is touched on a poll. The page escapes everything,
             # and the notice travels with the list so a reader is reminded these are notes, not rules.

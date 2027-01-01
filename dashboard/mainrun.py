@@ -66,7 +66,10 @@ def main_runs(runs: Sequence[Dict], declared: Optional[Sequence[str]]) -> List[D
         by.setdefault(market_of(r), []).append(r)
     out = []
     for m, rs in by.items():
-        main = min(rs, key=lambda r: (_KIND_RANK[cost_kind(r)], per_side_bps(r), -window(r), -(r.get("n") or 0)))
+        # at equal costs a side, a run that also charged stops at the US open (sessions.py) is the truer one
+        main = min(rs, key=lambda r: (_KIND_RANK[cost_kind(r)], per_side_bps(r),
+                                      not ((r.get("costs") or {}).get("open_stop") or {}).get("extra_r"),
+                                      -window(r), -(r.get("n") or 0)))
         days = window(main) / 86_400_000 if window(main) >= 1 else None
         out.append({"market": _label(m), "run": main,
                     "why": (f"main run on {_label(m)}: {_KIND_WORDS[cost_kind(main)]} ({per_side_bps(main):g} bps a side)"

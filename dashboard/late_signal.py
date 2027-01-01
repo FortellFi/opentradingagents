@@ -3,7 +3,8 @@
 "Missed" is read from disk: the candle of the signal closed while the running app was not awake
 (``RUN_FILE``: its process id, its start, and a beat every BEAT_SECONDS; a gap longer than GAP_SECONDS,
 a laptop asleep, counts as away). A slow price source that brings a signal late while the app is awake
-has its candle close inside an awake stretch, so that signal is never one, however late it arrives.
+has its candle close inside an awake stretch, so that signal is never one, however late it arrives. Past
+``delay_limit`` it is "delayed" instead: skipped (``awake_age``, ``Trader._skip_delayed``), with no choice.
 Only a missed signal that is also older than ``execution.entry_retry_cutoff`` of a candle is "late"; a
 younger one is entered as normal.
 
@@ -107,7 +108,8 @@ def mark_run(now: Optional[float] = None) -> Dict:
     """Write when this live run started, with this process id (the dashboard, as it starts). The
     caller guards it: a full disk must never stop the app from starting."""
     now = time.time() if now is None else now
-    rec = {"started_at": now, "awake_since": now, "beat_at": now, "pid": os.getpid()}
+    rec = {"started_at": now, "awake_since": now, "beat_at": now, "pid": os.getpid(),
+           "unslept_since": now, "mono": time.monotonic()}
     state.write_json(RUN_FILE, rec)
     return rec
 
@@ -124,14 +126,17 @@ def beat(now: Optional[float] = None) -> Dict:
     except Exception:  # noqa: BLE001 - unreadable: start the mark again from now
         run = None
     if not isinstance(run, dict) or run.get("pid") != os.getpid():
-        run = {"started_at": now, "awake_since": now, "beat_at": now, "pid": os.getpid()}
+        run = {"started_at": now, "awake_since": now, "beat_at": now, "pid": os.getpid(), "unslept_since": now}
     else:
+        if _slept(run, now):
+            run["unslept_since"] = now
         last = float(run.get("beat_at") or 0)
         if now < last:   # the clock went back
             run["awake_since"] = min(float(run.get("awake_since") or now), float(run.get("started_at") or now), now)
         elif now - last > GAP_SECONDS:
             run["awake_since"] = now
         run["beat_at"] = now
+    run["mono"] = time.monotonic()
     state.write_json(RUN_FILE, run)
     return run
 
@@ -156,3 +161,40 @@ def missed_while_off(signal_time: float, now: Optional[float] = None) -> bool:
     except (KeyError, TypeError, ValueError):
         return False
     return t < min(awake, now) or now - last > GAP_SECONDS
+
+
+# ------------------------------------------------------------------ a signal that is delayed
+
+#: A new entry handled later than this after its candle closed is old, in seconds: never under the first
+#: (a price source that is polled brings the candle some seconds to about 90 s after its close, and one
+#: failed read adds a wait of 60 s), never over the second, and a tenth of the candle in between.
+DELAYED_AFTER = (120.0, 300.0)
+
+
+def delay_limit(candle_seconds: float) -> float:
+    """How long after its candle closed a signal may still open a trade while the app is awake."""
+    least, most = DELAYED_AFTER
+    return max(least, min(most, candle_seconds / 10.0))
+
+
+def _slept(run: Dict, now: float) -> bool:
+    """Whether the computer slept, or its clock was set, since the last beat. An app that was only busy
+    did not: the time awake went on (``time.monotonic``, which stands still in a sleep, but not on Windows,
+    where any gap counts as a sleep)."""
+    gone = now - float(run.get("beat_at") or 0)
+    worked = time.monotonic() - float(run["mono"]) if run.get("mono") and os.name != "nt" else 0.0
+    return gone < 0 or gone - worked > GAP_SECONDS
+
+
+def awake_age(signal_time: float, now: Optional[float] = None) -> Optional[float]:
+    """Seconds since the candle closed at ``signal_time``, or None when this run was not awake all that
+    time (off, asleep, or the clock was set): such a signal is never delayed, ``missed_while_off`` and
+    the choice above decide. Unlike there, a gap in the beats while the computer was awake is no sleep."""
+    now = time.time() if now is None else now
+    try:
+        run = state.read_json(RUN_FILE, {})
+        if run.get("pid") != os.getpid() or signal_time < float(run["unslept_since"]) or _slept(run, now):
+            return None
+    except Exception:  # noqa: BLE001 - not known: as before this rule
+        return None
+    return now - signal_time

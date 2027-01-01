@@ -26,7 +26,9 @@ def no_network(monkeypatch):
 def goal_is(monkeypatch, **more):
     g = {"connection": "demo", "account": "demo#1", "label": "Demo", "make_usd": 500.0, "lose_usd": 100.0, "made_usd": 0.0,
          "left_to_make": 500.0, "left_to_lose": 100.0, "risk_usd": 7.0, "max_open": 3, "says": "Make $500 before losing $100.", **more}
+    from dashboard.goals import from_the_start
     m = types.ModuleType("dashboard.goals")
+    m.from_the_start = from_the_start
     m.asked = []
     m.for_account = lambda connection=None: (m.asked.append(connection), {**g, "connection": connection or g["connection"]})[1]
     import dashboard
