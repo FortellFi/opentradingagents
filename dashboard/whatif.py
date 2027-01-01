@@ -589,7 +589,7 @@ def aggregate(rows: List[Dict[str, Any]], risk_per_trade_usd,
 
     report = {
         "headline": headline, "by_rule": by_rule, "signals": listing,
-        "curve": curve, "real_curve": real,
+        "curve": curve, "real_curve": real, "curve_meta": _curve_meta(rows),
         "all_at_once": all_at_once, "extra_slots": slots,
         "min_finished": MIN_FINISHED, "min_days": MIN_DAYS,
         "period": period or {},
@@ -736,6 +736,24 @@ def _curve(rows: List[Dict[str, Any]]) -> List[List[float]]:
     for ts, rv in pts:
         cum += rv
         out.append([ts, round(cum, 4)])
+    return out
+
+
+def _curve_meta(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The signal behind each what-if curve step, aligned to ``_curve`` (same finished rows, same
+    sort): strategy, market and that trade's own R, so the chart hover can name the step."""
+    pts = []
+    for r in rows:
+        o = r.get("outcome") or {}
+        if o.get("ended") in _FINISHED and o.get("r") is not None:
+            ts = _to_seconds(o.get("exit_ts")) or r.get("at")
+            if ts is not None:
+                pts.append((int(ts), r, o))
+    pts.sort(key=lambda p: p[0])
+    out = []
+    for _ts, r, o in pts:
+        out.append({"strategy": r.get("strategy"), "symbol": r.get("symbol"),
+                    "r": round(float(o["r"]), 4), "ended": o.get("ended")})
     return out
 
 
@@ -1237,6 +1255,10 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
         trips = [t for t in trips if t.strategy == strategy]
     if since_ts is not None:
         trips = [t for t in trips if (t.closed_at or 0) >= since_ts]
+    every_open = _open_positions(trade_log)   # the floor and the slots belong to the whole account
+    real_open = [p for p in _open_positions(accounts.scope(trade_log, account, book))
+                 if (not connection or p.get("connection") == connection)
+                 and (not strategy or p.get("strategy") == strategy)]   # the open positions in this view
     usual = _usual_risk(all_trips)
     shown = sorted({_acct(r) for r in rows}, key=str)
     of_each = _accounts_of(shown, limits, book)
@@ -1251,7 +1273,7 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     slots = (int(extra_slots),) if extra_slots and int(extra_slots) > 0 else (1, 2, 3)
     report = aggregate(rows, {c: v for c, (v, _) in usual.items()}, risk_label, real_trips=trips, limits=limits,
                        extra_slots=slots, catching_up=catching,
-                       real_open=_open_positions(trade_log), period=period, all_trips=all_trips,
+                       real_open=every_open, period=period, all_trips=all_trips,
                        accounts=of_each)
     report["headline"]["risk_by_account"] = [
         {"connection": c[0], "name": name(c), "risk_usd": _r2(usual[c][0]) if c in usual else None,
@@ -1261,6 +1283,23 @@ def build(strategy: Optional[str] = None, symbol: Optional[str] = None,
     if open_stop:
         report["open_stop"] = open_stop
     report["generated_at"] = gen_at
+    # Per closed real trade, in R (planned-risk only), for the "a different trade size" and "fewer
+    # or other strategies" choices on the What if page. Report-only, additive: the page scales these
+    # by the risk size and groups them by strategy. A trip whose planned risk is unknown is left out.
+    report["real_trips"] = [
+        {"strategy": getattr(t, "strategy", None), "symbol": getattr(t, "symbol", None),
+         "at": int(getattr(t, "closed_at")),
+         "r": round(float(getattr(t, "pnl")) / float(getattr(t, "planned_risk")), 4)}
+        for t in trips
+        if getattr(t, "planned_risk", None) and getattr(t, "pnl", None) is not None
+        and getattr(t, "closed_at", None) is not None and float(getattr(t, "planned_risk")) > 0]
+    # The real positions open now, with each one's stop loss in dollars (planned_risk), for the
+    # "if everything went wrong now" choice. Report-only and additive; it reads the same open join
+    # the worst case uses, so the page never invents a position or a number.
+    report["open_positions"] = [
+        {"strategy": p.get("strategy"), "symbol": p.get("symbol"), "side": p.get("side"),
+         "connection": p.get("connection"), "stop_loss_usd": p.get("planned_risk")}
+        for p in real_open]
     report["filters"] = {"strategy": strategy, "symbol": symbol, "connection": connection,
                          "since": since, "rule": rule, "account_scope": account}
     report["disclaimer"] = (
@@ -1395,7 +1434,7 @@ def _open_positions(trade_log: List[dict]) -> List[Dict[str, Any]]:
         risk = (abs(float(entry) - float(stop)) * float(qty)
                 if _num(entry) and _num(stop) and _num(qty) else None)
         out.append({"connection": conn, "account": e.get("account"), "symbol": sym, "strategy": e.get("strategy"),
-                    "opened_at": e.get("opened_at") or e.get("at"), "planned_risk": risk})
+                    "side": e.get("side"), "opened_at": e.get("opened_at") or e.get("at"), "planned_risk": risk})
     return out
 
 

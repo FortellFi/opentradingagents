@@ -201,8 +201,8 @@ def test_the_first_copy_of_the_event_stream_carries_them_too(server, monkeypatch
     from dashboard import secret_scan
     key = "ota_madeup_7d1e55b0c9f24a68"
     secret_scan.remember_exact([key])
-    monkeypatch.setattr(server.live, "snapshot", lambda: {"trading": {"journal": [
-        {"event": "failed", "error": STOPPED}, {"event": "failed", "error": f"the key {key} was refused"}]}})
+    monkeypatch.setattr(server.live, "_build_state", lambda: dash.busy.State({"trading": {"journal": [
+        {"event": "failed", "error": STOPPED}, {"event": "failed", "error": f"the key {key} was refused"}]}}))
     with urllib.request.urlopen(server.base + "/api/events", timeout=5) as r:
         r.readline()
         rows = json.loads(r.readline().decode().split("data: ", 1)[1])["trading"]["journal"]

@@ -8,7 +8,7 @@ data source id, so:
   - a change made on the page / over the remote link, or an old row that never recorded who, makes no
     card at all, yet the row is still an action that shows in the feed (isClaudeAction stays true).
 
-The real ``actorOf`` / ``isClaudeAction`` (desk.js) and ``agentRoster`` / ``agentBrand`` (desk-v3.js)
+The real ``actorOf`` / ``isClaudeAction`` (desk.js), ``agentRoster`` (desk-v3.js) and ``agentBrand`` (agentmarks.js)
 are lifted and run in node, so a change in either file is exercised here, not just on the live page.
 """
 import json
@@ -38,20 +38,25 @@ def _balanced(src: str, marker: str, opener: str, closer: str) -> str:
     raise AssertionError(f"{marker!r} never closes")
 
 
+def _strip(src: str) -> str:
+    """One module, ready to inline: its imports and the word ``export`` dropped."""
+    src = re.sub(r"^import .*;$", "", src, flags=re.M)
+    return re.sub(r"^export ", "", src, flags=re.M)
+
+
 def _harness(journal: list) -> str:
     desk = (STATIC / "desk.js").read_text()
     v3 = (STATIC / "desk-v3.js").read_text()
     rule = re.search(r"const RULE_SOURCES = new Set\(\[[^\]]*\]\);", desk).group(0)
     actor = re.search(r"export const actorOf = [^;]*;", desk).group(0)[len("export "):]
     is_claude = _balanced(desk, "export const isClaudeAction = e => {", "{", "}")[len("export "):] + ";"
-    logos = "\n".join(re.findall(r"const (?:SI_[A-Z]+|LOGO_[A-Z]+) = `[^`]*`;", v3))
-    how = _balanced(v3, "const AGENT_HOW_GENERIC = [", "[", "]") + ";"
-    defs = _balanced(v3, "const AGENT_DEFS = [", "[", "]") + ";"
-    generic = re.search(r"const AGENT_GENERIC = \{[^\n]*\};", v3).group(0)
-    brand = _balanced(v3, "function agentBrand(src){", "{", "}")
+    marks = _strip((STATIC / "agentmarks.js").read_text())      # the logos, AGENT_MARKS and agentBrand
+    how_generic = _balanced(v3, "const AGENT_HOW_GENERIC = [", "[", "]") + ";"
+    how = _balanced(v3, "const AGENT_HOW = {", "{", "}") + ";"
+    defs = re.search(r"const AGENT_DEFS = AGENT_MARKS\.map\([^;]*;", v3).group(0)
     roster = _balanced(v3, "function agentRoster(){", "{", "}")
     return "\n".join([
-        "const NAME_NOTE = '';",     # referenced by the (unrendered) connect steps in AGENT_DEFS
+        "const NAME_NOTE = '';",     # referenced by the (unrendered) connect steps in AGENT_HOW
         "const esc = s => String(s == null ? '' : s);",
         "const ago = () => 'now';",
         "const lessonsButton = () => '';",
@@ -59,7 +64,7 @@ def _harness(journal: list) -> str:
         "const emptyState = () => '';",
         f"const JOURNAL = {json.dumps(journal)};",
         "const tr = () => ({journal: JOURNAL});",
-        rule, actor, is_claude, logos, how, defs, generic, brand, roster,
+        rule, actor, is_claude, marks, how_generic, how, defs, roster,
         # names seen in each roster card, in order
         "const html = agentRoster();",
         "const names = [...html.matchAll(/class=\\\"agent-id\\\"><b>([^<]*)<\\/b>/g)].map(m => m[1]);",

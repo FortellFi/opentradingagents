@@ -297,16 +297,18 @@ def test_the_sealed_test_needs_its_opening_and_trades_only_the_sealed_part(home)
     assert J.judge(got, GOAL)["sealed"] in ("held", "failed", "too_few")
 
 
-def test_costs_are_taken_back_out_of_every_trade_exactly(home):
+@pytest.mark.parametrize("stop_bps", [None, 30.0])
+def test_costs_are_taken_back_out_of_every_trade_exactly(home, stop_bps):
     """Before costs less costs is after costs, and before costs is what the same trade makes in a run that is free."""
     s, cs = spec.get("box-fade"), home["prices"]["AAAUSDT"]
-    charged = {"fee_bps": 9.0, "slippage_bps": 4.0}
+    charged = {"fee_bps": 9.0, "slippage_bps": 4.0, "stop_slippage_bps": stop_bps}
     from dashboard import backtest
     before = [c for c in cs if c["ts"] + H4 <= CUT]
-    raw = backtest.run(s, before, fee_bps=9.0, slippage_bps=4.0, funding_bps=2.0, wf_blocks=0)["trades"]
+    raw = backtest.run(s, before, fee_bps=9.0, slippage_bps=4.0, funding_bps=2.0, stop_slippage_bps=stop_bps, wf_blocks=0)["trades"]
     free = {t["entry_ts"]: t for t in backtest.run(s, before, wf_blocks=0)["trades"]}
     rows = [J._finished(t, charged) for t in raw]
     same = [(x, t, free[t["entry_ts"]]) for x, t in zip(rows, raw) if t["exit_ts"] == free.get(t["entry_ts"], {}).get("exit_ts")]
+    assert any(t["exit_reason"] in backtest.STOP_REASONS for _, t, _ in same)
     assert len(same) > 20 and all(x["cost_r"] > 0 for x in rows)
     for x, t, f in same:
         assert x["gross_r"] * abs(t["pnl"] / t["r"]) / t["qty"] == pytest.approx(f["pnl"] / f["qty"], rel=1e-3, abs=1e-3)

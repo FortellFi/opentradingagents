@@ -47,7 +47,7 @@ import time
 import zlib
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import backtest, costs, data, effective_bets, exits, inputs, kept, odds, pooled, sessions, spec, state, testplan
+from . import backtest, costs, data, effective_bets, exits, funding, inputs, kept, odds, pooled, sessions, spec, state, testplan
 from .goals import usd
 from .plain_words import per_dollar, times_risk
 
@@ -92,8 +92,10 @@ def _finished(t: Dict, charged: Dict) -> Dict:
     d = 1 if t["side"] == "long" else -1
     risk = abs(t["pnl"] / t["r"]) if t["r"] else abs(t["entry"] - (t["stop"] or 0.0)) * t["qty"]
     fee, slip = charged["fee_bps"] / 1e4, charged["slippage_bps"] / 1e4
+    stop = charged.get("stop_slippage_bps")      # a stop can slip on its own; left out, it slips like the rest
+    out = stop / 1e4 if stop is not None and t["exit_reason"] in backtest.STOP_REASONS else slip
     paid = t["entry"] * t["qty"] * (fee + d * (1 - 1 / (1 + d * slip)))
-    paid += t["exit"] * t["qty"] * (fee + d * (1 / (1 - d * slip) - 1))
+    paid += t["exit"] * t["qty"] * (fee + d * (1 / (1 - d * out) - 1))
     paid += (t.get("funding_usd") or 0.0) + (t.get("open_stop_usd") or 0.0)
     return {"side": t["side"], "entry_ts": t["entry_ts"], "exit_ts": t["exit_ts"], "r": round(t["r"], 5),
             "gross_r": round((t["pnl"] + paid) / risk, 5) if risk else 0.0, "cost_r": round(paid / risk, 5) if risk else 0.0,
@@ -112,7 +114,7 @@ def run_market(s: Any, candles: List[dict], cut: int, sealed: bool, charged: Dic
     if len(candles) < data.MIN_BARS:
         raise ValueError(f"only {len(candles)} candles there, need at least {data.MIN_BARS}")
     res = backtest.run(s, candles, fee_bps=charged["fee_bps"], slippage_bps=charged["slippage_bps"],
-                       wf_blocks=0, oos_fraction=0.0, **engine)
+                       stop_slippage_bps=charged.get("stop_slippage_bps"), wf_blocks=0, oos_fraction=0.0, **engine)
     # a trade still open at the end has no result yet
     trades = [_finished(t, charged) for t in res["trades"] if t["exit_reason"] != "end"]
     return {"trades": trades, "candles": candles, "bars": res["bars"], "from_ts": res["from_ts"],
@@ -161,14 +163,17 @@ def test(name: str, markets: Sequence[str], source: str, timeframe: str, bars: i
     runs: Dict[str, Dict] = {}
     for sym, cs in candles.items():
         try:
-            charged = costs.charge(cfg, name, sym, venue=venue if venue in costs.venues() else None)
+            # every cost a backtest charges, so the sealed part is judged as the first test was (``from_run``)
+            charged = costs.charge(cfg, name, sym, venue=venue if venue in costs.venues() else None, measured=True, source=source)
             cs, _ = inputs.attach(s, source, sym, cs)
+            fund = funding.events_for(charged["funding"], sym, cs[0]["ts"], cs[-1]["ts"] + data.timeframe_ms(timeframe))
             stop = sessions.open_stop(cfg, source, sym, timeframe)
-            runs[sym] = run_market(s, cs, cut, sealed, charged, exits=exits.effective(s, cfg), open_stop=stop)
+            runs[sym] = run_market(s, cs, cut, sealed, charged, exits=exits.effective(s, cfg), funding_events=fund["events"], open_stop=stop)
         except (ValueError, inputs.InputsError) as e:
             skipped.append({"symbol": sym, "error": str(e)[:200]})
             continue
-        runs[sym]["costs"] = {k: charged[k] for k in ("venue", "fee_bps", "slippage_bps", "assumed", "says")}
+        runs[sym]["costs"] = {**{k: charged[k] for k in ("venue", "fee_bps", "slippage_bps", "stop_slippage_bps", "assumed")},
+                              "funding": fund["model"], "says": charged["says_shared"]}
     if not runs:
         raise ValueError("no market could be tested: " + "; ".join(f"{x['symbol']}: {x['error']}" for x in skipped))
     return together(runs, name=name, code=code, source=source, timeframe=timeframe, sealed=bool(sealed), sealed_from=cut,
@@ -181,7 +186,7 @@ def from_run(name: str, run: Dict, bars: int, cut: int) -> Dict:
     s, c, source = spec.get(name), run.get("costs") or {}, run["data_source"]
     if not run.get("until") or run["until"] != cut:
         raise ValueError("that backtest did not stop where the sealed part starts")
-    charged = {k: float(c[k]) for k in ("fee_bps", "slippage_bps")}
+    charged = {k: float(c[k]) for k in ("fee_bps", "slippage_bps", "stop_slippage_bps")}
     bar, runs = data.timeframe_ms(s.timeframe), {}
     for sym in run["symbols"]:
         cs = [x for x in data.load(source, sym, s.timeframe, bars) if run["from_ts"] <= x["ts"] and x["ts"] + bar <= cut]
@@ -189,7 +194,8 @@ def from_run(name: str, run: Dict, bars: int, cut: int) -> Dict:
             raise ValueError(f"the prices of {sym} could not be read again")
         mine = [t for t in run["trades"] if (t.get("symbol") or sym) == sym and t.get("exit_reason") != "end"]
         runs[sym] = {"trades": [_finished(t, charged) for t in mine], "candles": cs, "bars": len(cs), "from_ts": cs[0]["ts"], "to_ts": cs[-1]["ts"] + bar,
-                     "costs": {**{k: c.get(k) for k in ("venue", "assumed", "says")}, **charged}}
+                     "costs": {**{k: c.get(k) for k in ("venue", "assumed")}, **charged, "funding": (c.get("funding") or {}).get("model"),
+                               "says": c.get("says_shared") or c.get("says")}}
     return together(runs, name=name, code=testplan.code_id(s), source=source, timeframe=s.timeframe, sealed=False, sealed_from=cut,
                     skipped=list((run.get("pooled") or {}).get("skipped") or []))
 

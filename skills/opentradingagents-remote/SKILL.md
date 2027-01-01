@@ -65,7 +65,8 @@ The link starts **read only**. Ask which level the user wants, with these notes,
 > allow new trades after a stop, re-measure a loss floor, and press Stop all trading, which closes every open position at once. A browser
 > that only entered the code still gets view and stop at most. A browser that signed in stays
 > signed in for 12 hours: anyone who uses that phone or laptop in that time has the same
-> control. All of it travels through the tunnel company's servers.
+> control. All of it travels through the tunnel company's servers. The chat with your agent is not on
+> the link at any level: it stays on the computer that runs the dashboard.
 >
 > **Keys over the link (only with full control).** A key typed into the remote page travels
 > through the tunnel company's servers (for a Cloudflare quick tunnel, Cloudflare), which can

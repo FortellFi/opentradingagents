@@ -9,6 +9,7 @@
  *  Top-level names are prefixed `bc`/`BC` so the render harness, which inlines every module into one
  *  scope, sees no clash with the other pages. */
 import {$, esc, setHTML} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {getJSON, post} from "./app.js";
 import {S, fmtUsd, hereOnly, itip, remoteCan} from "./state.js";
 import {askConfirm} from "./trading.js";
@@ -140,7 +141,7 @@ function bcTable(){
   }
   return `<div class="bc-found">${head}
     <table class="bc-tab"><thead><tr><th>Market</th><th class="num">Expected</th><th class="num">Real fill</th><th>Outcome</th></tr></thead><tbody>${rows.map(r => `<tr>
-      <td><b>${esc(r.market || "")}</b></td><td class="num">${cost(r.exp, "not read")}</td><td class="num">${cost(r.real, r.state === "refused" ? "not sent" : "not known")}</td>
+      <td><b>${assetMark(r.market || "")}${esc(r.market || "")}</b></td><td class="num">${cost(r.exp, "not read")}</td><td class="num">${cost(r.real, r.state === "refused" ? "not sent" : "not known")}</td>
       <td><span class="${word[r.state][1]}">${word[r.state][0]}</span></td></tr>`).join("")}</tbody></table>${agree}</div>`;
 }
 

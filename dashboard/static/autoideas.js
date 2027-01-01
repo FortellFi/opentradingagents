@@ -17,6 +17,8 @@ import {mpTrigger, mpRegister} from "./modelpick.js";
 import {loadState} from "./live.js";
 import {stratLoad} from "./strategy.js";
 import {D, deskLoad, loadPaper} from "./desk.js";
+// an idea shows the same record as the strategy page
+import {sbRecord} from "./secondbuild.js";
 
 export const AI = {
   data: null, loading: false, err: null, busy: "", msg: null,
@@ -124,8 +126,8 @@ const AI_HOW_FALLBACK = {   // the steps of auto_ideas.HOW, for a server that do
     {title: "You turn it on", says: "Pick who chooses, how often and a daily limit. It is off until you do."},
     {title: "Your agent picks and writes", says: "It is sent your goal and your room as a number of trades, a kind of idea with building blocks from the library, the lessons that apply, and the name and first line of your strategies. No keys, no balances, no trades. It has no tools and sees no files."},
     {title: "The plan is locked", says: "The markets, the history, the costs and the pass bar are fixed before any result."},
-    {title: "The app tests it", says: "Years of prices on several markets, with the fees and slippage you would pay. The newest six months stay sealed. Only an idea that passes opens them, once."},
-    {title: "One honest result", says: "Passed, parked, or dropped with one clear cause. A pass can start on paper, for a trial with a fixed end."},
+    {title: "The app tests it", says: "Years of prices on several markets, with the fees, slippage and funding you would pay. The newest six months stay sealed. Only an idea that passes opens them, once."},
+    {title: "One honest result", says: "Passed, parked, or dropped with one clear cause. A pass can start on paper, for a trial with a fixed end, and is built again from its words to check the code."},
     {title: "Never live without you", says: "Real money is always your step. Auto ideas cannot trade or change a limit."},
   ],
   notes: ["It uses your own AI plan.", "It runs only while the dashboard is open.", "It stops at your daily limit.",
@@ -167,6 +169,7 @@ function aiFormFrom(s){
   const mine = s.mine || {};
   return {every_hours: s.every_hours, markets: [...(s.markets || [])], max_per_day: s.max_per_day,
     model: s.model || "", to_paper: !!s.to_paper, bar: {...(s.bar || {})},
+    second_build: s.second_build !== false,
     // a missing key is its default, so an old settings file still opens.
     who: s.who || "agent", account: s.account || null, mix: s.mix || "new",
     blocks_max: isNum(s.blocks_max) ? s.blocks_max : 3, side: s.side || "both",
@@ -471,11 +474,28 @@ function aiNothingFits(){
     <div class="ai-row"><div class="ai-kv"><span class="ai-kvl">${nf.change ? "The cheapest change" : "Next idea"}</span>${next}</div></div>
     <div class="ai-note">${esc(note)} <button type="button" class="ai-link" data-ai="learned">What I have learned</button></div>`;
 }
+/* A quiet line in the "what is going on" area when a second build is running, waiting or held. It is
+   separate from an idea's own run (the two never run together), so it reads as its own small note. */
+function aiSecondGoing(){
+  const s = AI.data && AI.data.second_build;
+  if (!s) return "";
+  // one asked for by hand runs even when the setting is off, so `now` and `asked` are shown either way;
+  // the "waiting" and "hold" lines only make sense while the setting is on
+  let txt = "";
+  if (s.now && s.now.says) txt = s.now.says;
+  else if (s.asked) txt = "A second build was asked for.";
+  else if (s.on && s.hold && s.hold.says) txt = s.hold.says;
+  else if (s.on && isNum(s.waiting) && s.waiting > 0) txt = `${s.waiting} pass${s.waiting === 1 ? "" : "es"} waiting for a second build.`;
+  if (!txt) return "";
+  const mark = s.now ? `<span class="ai-spin" aria-hidden="true"></span>` : "";
+  return `<div class="ai-second dnote" role="status">${mark}Second build: ${esc(txt)}</div>`;
+}
 /* between runs: the next run, the tally, the luck line, today's squares and the recent list */
 function aiBetween(){
   const d = AI.data;
   if (d.nothing_fits) return aiNothingFits();
   const prob = d.problem ? `<div class="ai-banner ${d.state === "cap" ? "mut" : "warn"}" role="status">${esc(d.problem.says)}</div>` : "";
+  const second = aiSecondGoing();
   // while the first run is going, the schedule is on hold: the next idea comes after these five, so
   // a countdown to a scheduled time would mislead.
   const frRunning = d.first_run && d.first_run.state !== "done" && d.first_run.state !== "stopped";
@@ -495,7 +515,7 @@ function aiBetween(){
   const recent = recentRows.length
     ? `<div class="ai-recent"><div class="ai-recenth"><b>Recent ideas</b><span class="ai2-recentlinks"><button type="button" class="ai-link" data-ai="learned">What I have learned</button><button type="button" class="ai-link" data-ai="list">See all ${listed.toLocaleString()}</button></span></div>${aiList(recentRows)}</div>`
     : `<div class="ai-recent"><div class="ai-empty">No earlier ideas yet. The next one writes itself on the schedule.</div></div>`;
-  return `${prob}<div class="ai-row">${nextKv}${tally}</div>${luck}${today}${result}${recent}`;
+  return `${prob}${second}<div class="ai-row">${nextKv}${tally}</div>${luck}${today}${result}${recent}`;
 }
 function aiToday(today, left){
   today = today || []; left = left || 0;
@@ -536,6 +556,16 @@ function aiResultStrip(idea){
 function aiList(rows){
   return `<div class="ai-tbl">${rows.map(aiRow).join("")}</div>`;
 }
+/* The second-build record as one quiet tag beside the result, never part of pass or fail. */
+const AI_SB_WORD = {same: "2nd build: same", mostly: "2nd build: mostly", differ: "2nd build: differ",
+  not_built: "2nd build: not built", too_few: "2nd build: too few", unfinished: "2nd build: unfinished",
+  waiting: "2nd build: waiting", running: "2nd build: running"};
+const AI_SB_TONE = {same: "good", mostly: "good", differ: "warn"};
+function aiSecondTag(sb){
+  if (!sb || !sb.state) return "";
+  const w = AI_SB_WORD[sb.state]; if (!w) return "";
+  return `<span class="dtag ${AI_SB_TONE[sb.state] || ""} ai-sbtag">${esc(w)}</span>`;
+}
 function aiRow(idea){
   const waitw = aiWaitWord(idea);
   const tag = waitw ? `<span class="dtag warn">${esc(waitw)}</span>`
@@ -548,7 +578,7 @@ function aiRow(idea){
   return `<button type="button" class="ai-lrow" data-ai="detail" data-ai-id="${esc(idea.id)}"${waitw && idea.paper_note ? ` title="${esc(idea.paper_note)}"` : ""}>
     <span class="ai-lmain"><span class="ai-lnm">${nm}</span><span class="ai-lidea">${esc(idea.text || "")}</span></span>
     <span class="ai-lmkt">${esc(idea.market ? idea.market : aiMkt(idea.asset))}</span>
-    ${tag}
+    <span class="ai-ltags">${tag}${aiSecondTag(idea.second_build)}</span>
     <span class="ai-lreason"><span class="ai-rtext">${esc(aiCause(idea))}</span>${paper}</span>
     <span class="ai-lwhen">${esc(ago(idea.at * 1000))}</span></button>`;
 }
@@ -579,6 +609,7 @@ function aiSnap(f){
   const m = f.mine || {};
   return JSON.stringify({every_hours: f.every_hours, max_per_day: f.max_per_day,
     markets: [...(f.markets || [])].sort(), model: f.model || "", to_paper: !!f.to_paper, bar: f.bar || {},
+    second_build: !!f.second_build,
     who: f.who || "agent", account: f.account || null, mix: f.mix || "new", blocks_max: f.blocks_max,
     side: f.side || "both", test_markets: f.test_markets,
     mine: {families: [...(m.families || [])].sort(), reasons: [...(m.reasons || [])].sort(), tools: [...(m.tools || [])].sort(),
@@ -586,10 +617,14 @@ function aiSnap(f){
     learn_from: f.learn_from || {}}); }
 function aiDirty(){ return !!(AI.form && AI.orig && aiSnap(AI.form) !== AI.orig); }
 /* what it costs in AI use, with the choices as they stand in the form */
+const SECOND_USES_FALLBACK = "Each idea that passes is asked for once more, from its words only: one question, or two with a repair. About 1 idea in 20 passes.";
 export function aiUses(f){
   const n = Math.min(Number(f.max_per_day) || 0, Math.ceil(24 / (Number(f.every_hours) || 24)));
-  return `This uses your own AI plan. An idea is one question to your agent, or two when its answer needs a repair. `
+  let t = `This uses your own AI plan. An idea is one question to your agent, or two when its answer needs a repair. `
     + `On this schedule that is up to ${n} idea${n === 1 ? "" : "s"} a day, and never more than ${f.max_per_day} with the ones you start yourself.`;
+  // the second-build cost is added only while the switch is on in the form
+  if (f.second_build) t += " " + ((AI.data && AI.data.second_build && AI.data.second_build.uses) || SECOND_USES_FALLBACK);
+  return t;
 }
 // a top-level segmented control bound to AI.form[name] (data-ai-set).
 function aiSeg(name, opts, val, ro){
@@ -750,7 +785,8 @@ function aiSettingsModal(){
             <div class="ai-fld"><span class="ai-fldl">Daily limit</span>${aiSeg("max_per_day", AI_CAP, f.max_per_day, ro)}</div>
           </div>
           <div class="ai-fld ai-wide"><span class="ai-fldl">On a pass</span>
-            <label class="ai-switch"><input type="checkbox" data-ai-paper ${f.to_paper ? "checked" : ""} ${ro ? "disabled" : ""}><span>Start it on paper by itself</span></label></div>
+            <label class="ai-switch"><input type="checkbox" data-ai-paper ${f.to_paper ? "checked" : ""} ${ro ? "disabled" : ""}><span>Start it on paper by itself</span></label>
+            <label class="ai-switch"><input type="checkbox" data-ai-second ${f.second_build ? "checked" : ""} ${ro ? "disabled" : ""}><span>Check a pass with a second build</span></label></div>
         </div>
         ${aiMoreControl(f, ro, modelErr, barFields)}`)}
         ${otherMsg ? `<p class="ai-msg ${otherMsg.bad ? "bad" : "ok"}" role="status">${esc(otherMsg.text)}</p>` : ""}
@@ -1056,6 +1092,9 @@ function aiDetailModal(idea){
       <span class="ai2-tc">${isNum(tr.trades) ? tr.trades : 0} of ${tr.need} trades</span></div>` : "";
   // what it added to memory
   const learned = idea.learned ? `<div class="ai2-sech">What it added to memory</div><p class="ai2-learnednote">${esc(idea.learned)}</p>` : "";
+  // the second build record, beside the result, never part of the pass or fail
+  const second = (idea.second_build && typeof sbRecord === "function")
+    ? `<div class="ai2-sech">Second build</div>${sbRecord(idea.second_build, {compact: true})}` : "";
   const confirm = idea.confirm && idea.confirm.says ? `<p class="ai-dconfirm">${esc(idea.confirm.says)}</p>` : "";
   const paperNote = idea.paper_note ? `<p class="ai-dpaper">${esc(idea.paper_note)}</p>` : "";
   const lock = idea.plan_locked && !cards ? `<span class="ai-dlock">${AI_IC.lock}Plan locked before the result</span>` : "";
@@ -1082,6 +1121,7 @@ function aiDetailModal(idea){
         ${oldTable}
         ${notes}
         ${odds}
+        ${second}
         ${state}
         ${learned}
         ${paperNote}
@@ -1462,6 +1502,9 @@ if (typeof document !== "undefined" && document.addEventListener){
     if (!AI.form || !ev.target.closest) return;
     const pp = ev.target.closest("[data-ai-paper]");
     if (pp){ AI.form.to_paper = pp.checked; return; }
+    const sb = ev.target.closest("[data-ai-second]");
+    // the cost sentence changes with this toggle, so repaint the window to update aiUses
+    if (sb){ AI.form.second_build = sb.checked; aiPaintOverlay(); return; }
   });
   // keyboard in the window: Escape closes, Tab is trapped, focus returns to the opener
   document.addEventListener("keydown", ev => {
