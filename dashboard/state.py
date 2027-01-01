@@ -1433,6 +1433,90 @@ def read_runs(strategy: Optional[str] = None) -> List[dict]:
     return [r for r in _entries(p) if strategy is None or r.get("strategy") == strategy]
 
 
+_light: Dict[str, Any] = {"key": None, "rows": []}
+_light_lock = threading.Lock()
+
+
+def runs_light() -> List[dict]:
+    """The saved runs as ``read_runs`` gives them, without their trades and equity curve. The file can be
+    tens of megabytes, and the page's state needs the runs at every update: it is read again only when it
+    changed. Each row is the caller's own; what is inside it is not."""
+    p = home() / RUNS
+    try:
+        st = os.stat(p)
+    except FileNotFoundError:
+        return []
+    key = (str(p), st.st_size, st.st_mtime_ns, st.st_ino)
+    with _light_lock:
+        if _light["key"] != key:
+            _light["rows"] = [{k: v for k, v in r.items() if k not in ("trades", "equity_curve")} for r in read_runs()]
+            _light["key"] = key
+        return [dict(r) for r in _light["rows"]]
+
+
+#: The most points a card's sparkline curve keeps. The card downsamples again, so this only has to
+#: carry the shape; the first, last, lowest and highest point are always among them.
+_CURVE_POINTS = 48
+_light_curves: Dict[str, Any] = {"key": None, "curves": {}}
+
+
+def _thin_curve(curve: Any, target: int = _CURVE_POINTS) -> Optional[list]:
+    """A small copy of an equity curve for a card's sparkline: at most ``target`` of its points, in
+    time order, always including the first, the last, the lowest and the highest, each kept in its
+    original ``[ts, value]`` (or bare value) form. A curve already short enough is copied whole."""
+    if not isinstance(curve, list):
+        return None
+    n = len(curve)
+    if n == 0:
+        return None
+    if n <= target:
+        return list(curve)
+
+    def _val(p: Any) -> Any:
+        return p[1] if isinstance(p, (list, tuple)) and len(p) > 1 else p
+
+    vals = [_val(p) for p in curve]
+    numeric = [i for i, v in enumerate(vals) if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    lo = min(numeric, key=lambda i: vals[i]) if numeric else 0
+    hi = max(numeric, key=lambda i: vals[i]) if numeric else n - 1
+    must = {0, n - 1, lo, hi}
+    stride = [round(i * (n - 1) / (target - 1)) for i in range(target)]
+    keep = set(stride)
+    # guarantee the four key points without growing past target: drop a spare evenly-spaced point
+    spares = [i for i in stride if i not in must]
+    for m in must:
+        if m in keep:
+            continue
+        if len(keep) >= target and spares:
+            keep.discard(spares.pop())
+        keep.add(m)
+    return [curve[i] for i in sorted(keep)]
+
+
+def runs_light_curves() -> Dict[Any, list]:
+    """A small thinned equity curve per run, keyed by ``(strategy, n)``. The whole runs list is polled
+    on every Desk load, and the equity curve is the bulk of it; the list carries this thinned copy in
+    place of the full one, so each card draws its sparkline from the list with no extra request. Cached
+    on the same file key as ``runs_light`` and read again only when the file changed. The returned dict
+    and its curves are shared: read them, do not mutate them."""
+    p = home() / RUNS
+    try:
+        st = os.stat(p)
+    except FileNotFoundError:
+        return {}
+    key = (str(p), st.st_size, st.st_mtime_ns, st.st_ino)
+    with _light_lock:
+        if _light_curves["key"] != key:
+            curves: Dict[Any, list] = {}
+            for r in read_runs():
+                c = _thin_curve(r.get("equity_curve"))
+                if c is not None:
+                    curves[(r.get("strategy"), r.get("n"))] = c
+            _light_curves["curves"] = curves
+            _light_curves["key"] = key
+        return _light_curves["curves"]
+
+
 # ---------------------------------------------------------------- share offer memory
 
 SHARE = "share.json"

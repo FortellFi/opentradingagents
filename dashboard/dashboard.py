@@ -2146,19 +2146,35 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/stages":
             self._json(200, {"stages": deployments.stages(), "steps": list(deployments.STAGES)})
         elif u.path == "/api/runs":
-            full = state.read_runs(q.get("strategy") or None)
+            strat, want_n = q.get("strategy") or None, q.get("n")
+            # The whole list (no strategy, no n) is polled on every Desk load, and the equity curve is
+            # the bulk of it: on a long history it is megabytes a minute for a list that shows a few
+            # numbers a row. It comes from the cached light copy (no trades, no curve) with a small
+            # thinned curve put back on each row for the card's sparkline, so the card still draws from
+            # the list with no extra request. A strategy or a single run is still read in full: the
+            # strategy view draws the whole curve and one run shows its trades. The light rows and the
+            # shared thinned curves are the cache's, so the variants and marks added below, and the
+            # curve put back here, go only on the route's own top-level copies.
+            whole = not strat and not want_n
+            full = state.runs_light() if whole else state.read_runs(strat)
             # Variant counts ("best of N tried on this market") are read off the whole history
             # per strategy, before any filter below narrows what is returned.
             by_strat = {}
             for r in full:
                 by_strat.setdefault(r.get("strategy"), []).append(r)
-            # Every run keeps its trades, and the Desk polls this list: a hundred runs of
-            # three hundred trades is megabytes a minute. One run asked for by number gets
-            # them; the list gets everything else.
-            if q.get("n"):
-                runs = [r for r in full if str(r.get("n")) == q["n"]]
-            else:
+            # Every run asked for by number keeps its trades; the strategy list keeps everything
+            # but the trades (the full curve stays). The whole list is already light.
+            if want_n:
+                runs = [r for r in full if str(r.get("n")) == want_n]
+            elif strat:
                 runs = [{k: v for k, v in r.items() if k != "trades"} for r in full]
+            else:
+                runs = full
+                curves = state.runs_light_curves()
+                for r in runs:
+                    c = curves.get((r.get("strategy"), r.get("n")))
+                    if c is not None:
+                        r["equity_curve"] = c   # the thinned curve, shared and read-only
             for r in runs:
                 r["variants"] = variants.for_run(by_strat.get(r.get("strategy")) or [r], r)
             sessions.mark_older_runs(runs)
