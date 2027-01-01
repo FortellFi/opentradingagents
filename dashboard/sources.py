@@ -359,9 +359,14 @@ def _update(source_id: str, **fields) -> Dict:
 # ------------------------------------------------------------------ changing a source
 
 def change(source_id: str, *, on: Optional[bool] = None, contact: Optional[str] = None,
-           says: str = "") -> Dict:
+           says: str = "", by: str = "") -> Dict:
     """Switch an outside source on or off, and/or set its contact. Built-in prices sources cannot
-    be changed here. Returns the source's fresh status."""
+    be changed here. Returns the source's fresh status.
+
+    ``by`` records who made the change, the way every other journalled action records its actor:
+    the CLI agent label, "dashboard" on the page, or "remote" over the remote link. It is kept
+    apart from ``source`` (which stays the data source id, so old readers still work), so the page
+    credits the change to the agent or the user that made it, never to the data source itself."""
     e = _entry(source_id)
     if e is None:
         raise ValueError(f"unknown data source {source_id!r}; see `opentradingagents sources`")
@@ -379,9 +384,10 @@ def change(source_id: str, *, on: Optional[bool] = None, contact: Optional[str] 
         raise ValueError("nothing to change: pass on/off or a contact")
     if fields:
         _update(source_id, **fields)
+    tags = {"by": by} if by else {}
     state.journal("data_source", source=source_id,
                   change=("on" if on else "off") if on is not None else "contact",
-                  says=" ".join(str(says).split())[:400])
+                  says=" ".join(str(says).split())[:400], **tags)
     return status(source_id)
 
 

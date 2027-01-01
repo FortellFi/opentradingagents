@@ -29,7 +29,7 @@ def test_an_idea_with_no_code_cannot_be_run(unbuilt):
 
 
 def test_sending_to_paper_is_what_starts_it_being_watched(built):
-    """There is no separate switch: watching a strategy and running it on pretend money are
+    """There is no separate switch: watching a strategy and running it on paper are
     the same act, so the watched set is a projection of the deployments."""
     from dashboard import dashboard as dash
     deployments.send_to_paper(built.name, "BTCUSDT")
@@ -70,6 +70,61 @@ def test_real_money_needs_the_floor_chosen(built, connected):
     deployments.send_to_paper(built.name, "BTCUSDT")
     with pytest.raises(ValueError, match="willing to lose"):
         deployments.go_live(built.name, "BTCUSDT", connected)
+
+
+@pytest.mark.no_per_trade_choice
+def test_real_money_needs_the_per_trade_loss_chosen(built, strat_home):
+    """The per-trade loss is never invented: live cannot start until the user has chosen it on the
+    dashboard. A floor on its own is not enough. Proves the gate -- with it removed, this would pass."""
+    # a connected account with a floor but NO per-trade choice recorded
+    state.write_json(trader.CONNECTIONS, {"demo": {"kind": "fake", "exchange": "binanceusdm", "testnet": True}})
+    deployments.send_to_paper(built.name, "BTCUSDT")
+    assert state.per_trade_chosen() is False
+    with pytest.raises(ValueError, match="willing to lose on a single trade"):
+        deployments.go_live(built.name, "BTCUSDT", "demo")
+    # a CLI tighten writes the number but does not unlock live
+    state.answer("risk_per_trade_usd", 20)
+    with pytest.raises(ValueError, match="willing to lose on a single trade"):
+        deployments.go_live(built.name, "BTCUSDT", "demo")
+    # the user choosing it on the dashboard page does unlock live
+    state.answer("risk_per_trade_usd", 20, from_dashboard=True)
+    deployments.go_live(built.name, "BTCUSDT", "demo")
+    assert any(d["mode"] == "live" for d in deployments.for_strategy(built.name, "BTCUSDT"))
+
+
+@pytest.mark.no_per_trade_choice
+def test_an_already_live_setup_survives_and_closing_never_asks(built, strat_home):
+    """The gate applies only when something is switched ON, through go_live. A strategy that is
+    already live (written before the gate, per-trade never chosen) keeps its row across a restart --
+    the engine loads it with deployments.load(), not go_live -- and closing it never asks for the
+    per-trade loss (stop_live only sets approval off; it does not go through the gate)."""
+    state.write_json(trader.CONNECTIONS, {"demo": {"kind": "fake", "exchange": "binanceusdm", "testnet": True}})
+    deployments.send_to_paper(built.name, "BTCUSDT")
+    items = deployments.load()
+    items.append({"strategy": built.name, "symbol": "BTCUSDT", "mode": "live", "venue": "demo",
+                  "account": None, "approval": "ask", "since": 0})
+    state.write_json(deployments.FILE, items)
+    assert state.per_trade_chosen() is False
+    # a restart loads the live row again (the engine reads it directly; it is not re-gated or dropped)
+    assert any(d["mode"] == "live" and d["approval"] == "ask" for d in deployments.load())
+    # closing it never asks for the per-trade loss, even though it was never chosen
+    deployments.stop_live(built.name, "BTCUSDT", "demo")
+    live = [d for d in deployments.load() if d["strategy"] == built.name and d["mode"] == "live"]
+    assert live and all(d["approval"] == "off" for d in live)
+
+
+@pytest.mark.no_per_trade_choice
+def test_an_old_recorded_per_trade_answer_still_counts(built, strat_home):
+    """A per-trade answer recorded in the profile before this gate existed keeps counting, however it
+    was given, so an existing user is not stopped by the new check."""
+    state.write_json(trader.CONNECTIONS, {"demo": {"kind": "fake", "exchange": "binanceusdm", "testnet": True}})
+    # as an older profile would hold it: the question marked answered, no dashboard flag involved
+    p = state.read_json("profile.json", {})
+    p["answered"] = ["risk_per_trade_usd"]
+    state.write_json("profile.json", p)
+    deployments.send_to_paper(built.name, "BTCUSDT")
+    deployments.go_live(built.name, "BTCUSDT", "demo")
+    assert any(d["mode"] == "live" for d in deployments.for_strategy(built.name, "BTCUSDT"))
 
 
 def test_approval_must_be_a_real_choice(built, connected):

@@ -7,20 +7,26 @@
  * its kind icon and colour come from its group, never from its id.
  *
  * The layout keeps every fact reachable while showing little at rest: one short line of what a
- * source gives (its optional ``short``, else its full text), the rest as small labelled chips, and
- * the terms, pace, limits and full description folded into a "Details" part that opens in place.
- * Status is a coloured dot and one word; a next step shows only when there is one. The switch sits
- * in the same top-right slot on every card.
+ * source gives (its optional ``short``, else its full text) and at most two small facts (covers,
+ * used by). Everything else -- what it gives in full, how fresh it is, what is sent and to whom,
+ * the terms, pace and limits, the contact field, the official page and the last test result --
+ * opens in a "Details" window (a d3-modal), so the card stays short and every card in a row is the
+ * same height with its actions aligned along the bottom. The switch sits in the same top-right slot
+ * on every card; a status chip shows only when a source needs attention (a missing contact, a
+ * limit, an error). Saves and test results show as a small toast that does not move the page;
+ * errors stay until dismissed. A contact being typed lives only in the open window and is sent
+ * nowhere but by the Save action.
  *
  * Top-level names are prefixed `ds`/`DS` so the render harness, which inlines every module into one
  * scope, sees no clash with the other pages. */
 import {$, esc, setHTML} from "./util.js";
 import {post, getJSON} from "./app.js";
-import {ago} from "./state.js";
+import {ago, info} from "./state.js";
 import {brPaint} from "./bookrecord.js";
 import {EC, ecPaint} from "./eventcal.js";
 
-export const DS = {data: null, loading: false, err: null, q: "", filter: "all", msg: "", busy: null, byId: {},
+export const DS = {data: null, loading: false, err: null, q: "", filter: "all", msg: null, busy: null,
+  modal: null, byId: {}, test: {}, msgTimer: 0,
   // the three data tools below the sources: the fund build step, the news words for a market, and
   // the crypto mood value with its attribution. Typed values live in state so a 2-second repaint
   // never clears them (the input markup renders from here, like the search box).
@@ -69,7 +75,7 @@ export const DS_PRICE = {
   binance: ["Binance", "binance.png"], fortell: ["Fortell", "fortell.svg"],
   phoenix: ["Phoenix", "phoenix.svg"], pacifica: ["Pacifica", "pacifica.svg"],
   "jupiter-perps": ["Jupiter", "jupiter.svg"], hyperliquid: ["Hyperliquid", "hyperliquid.png"],
-  tradexyz: ["trade.xyz", "tradexyz.png"], yahoo: ["Yahoo Finance", null],
+  tradexyz: ["trade.xyz", "tradexyz.png"], yahoo: ["Yahoo Finance", "yahoo.svg"],
 };
 
 /** The colour of a market chip, by asset class, so the chips carry meaning in both themes. An
@@ -103,14 +109,23 @@ export async function dsLoad(){
   DS.loading = false; paintData(true);
 }
 
+/** One small toast at the bottom, reusing nothing of the page flow (position:fixed), so a save
+ *  never moves the layout. A success clears itself; an error stays until the user dismisses it. */
+export function dsSetMsg(text, kind){
+  DS.msg = {text, kind: kind || ""};
+  if (DS.msgTimer){ clearTimeout(DS.msgTimer); DS.msgTimer = 0; }
+  if (kind !== "bad" && typeof setTimeout === "function")
+    DS.msgTimer = setTimeout(() => { DS.msg = null; DS.msgTimer = 0; paintData(true); }, 6000);
+}
 export async function dsSend(body, note){
   DS.busy = body.id; paintData(true);
   try {
     const r = await post("/api/sources", body);
-    DS.msg = note || "Saved.";
-    if (r.result) DS.msg = dsTestWords(body.id, r);
-    if (r.ok === false) DS.msg = `Test failed: ${r.error}`;
-  } catch (e){ DS.msg = `Not saved: ${e.message}`; }
+    let text = note || "Saved.", kind = "";
+    if (r.result){ text = dsTestWords(body.id, r); DS.test[body.id] = text; }
+    if (r.ok === false){ text = `Test failed: ${r.error}`; kind = "bad"; DS.test[body.id] = text; }
+    dsSetMsg(text, kind);
+  } catch (e){ dsSetMsg(`Not saved: ${e.message}`, "bad"); }
   DS.busy = null; EC.at = 0;   // the calendar shows whether its two sources are on
   await dsLoad();              // reload so each card shows its fresh state
 }
@@ -155,28 +170,33 @@ function dsChip(label, value){
   return value ? `<span class="sr-chip"><b>${esc(label)}</b>${value}</span>` : "";
 }
 
-/** The contact area: the full box with its reason while a contact is missing; one compact editable
- *  line, with the reason in an (i) hover, once a contact is saved. */
+/** The contact area, shown inside the Details window under "Settings". The full box with its reason
+ *  while a contact is missing; a compact box with the saved (masked) address once one is saved. The
+ *  value stays empty in the markup so a repaint never clears what is being typed, and the typed text
+ *  is sent nowhere but by the Save action (Enter or the Save button). */
 function dsContact(src){
   if (!(src.needs === "contact" && src.on)) return "";
   const why = esc(src.contact_why || "Sent only to this source.");
-  if (!src.has_contact)
-    return `<div class="sr-contact">
-      <label for="ct-${esc(src.id)}">Your email, sent only to this source</label>
-      <input id="ct-${esc(src.id)}" type="text" inputmode="email" data-dscontact="${esc(src.id)}"
-        value="" placeholder="you@example.com" autocomplete="off" spellcheck="false">
-      <small class="sr-why">${why} Press Enter to save.</small>
+  const saved = src.has_contact;
+  return `<div class="sr-contact">
+      <label for="ct-${esc(src.id)}">${saved ? "Your email, sent only to this source" : "Your email, sent only to this source"}</label>
+      <div class="sr-contact-row">
+        <input id="ct-${esc(src.id)}" type="text" inputmode="email" data-dscontact="${esc(src.id)}"
+          value="" placeholder="${esc(saved ? (src.contact_masked || "you@example.com") : "you@example.com")}"
+          autocomplete="off" spellcheck="false">
+        <button type="button" class="dbtn" data-dscontactsave="${esc(src.id)}">Save</button>
+      </div>
+      <small class="sr-why">${why}${saved ? " It is set; type a new address to change it." : " Press Save to finish setup."}</small>
     </div>`;
-  return `<div class="sr-contact sr-contact-min">
-    <label for="ct-${esc(src.id)}">Email</label>
-    <input id="ct-${esc(src.id)}" type="text" inputmode="email" data-dscontact="${esc(src.id)}"
-      value="" placeholder="${esc(src.contact_masked || "you@example.com")}" autocomplete="off" spellcheck="false">
-    <span class="sr-i" tabindex="0" role="img" aria-label="About this contact"
-      title="${why} Edit the field and press Enter to change it.">i</span>
-  </div>`;
 }
 
-/** One source card, for an outside source or the news card. ``label`` is the small group chip. */
+/** Whether a source's state is one the user should see at rest (a missing contact, a limit or an
+ *  error). "Off" and "Ready" are said by the switch, so they carry no status chip on the card. */
+function dsNeedsAttention(src){ return ["needs_contact", "limited", "error"].includes(src.state); }
+
+/** One source card, for an outside source or the news card. ``label`` is the small group chip. The
+ *  card shows little: icon, category, name, switch, one short line, up to two facts, and the two
+ *  bottom actions (Test when on, Details). Everything else lives in the Details window. */
 export function dsCard(src, groupLabel){
   const [word, tone] = DS_STATE[src.state] || [src.state, "mut"];
   const [kindTone, glyph] = DS_KIND[src.group] || ["mut", DS_KIND.prices[1]];
@@ -187,46 +207,32 @@ export function dsCard(src, groupLabel){
     : `<button class="sr-switch" role="switch" aria-checked="${src.on}" data-dstoggle="${esc(src.id)}"
          data-on="${src.on ? "0" : "1"}" ${busy ? "disabled" : ""}>
          <span class="sr-knob"></span><span class="sr-switch-tx">${src.on ? "On" : "Off"}</span></button>`;
-  // Facts as small chips instead of sentences; the full forms live in Details.
+  // At most two facts: what it covers and who uses it. Everything else is in the window.
   const chips = [
     dsChip("Covers", src.covers ? esc(src.covers) : ""),
     dsChip("Used by", dsUsedByShort(src)),
-    dsChip("Updated", src.last_update ? esc(ago(src.last_update * 1000)) : ""),
   ].join("");
   const canTest = !src.built_in && src.on && (src.needs !== "contact" || src.has_contact);
   const test = canTest
     ? `<button class="dbtn sr-test" data-dstest="${esc(src.id)}" ${busy ? "disabled" : ""}>${busy ? "Testing…" : "Test"}</button>`
     : "";
-  const link = src.official_url
-    ? `<a class="dbtn ghost" href="${esc(src.official_url)}" target="_blank" rel="noopener noreferrer">Official page ↗</a>` : "";
-  // The one next step: a fixed friendly line, or the source's own live reason for limited/error.
-  // Empty means the status word alone says enough.
-  const next = src.built_in ? "" : (DS_NEXT[src.state] === null ? esc(src.state_text || "") : DS_NEXT[src.state]);
-  // Terms, pace, limits, the full "used by" and the full description fold into Details.
-  const details = [];
-  if (src.needs && src.needs !== "nothing") details.push(["Needs", src.needs === "contact" ? "a contact (your email)" : "a key"]);
-  if (dsUsedBy(src)) details.push(["Used by", dsUsedBy(src)]);
-  if (src.gives) details.push(["What it gives", esc(src.gives)]);
-  if (src.terms_note) details.push(["Terms", esc(src.terms_note)]);
-  if (src.limits) details.push(["Pace &amp; limits", esc(src.limits)]);
-  const detail = details.length
-    ? `<details class="sr-details"><summary>Details</summary>
-         <dl class="sr-dl">${details.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></details>`
-    : "";
+  const details = `<button class="dbtn ghost sr-more" data-dsdetails="${esc(src.id)}"
+    aria-haspopup="dialog">Details</button>`;
+  // A status chip only when the source needs attention; the next step rides with it.
+  const attention = dsNeedsAttention(src);
+  const next = DS_NEXT[src.state] === null ? esc(src.state_text || "") : DS_NEXT[src.state];
   return `<article class="srcard" id="ds-${esc(src.id)}" data-state="${esc(src.state)}">
     <header class="sr-top">
       <span class="sr-ic tone-${kindTone}">${glyph}</span>
       <div class="sr-id"><span class="sr-glabel">${esc(groupLabel || "")}</span><h3>${esc(src.name)}</h3></div>
       <div class="sr-top-r">${toggle}</div>
     </header>
-    ${src.built_in ? "" : `<div class="sr-statline"><span class="sr-stat tone-${tone}"><i></i>${esc(word)}</span>
-      ${next ? `<span class="sr-next">${next}</span>` : ""}</div>`}
+    ${attention ? `<div class="sr-statline"><span class="sr-stat tone-${tone}"><i></i>${esc(word)}</span>
+      ${next ? `<span class="sr-next">${next}</span>` : ""}</div>` : ""}
     <p class="sr-gives">${dsShort(src)}</p>
     ${chips ? `<div class="sr-chips">${chips}</div>` : ""}
-    ${dsContact(src)}
     <div class="sr-foot">
-      ${test || link ? `<div class="sr-actions">${test}${link}</div>` : ""}
-      ${detail}
+      <div class="sr-actions">${test}${details}</div>
     </div>
   </article>`;
 }
@@ -244,8 +250,81 @@ export function dsPriceRow(src){
     <div class="sr-phead">${mark}<span class="sr-pname">${esc(name)}</span><span class="sr-builtin">Built in</span></div>
     ${markets ? `<div class="sr-mchips">${markets}</div>` : ""}
     <p class="sr-pcover">${esc(src.gives || src.covers || "")}</p>
-    ${used ? `<p class="sr-puse"><b>Used by</b> ${used}</p>` : ""}
+    <div class="sr-pfoot">
+      ${used ? `<p class="sr-puse"><b>Used by</b> ${used}</p>` : "<span></span>"}
+      <button class="dbtn ghost sr-more" data-dsdetails="${esc(src.id)}" aria-haspopup="dialog">Details</button>
+    </div>
   </article>`;
+}
+
+/** The venue proper name for a prices source, so the window title matches the card. */
+function dsNameOf(src){ return (DS_PRICE[src.id] || [src.name])[0]; }
+
+/** One labelled group in the Details window; value is already escaped by the caller. */
+function dsGroup(label, value){
+  return value ? `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>` : "";
+}
+
+/** What the source sends, in plain words: nothing for a read-only source, your email for a contact
+ *  source. Never names anything the user has not entered. */
+function dsSends(src){
+  if (src.needs === "contact")
+    return esc(src.contact_why || "Your email, sent only to this source so it can reach you about your use.");
+  if (src.needs === "key") return "A key you enter, sent only to this source.";
+  return "Nothing is sent. The source is read only when you or your agent ask for it, never on a page refresh or while trading.";
+}
+
+/** The Details window body for one source (outside or prices): short labelled groups holding
+ *  everything the old accordion carried, plus how fresh it is, what is sent and to whom, the
+ *  contact field, the official page and the last test result. Nothing is lost. */
+export function dsModalHTML(src){
+  if (!src) return "";
+  const [word, tone] = DS_STATE[src.state] || [src.state, "mut"];
+  const [kindTone, glyph] = DS_KIND[src.group] || ["mut", DS_KIND.prices[1]];
+  const name = src.group === "prices" ? dsNameOf(src) : src.name;
+  const label = (DS.data && DS.data.group_labels && DS.data.group_labels[src.group]) || src.group || "";
+  const next = src.built_in ? "" : (DS_NEXT[src.state] === null ? esc(src.state_text || "") : DS_NEXT[src.state]);
+  const statusChip = src.built_in
+    ? `<span class="sr-stat tone-mut"><i></i>Built in</span>`
+    : `<span class="sr-stat tone-${tone}"><i></i>${esc(word)}</span>`;
+  // A prices source says what it covers with the same market chips the card shows, not the bare
+  // "its markets" phrase; an outside source keeps its plain "Covers" line.
+  const isPrice = src.group === "prices";
+  const marketChips = isPrice
+    ? dsMarkets(src).map(m => `<span class="sr-mchip tone-${dsAssetTone(m)}">${esc(m)}</span>`).join("") : "";
+  const coversGroup = isPrice
+    ? dsGroup("Markets", marketChips ? `<div class="sr-mchips">${marketChips}</div>` : "")
+    : dsGroup("Covers", src.covers ? esc(src.covers) : "");
+  const groups = [
+    dsGroup("What it gives", src.gives ? esc(src.gives) : ""),
+    coversGroup,
+    dsGroup("How fresh", src.last_update ? esc(ago(src.last_update * 1000)) : (src.built_in ? "Live, built in" : "")),
+    dsGroup("Used by", dsUsedBy(src)),
+    dsGroup("What is sent, and to whom", dsSends(src)),
+    dsGroup("Pace and limits", src.limits ? esc(src.limits) : ""),
+    dsGroup("Terms", src.terms_note ? esc(src.terms_note) : ""),
+    dsGroup("Last test result", DS.test[src.id] ? esc(DS.test[src.id]) : ""),
+  ].join("");
+  const contact = dsContact(src);
+  const link = src.official_url
+    ? `<a class="dbtn ghost" href="${esc(src.official_url)}" target="_blank" rel="noopener noreferrer">Official page ↗</a>` : "";
+  const canTest = !src.built_in && src.on && (src.needs !== "contact" || src.has_contact);
+  const busy = DS.busy === src.id;
+  const test = canTest
+    ? `<button class="dbtn" data-dstest="${esc(src.id)}" ${busy ? "disabled" : ""}>${busy ? "Testing…" : "Test it"}</button>` : "";
+  return `<div class="d3-modalbox ds-detbox" tabindex="-1">
+    <div class="d3-modalhd">
+      <span class="sr-ic tone-${kindTone}">${glyph}</span>
+      <div class="ds-dettitle"><span class="sr-glabel">${esc(label)}</span><h2>${esc(name)}</h2></div>
+      <button class="d3-modalx" data-dsclose aria-label="Close">${esc("✕")}</button>
+    </div>
+    <div class="d3-modalbody ds-detbody">
+      <div class="ds-detstat">${statusChip}${next ? `<span class="sr-next">${next}</span>` : ""}</div>
+      <dl class="sr-dl">${groups}</dl>
+      ${contact ? `<div class="ds-detset"><div class="ds-setlab">Settings</div>${contact}</div>` : ""}
+      ${test || link ? `<div class="ds-detacts">${test}${link}</div>` : ""}
+    </div>
+  </div>`;
 }
 
 function dsMatches(src){
@@ -461,6 +540,15 @@ function dsFocusTool(){
   const i = document.querySelector(`[${DS.toolFocus}]`);
   if (i){ i.focus(); if (i.setSelectionRange) i.setSelectionRange(i.value.length, i.value.length); }
 }
+/** A small toast at the bottom (position:fixed, so it never moves the page). Success clears itself;
+ *  an error stays until the user dismisses it. */
+function dsToast(){
+  if (!DS.msg) return "";
+  const bad = DS.msg.kind === "bad";
+  return `<div class="sr-toastwrap"><div class="sr-toast${bad ? " bad" : ""}" role="${bad ? "alert" : "status"}">
+    <span class="sr-toasttx">${esc(DS.msg.text)}</span>
+    <button class="sr-toastx" data-dsmsg="x" aria-label="Dismiss">${esc("✕")}</button></div></div>`;
+}
 
 export function paintData(force){
   const el = $("#data");
@@ -471,6 +559,7 @@ export function paintData(force){
   else if (!DS.data) html = `<div class="dcard"><div class="dempty">Loading…</div></div>`;
   else {
     const d = DS.data;
+    // An index by id, so the Details window can find any source (outside or prices) by its id.
     DS.byId = {};
     DS_ORDER.forEach(g => (d.by_group[g] || []).forEach(s => { DS.byId[s.id] = s; }));
     const byGroup = g => (d.by_group[g] || []).filter(dsMatches);
@@ -485,9 +574,8 @@ export function paintData(force){
       + "them, never from a page refresh or while trading, and a source that fails can never stop or "
       + "delay a trade.";
     html = `<p class="lsay">Data is what your strategies and your agent can read.
-        <span class="sr-i" tabindex="0" role="img" aria-label="More about data sources" title="${esc(intro)}">i</span></p>
+        ${info(intro, "More about data sources")}</p>
       ${dsSummary(d)}
-      ${DS.msg ? `<div class="guard"><div>${esc(DS.msg)}</div><button class="dbtn" data-dsmsg="x">Dismiss</button></div>` : ""}
       <div class="sr-controls">
         <input class="sr-search" type="search" placeholder="Search sources" aria-label="Search sources"
           value="${esc(DS.q)}" data-dssearch>
@@ -500,28 +588,66 @@ export function paintData(force){
       ${cards ? `<section class="sr-group"><h2>Sources</h2><div class="srs">${cards}</div></section>` : ""}
       <section class="sr-group"><h2>Order book</h2><div class="srs" id="bookrecord"></div></section>
       <section class="sr-group"><h2>Event calendar</h2><div id="eventcal"></div></section>
-      ${prices.length ? `<section class="sr-group"><h2>Prices · built in</h2>
+      ${prices.length ? `<section class="sr-group"><h2>Built-in prices</h2>
         <div class="sr-pgrid">${prices.map(dsPriceRow).join("")}</div></section>` : ""}
-      ${dsTools()}`;
+      ${dsTools()}
+      ${dsToast()}`;
   }
   if (force) el._h = null;
   setHTML(el, html);
+  paintDsModal();
   brPaint();   // the order book recorder paints its own card into its holder
   ecPaint();   // the event calendar paints itself into its holder
   dsCmoodLoad();
 }
 
+/* ── the Details window ────────────────────────────────────────────────────────
+   A body-level d3-modal, so the 2-second page poll (which only rewrites #data) never touches it,
+   and a contact being typed inside it is never cleared. The window is repainted from the live data
+   on each poll, but setHTML only rewrites when the markup changes, so the caret and focus hold while
+   nothing changes. Escape, the backdrop and the X close it; focus is trapped and returned. */
+let _dsReturn = null;
+export function paintDsModal(){
+  if (typeof document === "undefined" || !document.body || !document.createElement) return;
+  let root = document.getElementById("ds-detail-modal");
+  const src = DS.modal ? DS.byId[DS.modal] : null;
+  if (!src){
+    if (root){ root.remove(); if (_dsReturn && _dsReturn.focus) _dsReturn.focus(); _dsReturn = null; }
+    return;
+  }
+  if (!root){
+    root = document.createElement("div");
+    root.id = "ds-detail-modal";
+    root.className = "d3-modal ds-detail";
+    root.setAttribute("role", "dialog"); root.setAttribute("aria-modal", "true");
+    root.setAttribute("aria-label", "Source details");
+    document.body.appendChild(root);
+    _dsReturn = document.activeElement;
+  }
+  const changed = setHTML(root, dsModalHTML(src));
+  if (changed){ const box = root.querySelector(".d3-modalbox"); if (box && box.focus) box.focus(); }
+}
+function dsCloseModal(){ DS.modal = null; paintDsModal(); }
+
 /* ── events ── */
 document.addEventListener("click", e => {
+  const det = e.target.closest("[data-dsdetails]");
+  if (det){ DS.modal = det.dataset.dsdetails; paintDsModal(); return; }
+  const cls = e.target.closest("[data-dsclose]");
+  if (cls){ dsCloseModal(); return; }
+  // a click on the backdrop itself (not the box) closes the window
+  if (e.target.id === "ds-detail-modal"){ dsCloseModal(); return; }
   const tog = e.target.closest("[data-dstoggle]");
   if (tog){ dsSend({id: tog.dataset.dstoggle, on: tog.dataset.on === "1"},
                    tog.dataset.on === "1" ? "Switched on." : "Switched off."); return; }
+  const cs = e.target.closest("[data-dscontactsave]");
+  if (cs){ const inp = document.getElementById(`ct-${cs.dataset.dscontactsave}`); if (inp) dsSaveContact(inp); return; }
   const tst = e.target.closest("[data-dstest]");
   if (tst){ dsSend({id: tst.dataset.dstest, test: true}); return; }
   const flt = e.target.closest("[data-dsfilter]");
   if (flt){ DS.filter = flt.dataset.dsfilter; paintData(true); return; }
   const msg = e.target.closest("[data-dsmsg]");
-  if (msg){ DS.msg = ""; paintData(true); return; }
+  if (msg){ DS.msg = null; if (DS.msgTimer){ clearTimeout(DS.msgTimer); DS.msgTimer = 0; } paintData(true); return; }
   // the data tools
   if (e.target.closest("[data-dsfundplan]")){ dsFundPlan(); return; }
   if (e.target.closest("[data-dsfundbuild]")){ dsFundBuild(); return; }
@@ -542,14 +668,27 @@ document.addEventListener("input", e => {
 });
 function dsSaveContact(inp){
   const v = (inp.value || "").trim();
-  if (!v){ DS.msg = "Enter a contact, or switch the source off."; paintData(true); return; }
+  if (!v){ dsSetMsg("Enter a contact, or switch the source off.", "bad"); paintData(true); return; }
   dsSend({id: inp.dataset.dscontact, on: true, contact: v}, "Contact saved.");
 }
 document.addEventListener("keydown", e => {
+  // the Details window: Escape closes it, Tab stays inside it
+  if (DS.modal){
+    const m = document.getElementById("ds-detail-modal");
+    if (m){
+      if (e.key === "Escape"){ e.preventDefault(); dsCloseModal(); return; }
+      if (e.key === "Tab"){
+        const box = m.querySelector(".d3-modalbox");
+        const f = box ? [...box.querySelectorAll('a[href],button,input,[tabindex]:not([tabindex="-1"])')]
+          .filter(x => !x.disabled && x.offsetParent !== null) : [];
+        if (f.length){ const first = f[0], last = f[f.length - 1];
+          if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); } }
+      }
+    }
+  }
   const c = e.target.closest && e.target.closest("input[data-dscontact]");
   if (c && e.key === "Enter"){ e.preventDefault(); dsSaveContact(c); }
 });
-document.addEventListener("change", e => {
-  const c = e.target.closest && e.target.closest("input[data-dscontact]");
-  if (c) dsSaveContact(c);
-});
+// The contact is sent only by an explicit save (Enter in the field, or the Save button), never on
+// blur or by the page poll: a half-typed address must never leave the machine on its own.

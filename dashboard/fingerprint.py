@@ -5,9 +5,9 @@ does. Two strategies with the same id make the same decisions on the same candle
 in ``strategy.md`` cannot answer that, because it is typed by hand and easy to forget.
 
 What counts: every ``.py`` file in the strategy's folder, and ``timeframe``, ``lookback``,
-``data``, ``params``, ``risk``, ``universe`` and ``exits``.
-What does not: the prose, the description, tags, author, ``version:``, the list of markets (a
-market more does not change the rules) and ``news_check`` (a gate before trading, not a rule).
+``data``, ``params``, ``risk``, ``universe``, ``exits`` and, for a strategy that has them, ``inputs``.
+What does not: the prose and ``NOT_RULES``, such as the description, ``version:``, the list of markets
+(a market more does not change the rules) and ``news_check`` (a gate before trading, not a rule).
 
 A comment in the code does count. Telling a comment from a change would need the parsed form of
 the code, which differs between Python versions, so the same file would get a new id after a
@@ -18,7 +18,17 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-SETTINGS = ("timeframe", "lookback", "data", "params", "risk", "universe", "exits")
+SETTINGS = ("timeframe", "lookback", "data", "params", "risk", "universe", "exits", "inputs", "event_pause")
+#: Every other field of a strategy, and why it is not part of the id. A new field goes in one of the
+#: two (a test checks it), so a rule cannot be left out by accident.
+NOT_RULES = {
+    "name": "which strategy, not what it does", "path": "where it is; its files are counted themselves",
+    "version": "typed by hand", "description": "words", "author": "words", "license": "words",
+    "tags": "words", "source_url": "words", "built_from": "where the idea came from",
+    "case_against": "a note, read back beside the numbers", "mode": "only one value exists",
+    "markets": "a market more does not change the rules", "news_check": "a gate before trading, not a rule",
+    "warnings": "worked out while loading", "fingerprint": "the id itself",
+}
 LENGTH = 16   # hex digits: 64 bits, far more than one user's strategies can make collide
 
 
@@ -41,14 +51,21 @@ def code_files(folder: Path) -> Dict[str, bytes]:
             if p.is_file()}
 
 
-def of(strategy, params: Optional[Dict] = None) -> Optional[str]:
+def of(strategy, params: Optional[Dict] = None, inputs: bool = True) -> Optional[str]:
     """The id of ``strategy`` as it is on disk now, or None for an idea without code. ``params``
-    are the overrides a run was made with (``--set``), on top of the strategy's own."""
+    are the overrides a run was made with (``--set``), on top of the strategy's own. ``inputs``
+    False gives the id from before the inputs counted, to recognise a copy locked back then."""
     files = code_files(strategy.path)
     if "signal.py" not in files:
         return None
     settings = {k: getattr(strategy, k) for k in SETTINGS}
     settings["params"] = {**(strategy.params or {}), **(params or {})}
+    if inputs and strategy.inputs:
+        settings["inputs"] = sorted(strategy.inputs)
+    else:   # left out, so a strategy without inputs keeps the id it has
+        del settings["inputs"]
+    if not settings.get("event_pause"):   # left out, so a strategy that does not opt in keeps the id it has
+        settings.pop("event_pause", None)
     h = hashlib.sha256(b"strategy-1\0")
     h.update(json.dumps(_plain(settings), sort_keys=True, separators=(",", ":")).encode("utf-8"))
     for name, data in files.items():

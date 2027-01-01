@@ -36,15 +36,17 @@ that rebalances weekly simply returns the same weights in between and nothing is
 Symbols left out of the dict are flattened.
 """
 import hashlib
+import importlib.machinery
 import importlib.util
 import os
 import re
 import sys
+import sysconfig
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import case_against
 from . import exits as exits_mod
@@ -161,7 +163,7 @@ class Strategy:
             raise SpecError(f"{self.name} is an idea with no signal.py yet. "
                             f"Ask Claude to write it: it has {self.path / 'strategy.md'} to work from.")
         if self._generate is None:
-            self._generate = _load_generate(self.path / "signal.py", self.name)
+            self._generate = _load_generate(self.path / "signal.py", self.name, running=bool(self.fingerprint))
         merged = dict(self.params)
         if params:
             merged.update(params)
@@ -178,7 +180,8 @@ class Strategy:
             raise SpecError(f"{self.name} is an idea with no signal.py yet. "
                             f"Ask Claude to write it: it has {self.path / 'strategy.md'} to work from.")
         if self._generate_universe is None:
-            self._generate_universe = _load_generate(self.path / "signal.py", self.name, "generate_universe")
+            self._generate_universe = _load_generate(self.path / "signal.py", self.name, "generate_universe",
+                                                     running=bool(self.fingerprint))
         merged = dict(self.params)
         if params:
             merged.update(params)
@@ -248,6 +251,46 @@ def _opt_float(v: Any) -> Optional[float]:
 _helpers_guard = threading.RLock()
 
 
+def python_has(name: str) -> bool:
+    """Whether ``name`` is one of Python's own modules (loaded or not) or this toolkit's. A file with
+    such a name beside signal.py is never loaded, and the code check calls it an error."""
+    if name in ("dashboard", "opentradingagents") or name in sys.builtin_module_names:
+        return True
+    known = getattr(sys, "stdlib_module_names", None)   # Python 3.10 and newer
+    if known is not None:
+        return name in known
+    std = [sysconfig.get_path("stdlib"), sysconfig.get_path("platstdlib")]
+    found = importlib.machinery.PathFinder.find_spec(name, std + [os.path.join(d, "lib-dynload") for d in std])
+    return found is not None and found.loader is not None
+
+
+class _FromSource(importlib.machinery.SourceFileLoader):
+    """Runs the text of the ``.py`` file, as ``data`` holds it: the very bytes that were judged
+    (``locked_code.judge``), never a second read of the file or a compiled copy in ``__pycache__``."""
+
+    def __init__(self, fullname, path, data: bytes):
+        super().__init__(fullname, path)
+        self.data = data
+
+    def get_code(self, fullname):
+        return self.source_to_code(self.data, self.get_filename(fullname))
+
+
+class _OwnFiles:
+    """Finds a strategy's helpers, and nothing else in its folder: plain ``.py`` files only, no
+    package and no compiled file, since those are not read, not copied and not counted either."""
+
+    def __init__(self, folder: Path, names: List[str], files: Dict[str, bytes]):
+        self.folder, self.names, self.files = folder, set(names), files
+
+    def find_spec(self, fullname, path=None, target=None):
+        if path is not None or fullname not in self.names:
+            return None
+        file = str(self.folder / f"{fullname}.py")
+        return importlib.util.spec_from_file_location(
+            fullname, file, loader=_FromSource(fullname, file, self.files[f"{fullname}.py"]))
+
+
 def _taken(name: str) -> bool:
     """True for a name Python already uses for something that is no strategy's helper (``json``,
     say): the import finds that one, as always, and it must never be swapped out."""
@@ -258,8 +301,46 @@ def _taken(name: str) -> bool:
     return not (f and (Path(f).parent / "strategy.md").exists())
 
 
+def _installed(name: str, folder: Path) -> bool:
+    """Whether importing ``name`` could find a module outside ``folder``: an installed package, say."""
+    path = [p for p in sys.path if Path(p or ".").resolve() != folder]
+    found = importlib.machinery.PathFinder.find_spec(name, path)
+    return found is not None and found.loader is not None
+
+
+def helper_names(folder: Path, running: bool = False, files: Optional[Dict] = None) -> Tuple[List[str], Dict[str, str]]:
+    """Which files beside signal.py are its helpers, and which are not because another module has the
+    name (``{name: whose it is}``). The one answer for the code check, the loader and a new start.
+
+    ``running``: for a strategy that already runs. An installed package it never met is then left out
+    of the answer, so a package installed later never changes which file its exits run.
+    ``files``: the code files as they were judged, by name; else the folder as it is now."""
+    folder = Path(folder).resolve()
+    helpers: List[str] = []
+    others: Dict[str, str] = {}
+    for p in sorted(folder.glob("*.py")) if files is None else [folder / n for n in sorted(files)]:
+        if p.name == "signal.py" or files is None and not p.is_file():
+            continue
+        if python_has(p.stem):
+            others[p.stem] = "Python or the toolkit"
+        elif _taken(p.stem) or (not running and _installed(p.stem, folder)):
+            others[p.stem] = "an installed package"
+        else:
+            helpers.append(p.stem)
+    return helpers, others
+
+
+def refuse_unclear_names(folder: Path, name: str, files: Optional[Dict] = None) -> None:
+    """Raise when a file beside signal.py has the name of an installed module: which of the two runs
+    would depend on the computer. A name Python itself has is always Python's, everywhere."""
+    for stem, whose in helper_names(folder, files=files)[1].items():
+        if whose == "an installed package":
+            raise SpecError(f"{name}: {stem}.py has the name of {whose}, so it is not clear which one runs. "
+                            f"Rename the file (and its import in signal.py).")
+
+
 @contextmanager
-def _own_helpers(folder: Path, names: List[str], mine: Dict):
+def _own_helpers(folder: Path, names: List[str], mine: Dict, files: Dict[str, bytes]):
     """While a strategy's code runs, ``import helper`` finds the helper in its OWN folder.
 
     Python keeps one module per name for the whole process, so two versions of a strategy loaded
@@ -269,29 +350,39 @@ def _own_helpers(folder: Path, names: List[str], mine: Dict):
     with _helpers_guard:
         before, path = {n: sys.modules.pop(n) for n in names if n in sys.modules}, list(sys.path)
         sys.modules.update(mine)
-        sys.path.insert(0, str(folder))
+        finder = _OwnFiles(folder, names, files)
+        sys.meta_path.insert(0, finder)
         try:
             yield
         finally:
+            sys.meta_path.remove(finder)
             mine.update({n: sys.modules.pop(n) for n in names if n in sys.modules})
             sys.modules.update(before)
             sys.path[:] = path
 
 
-def _load_generate(path: Path, name: str, fn_name: str = "generate") -> Callable:
+def _load_generate(path: Path, name: str, fn_name: str = "generate", running: bool = False) -> Callable:
+    """``running``: the strategy already runs (``versions.py`` loaded it), so it loads as it did when
+    it started. A refusal there would stop the exits of an open position."""
     if not path.exists():
         raise SpecError(f"{name}: missing signal.py")
+    from . import locked_code
+    state_, files = locked_code.judge(path, name)
+    if state_ != locked_code.UNLOCKED or path.name not in files:   # code nobody has read never runs in this process
+        return locked_code.function_for(path, name, fn_name, files)
+    if not running:
+        refuse_unclear_names(Path(path).parent, name, files)
     # One module name per file: two versions of one strategy (its folder and a locked copy, or
     # two locked copies) are loaded side by side in one process and must never be one module.
     where = hashlib.sha256(str(Path(path).resolve()).encode("utf-8")).hexdigest()[:12]
     mod_name = "opentradingagents_signal_" + name.replace("-", "_") + "_" + where
-    spec = importlib.util.spec_from_file_location(mod_name, path)
+    spec = importlib.util.spec_from_file_location(mod_name, path, loader=_FromSource(mod_name, str(path), files[path.name]))
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     folder = Path(path).resolve().parent
-    helpers, mine = [p.stem for p in folder.glob("*.py") if p.name != "signal.py" and not _taken(p.stem)], {}
+    helpers, mine = helper_names(folder, running, files)[0], {}     # only files that were judged
     if helpers:
-        with _own_helpers(folder, helpers, mine):
+        with _own_helpers(folder, helpers, mine, files):
             spec.loader.exec_module(module)
     else:
         spec.loader.exec_module(module)
@@ -302,7 +393,7 @@ def _load_generate(path: Path, name: str, fn_name: str = "generate") -> Callable
         raise SpecError(f"{name}: signal.py must define {sig}")
     if helpers:
         def with_own_helpers(*a, **k):   # an import inside the function runs at the first call
-            with _own_helpers(folder, helpers, mine):
+            with _own_helpers(folder, helpers, mine, files):
                 return fn(*a, **k)
         return with_own_helpers
     return fn
@@ -382,7 +473,7 @@ def known_library_slugs() -> set:
     slugs: set = set()
     for kind in ("indicators", "concepts"):
         try:
-            slugs |= {r["slug"] for r in library.load(kind)}
+            slugs |= library.slugs(kind)
         except Exception:  # noqa: BLE001 - a missing Library file is not a strategy error
             pass
     return slugs

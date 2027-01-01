@@ -1727,6 +1727,22 @@ def test_a_change_still_being_sorted_never_switches_off_what_you_started(t, monk
     assert [x["id"] for x in t.approvals()] == [a["id"]]
 
 
+def test_switching_off_for_an_account_holds_the_lock_every_writer_of_deployments_holds(t, monkeypatch):
+    """``versions.edit_lock`` is held across processes by every writer of deployments.json, so a
+    switch from the command line at the same moment cannot undo the off (or be undone by it)."""
+    deploy()
+    held, save = [], deployments._save
+
+    def spy(items):
+        depth = getattr(state._exclusive_depth, "keys", None) or {}
+        held.append(depth.get(str(state.home() / versions.LOCK), 0))
+        save(items)
+
+    monkeypatch.setattr(deployments, "_save", spy)
+    assert t._switch_off_for_account("demo") == 1
+    assert held == [1]
+
+
 # ---------------------------------------------------------------- the loss floor and a new account
 
 def _floor_reads(t, n=2, conn="demo"):

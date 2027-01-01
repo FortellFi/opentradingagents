@@ -50,7 +50,8 @@ have been typed by an agent, so read it the way you would read a comment, not a 
 
 ## 0. Is the idea already written down?
 
-Nothing ships prebuilt: every strategy on this machine is one you wrote. So check what is
+Nothing ships prebuilt but `example-ma-cross`, an example to watch and no idea to build on: every other strategy on this
+machine is one you wrote. So check what is
 already there with `$CLI list` before writing another, and if a folder exists with
 `built: false`, the idea is already captured - the rules, the markets, the timeframe, the
 params. **Do not re-ask what that file answers.** Read it, ask only about what it genuinely
@@ -343,6 +344,12 @@ def generate(candles, params, position):
 - Return `hold` while indicators are warming up.
 - **If an indicator you need is not in `dashboard.indicators`, write it in this file.**
   It is an ordinary Python file; nothing is blocked by a missing helper.
+- **Keep it to one file.** `validate` reads every other `.py` file in the folder with the same rules,
+  but tries only `signal.py`. A file named like a Python module or an
+  installed package, a package or a compiled file is an error.
+- **Change nothing you imported.** `statistics.mean = ...` or `random.seed(1)` changes it for the app
+  and every other strategy, so it is an error. Only `self.x = ...` in a class of your own may set an
+  attribute; use `random.Random(1)` for a generator of your own.
 
 ### Lock a test plan before the first backtest
 

@@ -1,0 +1,62 @@
+# opentradingagents config. Hard limits here override every strategy.
+data:
+  source: binance
+account:
+  starting_equity_usd: 10000.0
+limits:
+  max_risk_per_trade_usd: 25.0
+  max_notional_usd: 5000.0
+  max_open_positions: 3
+  max_daily_loss_usd: 300.0
+  max_total_loss_usd: 200.0
+  max_orders_per_hour: 20
+  allowed_symbols: []
+  max_open_risk_usd: null
+  max_same_side_positions: null
+  stop_overshoot_pct: 20.0
+  switch_off_max_drawdown_usd: null
+  switch_off_max_losing_streak: null
+  switch_off_min_win_rate_pct: null
+  switch_off_min_win_rate_after: null
+  pause_after_stops: null
+  pause_stops_window_hours: 24.0
+  pause_stops_hours: 24.0
+  pause_after_loss_candles: null
+rules:
+  sharpe_min: 1.1
+  max_drawdown_pct: 15.0
+  trades_min: 80
+  profit_factor_min: 1.2
+  deflated_sharpe_min: null
+promotion:
+  paper_days_min: 30
+  paper_trades_min: 20
+  paper_profit_min_pct: 0.0
+execution:
+  max_slippage_pct: 0.2
+  max_adverse_drift: 0.5
+  max_favourable_drift: 1.0
+  nofill_retries: 2
+  entry_retry_cutoff: 0.1
+  liquidation_buffer_pct: 20.0
+  venue: null
+  fee_bps: 0.0
+  slippage_bps: 0.0
+  open_stop_extra_r: 0.25
+  intent_ttl_minutes: 15
+  reconcile_seconds: null
+  exits: {}
+  lock_version: true
+review:
+  every: 'off'
+  interval_days: 1
+  weekday: 6
+  at: '18:00'
+  timezone: UTC
+  days: 7
+  keep: 30
+remote:
+  access: read
+  allow_keys: false
+  port: 8766
+  public_host: null

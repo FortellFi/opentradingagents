@@ -47,6 +47,7 @@ const document = {querySelector: () => el, querySelectorAll: () => [], getElemen
                   createElement: () => ({}), body: null, addEventListener: () => {}};
 __UTIL__
 const ago = () => "";
+const info = (text, label) => text ? `<button type="button" class="itip" aria-label="${esc(label || "More information")}" aria-expanded="false" data-tip="${esc(text)}"></button>` : "";
 const getJSON = async () => ({});
 const post = async () => ({});
 const brPaint = () => {};   // the order book recorder paints its own card (test_bookrecord_render.py)

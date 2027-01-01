@@ -54,6 +54,7 @@ const VENUE_LOGOS = JSON.parse(/VENUE_LOGOS = (\{[\s\S]*?\n\};)/.exec(src)[1].sl
   .replace(/,(\s*[\]}])/g, "$1"));
 const evalSrc = /const isEvaluation[^\n]*\nconst EVAL_TAG = `[^`]*`;/.exec(src)[0];
 const expSrc = /const EXP_TAG = `[^`]*`;/.exec(src)[0];   // lifted so the tree helpers see the Experimental tag
+const plugSrc = /const PLUG_ICON = `[^`]*`;/.exec(src)[0];   // the neutral plug glyph for "Other connections"
 const fmtDT = ms => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 const sideOf = v => /short|sell/i.test(String(v || "")) ? "short" : "long";
 const vcSrc = /export const VENUE_COSTS = \{[\s\S]*?\};/.exec(src)[0].replace(/^export /, "");  // the info modal's cost rows
@@ -61,10 +62,16 @@ const active = () => [];   // the cards read trade modes from the active set, no
 const tradingStub = () => ({});  // the snapshot trading block; a row given its own tr does not read it
 const link = {can: true};   // state.js remoteCan: this computer's own page may do everything
 const itip = () => "";      // the info tooltip adds nothing to tag balance; its content is plain text
+// item 6: the shared Details helpers live in details.js; faithful stand-ins so the lifted renderers run
+const detailsButton = (detail, title) => { const d = detail == null ? "" : String(detail);
+  return d.trim() ? `<button type="button" class="detbtn" data-detailsopen="${esc(d)}" data-detailstitle="${esc(title || "Details")}">Details</button>` : ""; };
+const detailsNotice = (text, detail, opts = {}) => { const t = String(text == null ? "" : text);
+  const tone = opts.tone ? ` ${opts.tone}` : "";
+  return `<div class="detnote${tone}" role="${opts.role || "note"}"><span class="detnote-t">${esc(t)}</span>${detailsButton(detail, opts.title)}</div>`; };
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses} = new Function(
-  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "rulesOdds", "itip", "trading", "remoteCan", "remoteWhy",
-  `${evalSrc}\n${lift("toldSteps")}\n${lift("toldHTML")}\n${lift("floorOf")}\n${lift("floorStopped")}\n${lift("floorNoteHTML")}\n${lift("floorBtnHTML")}\n${expSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("accountStanding")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("rulesOddsHTML")}\n${lift("checkHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
-)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, rulesOdds, itip, tradingStub, () => link.can, () => "enter your passphrase under Manage.");
+  "esc", "isNum", "fmtUsd", "fmtDay", "fmtDT", "sideOf", "tsMs", "ago", "exName", "isLive", "T", "venueOf", "VENUES", "VENUE_LOGOS", "tradesHere", "active", "DASH", "floorOdds", "rulesOdds", "itip", "trading", "detailsButton", "detailsNotice", "remoteCan", "remoteWhy",
+  `${evalSrc}\n${lift("toldSteps")}\n${lift("toldHTML")}\n${lift("floorFor")}\n${lift("floorOf")}\n${lift("floorStopped")}\n${lift("floorNoteHTML")}\n${lift("floorBtnHTML")}\n${expSrc}\n${plugSrc}\n${vcSrc}\n${lift("markHTML")}\n${lift("venueKeyHelp")}\n${lift("estimateValue")}\n${lift("endedAccount")}\n${lift("accountStanding")}\n${lift("standFig")}\n${lift("standFigsHTML")}\n${lift("standCap")}\n${lift("standingLineHTML")}\n${lift("floorOddsHTML")}\n${lift("rulesOddsHTML")}\n${lift("checkHTML")}\n${lift("checkNoticeHTML")}\n${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brandsOf")}\n${lift("brokerRowHTML")}\n${lift("brandGroupHTML")}\n${lift("venueInfoBody")}\n${lift("connCard")}\n${lift("offCard")}\n${lift("pageLimitsHTML")}\n${lift("seedPauses")}\n${lift("pauseDirty")}\n${lift("pausesHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML, brandGroupHTML, brandsOf, markHTML, connCard, offCard, venueInfoBody, accountStanding, standingLineHTML, estimateValue, checkHTML, pausesHTML, seedPauses};`
+)(esc, isNum, fmtUsd, fmtDay, fmtDT, sideOf, tsMs, ago, exName, isLive, T, venueOf, VENUES, VENUE_LOGOS, tradesHere, active, DASH, floorOdds, rulesOdds, itip, tradingStub, detailsButton, detailsNotice, () => link.can, () => "enter your passphrase under Manage.");
 const connCardHTML = connRowHTML;
 
 const tr = {keys_stored_in: "the macOS keychain", limits: {max_total_loss_usd: 50}};
@@ -150,17 +157,19 @@ ok(brands.length === 9, "the twelve venues group into nine brands");
 ok(brands.map(b => b.name).join(",") === "Fortell,Binance,Hyperliquid,trade.xyz,Phoenix,Pacifica,Imperial,Bullet,Jupiter Perps",
    "the brands are named and kept in VENUES order");
 const brandBy = k => brands.find(b => b.key === k);
-/* the experimental badge is not repeated on every brand/row: it lives once, on the Experimental
-   section of the page. The brand group itself no longer carries it. */
+/* item 3 (second round): each experimental venue card carries the small Experimental tag, and a
+   non-experimental venue card never does. */
 for (const k of ["pacifica", "imperial", "bullet", "jupiter-perps"]){
+  ok(brandGroupHTML(brandBy(k), [], tr).includes("Experimental"),
+     `the ${k} card carries its own Experimental tag`);
+}
+for (const k of ["fortell", "binance", "hyperliquid"]){
   ok(!brandGroupHTML(brandBy(k), [], tr).includes("Experimental"),
-     `the ${k} group no longer repeats the Experimental tag`);
+     `the ${k} card is not marked Experimental`);
 }
 const expPage = connectionsHTML([], tr);
-ok(/Experimental venues/.test(expPage) && /built and tested offline/.test(expPage),
-   "the page has one collapsed Experimental section with a one-line explanation");
-ok((expPage.match(/Experimental/g) || []).length <= 2,
-   "Experimental appears once as the heading (and its note), not on every brand and row");
+ok(/Experimental venues/.test(expPage) && /Not yet tried with a live order\. Use only money you can lose\./.test(expPage),
+   "the page has one always-open Experimental section with a soft one-line warning");
 /* the long brand description moved into the "i" info modal; the group header no longer carries it,
    but the Pacifica 2FA warning and Jupiter dedicated-wallet warning are kept in the info modal body */
 ok(!/2FA/.test(brandGroupHTML(brandBy("pacifica"), [], tr)) && brandGroupHTML(brandBy("pacifica"), [], tr).includes('data-tr="veninfo"'),
@@ -423,8 +432,9 @@ ok(/nobody should leave empty/.test(formHTML()), "an empty loss floor is pushed 
 /* ---- whether positions were checked at the venue, said plainly (issue #55) ---- */
 const at = Date.UTC(2026, 11, 17, 13, 0) / 1000;
 const withCheck = ck => connCardHTML(paper, {...tr, checks: {"fortell-eval": ck}});
-ok(withCheck({ok: true, checked_at: at, foreign: []}).includes("Positions checked 2026-12-17 13:00"),
-   "a good check says when it was made");
+const goodCheck = withCheck({ok: true, checked_at: at, foreign: []});
+ok(goodCheck.includes("Positions checked") && goodCheck.includes("2026-12-17 13:00"),
+   "a good check shows when it was made, as a labelled figure");
 ok(/Could not check positions \(last checked 2026-12-17 13:00\): Fortell has rate-limited this key/.test(
      withCheck({ok: false, checked_at: at, error: "Fortell has rate-limited this key", foreign: null})),
    "a failed check says it could not check, and why");
@@ -476,6 +486,19 @@ const hostile = seed({limits: {pause_after_stops: 3}, pauses: {
 ok(!/<script>/.test(hostile) && !/<img /.test(hostile), "hostile connection and market text is escaped");
 ok(/&lt;script&gt;/.test(hostile), "the hostile text survives as escaped characters");
 T.pauses = null;
+
+/* an account that has ended: its last real value, never an estimate, no room left, one calm line */
+{
+  const over = {limits: {max_total_loss_usd: 5}, live_accounts: {[real.name]: {balance: null, error: "No active account.", detail: "raw"}},
+    accounts: {connections: {[real.name]: {current: "a1"}}, accounts: [{key: "a1", label: "Account 1", state: "ended", final_equity: 93.83, final_equity_at: 1700000000, reason: "x"}]}};
+  const st = accountStanding(real, over);
+  ok(st.value === 93.83 && st.ended && !st.live && st.roomToFloor === null && !st.error, "an ended account stands at its last real value with no room");
+  const h = connRowHTML(real, over);
+  ok(/Final value/.test(h) && /\$9[34]/.test(h) && !/estimate/i.test(h) && !/Room left/.test(h), "the row shows the final value, no estimate and no room");
+  ok(/>Ended</.test(h) && /Waiting for a new account/.test(h) && !/Could not/.test(h), "the row says it ended, in one calm line");
+  const alive = {...over, accounts: {...over.accounts, accounts: [{...over.accounts.accounts[0], state: "active"}]}};
+  ok(!accountStanding(real, alive).ended, "an active account is not shown as ended");
+}
 
 if (fail.length){
   console.error("\nFAILED:\n  " + fail.join("\n  "));
