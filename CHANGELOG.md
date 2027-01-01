@@ -11,6 +11,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- **Which ideas pay off**: which kinds of ideas passed your tests, by kind, asset class and timeframe, and a suggestion
+  of what kind to test next. It is a page of its own (`#ideaspay`), opened beside "How it works" of Auto ideas, on or off.
+  Also `opentradingagents ideas` and `ideas next`, `GET /api/ideas` and `/api/ideas/next`. Each strategy counts once, by
+  the main run of each market (`mainrun.py`), judged by today's pass rules. Below 10 passes no kind is named as better.
+  Report only: it starts nothing and changes no setting.
 - **A shorter start: three screens, then your agent finds ideas for you.** The first screens ask what you want to do (with
   "Make" and "Stop if I lose" when you want to trade an account), where you will trade, and "Find ideas for you?". Only the
   goal is needed. Experience, trader type and the pass rules are answered under Your profile, and the loss per trade before
