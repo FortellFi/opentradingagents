@@ -47,6 +47,26 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   says how much of the result is left. Also a fact in the sceptic check. Never recorded, never counted as a try. Both only
   measure: no verdict, trade, size or setting changes. How often each answer is right on made-up markets is in
   `tools/entry_check.json` (`tools/entry_check.py` makes it again).
+- **Asset logos beside tickers.** A small round brand logo now sits beside a market's ticker wherever
+  the dashboard names an asset: the positions table and its phone cards, past positions, open orders
+  and order history, the top strip, the bell and alerts, the Desk and strategy pages, the screener, and
+  the activity timeline and Overview rows. The logo is aria-hidden decoration over a letter fallback, so
+  a reader still hears the ticker and a missing file just shows the letter. Logos are served from
+  `dashboard/static/assets/<class>/` and listed in `assets/manifest.js`; `assets/SOURCES.md` records
+  where each came from and that one manifest line removes any of them. The files are cached; the page's
+  code is not.
+- **An agent's own logo wherever an agent is shown.** The agent badge on the Agents page, the small
+  agent icon, and the agent rows in the activity timeline now show each agent's own brand logo, from one
+  shared module (`dashboard/static/agentmarks.js`), so an agent is recognised at a glance and an
+  unrecorded actor keeps a neutral mark.
+- **A details page for every activity row (item 4).** Each row on the Activity timeline and in the
+  Overview feed is now a button that opens its own details page: the full sentence, the figures it
+  recorded (result, return, why a trade closed, how long it was held, a fill's size, price, stop, target
+  and slippage, a signal's levels, a refusal's full reason), its strategy, market, venue, who ran it
+  where recorded, and the time in local and UTC. The timeline line is kept short and whole; the figures
+  that used to crowd it inline now live on the page. An agent action opens the agent action page with
+  its real title and a Back to Activity crumb. The page survives reload and the Back button
+  (`#activity/row/<key>`).
 - **Which ideas pay off**: which kinds of ideas passed your tests, by kind, asset class and timeframe, and a suggestion
   of what kind to test next. It is a page of its own (`#ideaspay`), opened beside "How it works" of Auto ideas, on or off.
   Also `opentradingagents ideas` and `ideas next`, `GET /api/ideas` and `/api/ideas/next`. Each strategy counts once, by
@@ -607,6 +627,10 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- The Overview activity feed shows the short form of a signal, skip and refusal as well as a fill and a
+  close, so each reads as one whole sentence; the figures are on the row's details page. The Agents card
+  grows with its content instead of scrolling inside a fixed height. A backtest run made only to look
+  (`backtest --no-record`) now reads as a sentence, "Quick test &lt;strategy> &lt;pass or fail>, not saved".
 - **A signal that is checked too long after its candle closed no longer opens a trade.** It opened before, at
   whatever the price was by then. Now that one entry is skipped, on Auto and on Ask me, and the journal says "this
   signal was checked N min after its candle closed, so it may be old". The limit is 5 minutes on candles of 1h and

@@ -6,6 +6,7 @@ import {DV, EV_GLYPH} from "./desk-v3.js";
 import {S, actCls, actWord, byId, fmtFeedTime, fmtP, idOf, itip, now, paint, sigKey, sigLog} from "./state.js";
 import {connBy, exName, journal, pendingApprovals, sideOf, tsMs} from "./trading.js";
 import {maFiredBody, maFiredTitle} from "./marketalerts.js";
+import {assetMark} from "./assetmark.js";
 
 /* ── alerts ─────────────────────────────── */
 // readTs is the "last opened" boundary: anything newer than it is unread. shownAgainst keeps
@@ -231,7 +232,7 @@ export function paintAlerts(){
       return `<button class="alitem${fresh ? " is-new" : ""}" data-al="go" data-goid="${esc(it.id || "")}" data-gokind="${esc(it.kind || "")}" data-gostrat="${esc(it.strategy || "")}" data-gosym="${esc(it.symbol || "")}">
         <span class="al-ic ${esc(g)}" aria-hidden="true">${EV_GLYPH[g] || ""}</span>
         <span class="altm">${esc(fmtFeedTime(it.ts))}</span>
-        <span class="albd"><span class="alti">${alKeyTitle(it)}</span>${it.sub ? `<span class="alsub">${esc(it.sub)}</span>` : ""}</span></button>`;
+        <span class="albd"><span class="alti">${it.symbol ? assetMark(it.symbol) : ""}${alKeyTitle(it)}</span>${it.sub ? `<span class="alsub">${esc(it.sub)}</span>` : ""}</span></button>`;
     }).join("") : `<div class="alempty"><b>No alerts yet.</b><span>Signals and trades from your active strategies show up here.</span></div>`;
     panel = `<div class="alpanel" role="dialog" aria-label="Alerts">
       <div class="alhd"><b>Alerts</b>${unread ? `<span class="alnew">${unread} new</span>` : ""}

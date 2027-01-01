@@ -2,6 +2,7 @@
 import {$, DASH, PART_SEP, cls, esc, friendlyError, isNum, marketHoursLine, setHTML, stillRetrying} from "./util.js";
 import {detailsButton, detailsNotice} from "./details.js";
 import {acWaiting} from "./accounts.js";
+import {assetMark} from "./assetmark.js";
 /** A raw venue reason, shown as one plain sentence with the raw text behind a hover. Item 6: when the
  *  server sends a longer original in `detail`, a Details button opens the shared window with it. */
 function whySpan(parts, detail, plain){
@@ -932,7 +933,7 @@ export function dayLabel(ms){
 }
 export function positionsTableHTML(ps){
   return `<div class="tw twlab"><table><thead><tr><th>Market</th><th>Side</th><th class="num">Quantity</th><th class="num">Entry</th><th class="num">Unrealized P/L</th><th class="num">Liquidation${itip(`If the price reaches this level the exchange closes the position and its margin is lost.`)}</th><th class="num">Stop</th><th class="num">Target</th><th>Exchange</th><th>Opened</th></tr></thead><tbody>${
-    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td data-label="Market"><button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span>${stopRowTag(p)}${marketHoursLine(p.market_hours)}</td><td data-label="Side">${sideHTML(p.side)}</td><td class="num" data-label="Quantity">${fmtQty(p.qty)}</td><td class="num" data-label="Entry">${fmtP(p.entry)}</td>
+    ps.map(p => { const c = connBy(p.connection), k = esc(posKey(p)); return `<tr><td data-label="Market">${assetMark(p.symbol)}<button class="link" data-id="${esc(idOf(p.strategy, p.symbol))}" style="font-weight:600;color:inherit">${esc(p.symbol)}</button> <span class="faint">${esc(p.strategy)}</span>${stopRowTag(p)}${marketHoursLine(p.market_hours)}</td><td data-label="Side">${sideHTML(p.side)}</td><td class="num" data-label="Quantity">${fmtQty(p.qty)}</td><td class="num" data-label="Entry">${fmtP(p.entry)}</td>
       <td class="num" data-label="Unrealized P/L"><span data-pl="${k}" data-f="pnl"></span></td><td class="num" data-label="Liquidation"><span data-pl="${k}" data-f="liq"></span></td><td class="num" data-label="Stop">${fmtP(p.stop)}</td><td class="num" data-label="Target">${fmtP(p.target)}</td><td data-label="Exchange">${esc(p.connection || "")} ${netTag(c)}</td><td class="mut" data-label="Opened">${isNum(p.opened_at) ? fmtDT(tsMs(p.opened_at)) : DASH}</td></tr>`; }).join("")
   }</tbody></table></div>`;
 }

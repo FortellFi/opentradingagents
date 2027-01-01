@@ -57,7 +57,9 @@ def _stamp_imports(src: str) -> bytes:
     alike. A module reached under two URLs (one stamped, one not) is loaded twice, as two copies
     with their own state that both answer every click, so both forms must carry the stamp."""
     stamp = _static_stamp()
-    return re.sub(r'((?:from|import)\s+"\./[\w.-]+)"', r'\1?v=%s"' % stamp, src).encode()
+    # the path may reach into a subfolder (``./assets/manifest.js``), so allow ``/`` too, or that
+    # import loads unstamped: the module then loads twice, as two copies with their own state.
+    return re.sub(r'((?:from|import)\s+"\./[\w./-]+)"', r'\1?v=%s"' % stamp, src).encode()
 #: App icon: a candle with its wick, which is what the whole thing watches.
 ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
         '<rect width="64" height="64" rx="14" fill="#0b0b0c"/>'
@@ -2079,6 +2081,15 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _bytes_cached(self, code: int, body: bytes, ctype: str, cache: str) -> None:
+        # Like _bytes but with a real Cache-Control, for immutable assets (ticker brand marks).
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(body)
+
     def _json(self, code: int, obj) -> None:
         self._text(code, json.dumps(plain_words.payload(obj), default=str).encode())
 
@@ -2121,8 +2132,12 @@ class _Handler(BaseHTTPRequestHandler):
             # console instead of a dead frame.
             name = u.path[len("/static/"):]
             f = STATIC / name
-            # top-level files, plus the venues/ logo subfolder (venue brand marks).
-            ok_name = bool(re.fullmatch(r"[\w.-]+", name) or re.fullmatch(r"venues/[\w.-]+", name))
+            # top-level files, the venues/ logo subfolder (venue brand marks), and the assets/
+            # tree: its manifest at assets/manifest.js, and a per-class folder of ticker marks
+            # (assets/<class>/<file>). Only these shapes, and no "..", so nothing else is reached.
+            ok_name = bool(re.fullmatch(r"[\w.-]+", name) or re.fullmatch(r"venues/[\w.-]+", name)
+                           or re.fullmatch(r"assets/[\w.-]+", name)
+                           or re.fullmatch(r"assets/[\w.-]+/[\w.-]+", name))
             if not name or ".." in name or not ok_name or not f.is_file():
                 return self._json(404, {"error": "not found"})
             types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -2133,6 +2148,10 @@ class _Handler(BaseHTTPRequestHandler):
                 # changes the URL of every module that reaches it. no-store should be enough
                 # on its own; this makes "did it reload?" a question nobody has to ask.
                 body = _stamp_imports(body.decode())
+            if name.startswith("assets/") and f.suffix in (".svg", ".png"):
+                # A ticker's brand mark is immutable: its name does not change, and a replacement
+                # gets a new name. So it may be cached, unlike the page's code (no-store, above).
+                return self._bytes_cached(200, body, types[f.suffix], "public, max-age=86400")
             self._bytes(200, body, types.get(f.suffix, "application/octet-stream"))
         elif u.path == "/icon.svg":
             self._bytes(200, ICON.encode(), "image/svg+xml")

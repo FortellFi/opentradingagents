@@ -835,6 +835,29 @@ select.in{width:auto;max-width:280px;font-size:12.5px}
 /* the venue logo sits over the two-letter fallback; a subtle tile so dark and light marks
    both read. If the <img> is absent or errors out (it removes itself) the text shows. */
 .cmark .cmark-logo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:0;border-radius:inherit;background:none}
+/* asset marks (assetmark.js): a small round logo beside a market ticker, or the first letter or
+   two as a calm neutral fallback. Fixed size (--am, 16px compact / 20px on cards) so a row never
+   grows taller; the logo is an <img> over the letters and, if it is absent or fails to load, the
+   letters show. Inline, so it sits beside the ticker text without its own row. */
+.amark{position:relative;display:inline-grid;place-items:center;vertical-align:middle;
+  align-self:center;width:var(--am,16px);height:var(--am,16px);border-radius:50%;flex:none;overflow:hidden;
+  margin-inline-end:5px;background:var(--surface-2);border:1px solid var(--line);color:var(--ink-2);
+  font-weight:700;font-size:calc(var(--am,16px) * .42);letter-spacing:.01em;line-height:1;
+  transform:translateY(calc(var(--am,16px) * -0.06))}
+/* vertical-align:middle lands the mark a hair below the ticker's optical centre, so the translateY
+   above nudges it up by a fraction of its own size (scaling with the 16px and 20px marks). */
+/* where the row is a flex box that already centres its items (the screener cards and the live
+   strip), align-items/align-self centre the mark on the text, so the size nudge above is cancelled.
+   The screener cards also trim the flex gap with a negative margin to a close 6px. */
+.pc-l1>.amark,.sc-cid>.amark,.sc-outid>.amark,.d3-modalhd>.amark{margin-inline-end:-2px;transform:none}
+.ts-item>.amark{transform:none;margin-inline-end:0}
+.amark:has(.amark-img){background:none;border:0;overflow:visible}
+.amark:has(.amark-img) .amark-txt{display:none}
+.amark-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:inherit}
+/* a white round plate for a mark that is black or thin, so it does not vanish on the dark theme.
+   The plate stays in both themes; the logo sits inside it with a little inset. */
+.amark-plate.amark:has(.amark-img){background:#fff;border:0;overflow:hidden;border-radius:50%}
+.amark-plate .amark-img{inset:12%;width:76%;height:76%}
 .csay{display:grid;gap:5px;margin-top:12px;font-size:12.5px;color:var(--text-2)}
 .csay b{color:var(--text)}
 .cfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 15px;border-top:1px solid var(--line);font-size:12.5px}
@@ -1561,7 +1584,7 @@ body.cx-open{overflow:hidden}
 .d3-claude .ca-info svg{width:15px;height:15px}
 .d3-showall{margin-left:auto;font:inherit;font-size:11.5px;font-weight:600;color:var(--accent);background:none;border:0;cursor:pointer;padding:2px 2px}
 .d3-showall:hover{text-decoration:underline}
-.d3-ca{overflow-y:auto;overscroll-behavior:contain;height:258px}
+.d3-ca{min-height:258px}
 .d3-ca .row{display:flex;flex-direction:column;gap:2px;padding:9px 18px;border:0;border-top:1px solid var(--line);width:100%;text-align:left;background:none;font:inherit;cursor:pointer}
 .d3-ca .row:hover{background:var(--bg-sub)}
 .d3-ca .when{font-size:10.5px;font-weight:500;color:var(--text-3)}
@@ -2314,6 +2337,9 @@ button.pt-row:hover{background:var(--surface-2)}
    overflow container starts on a row boundary so the first row is never half-cut */
 .d3-feed{overflow-y:auto;overscroll-behavior:contain;height:258px}
 .d3-ev{display:grid;grid-template-columns:20px minmax(0,1fr) auto auto;gap:9px;align-items:center;padding:9px 18px;border-top:1px solid var(--line)}
+.d3-ev-click{cursor:pointer;text-align:left;width:100%}
+.d3-ev-click:hover{background:var(--surface-2)}
+.d3-ev-click:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .d3-ev .eglyph{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:var(--surface-2);color:var(--text-3)}
 .d3-ev .eglyph svg{width:12px;height:12px}
 .d3-ev .ev-pnl{font-size:11.5px}
@@ -2439,6 +2465,11 @@ button.pt-row:hover{background:var(--surface-2)}
 .ag-ic.tone-up{background:color-mix(in srgb,var(--up) 20%,transparent);color:var(--up)}
 .ag-ic.tone-down{background:color-mix(in srgb,var(--down) 20%,transparent);color:var(--down)}
 .ag-ic.tone-mut{background:var(--surface-3);color:var(--text-3)}
+/* Agent and model marks (agentmarks.js): one shared logo set, drawn across the agent roster, agent
+   actions, the activity marks and agentIcon. agentIcon carries the brand logo in its tinted circle. */
+.amk{display:inline-flex;align-items:center;justify-content:center;flex:none}
+.amk svg{width:100%;height:100%;display:block}
+.ag-ic.ag-mk svg{width:11px;height:11px;display:block}
 /* badges and the secondary meta line on the Agents timeline */
 .cp-badges{display:inline-flex;gap:6px;margin-left:8px;vertical-align:1px}
 .cp-badge{font-size:9px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:1px 6px;border-radius:5px;background:var(--surface-3);color:var(--text-3)}
@@ -2460,7 +2491,7 @@ button.pt-row:hover{background:var(--surface-2)}
 .d3-ca .cc-row .ap-ic{position:relative;top:0;left:0;box-shadow:none;width:22px;height:22px;flex:none;margin:0}
 .d3-ca .cc-row .ap-ic svg{width:13px;height:13px}
 .d3-ca .cc-row .cp-ic .cp-agent{box-shadow:0 0 0 2px var(--surface)}
-.d3-ca .cc-row .what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.d3-ca .cc-row .what{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.5}
 .d3-ca .cc-row .when{margin-left:auto;flex:none}
 /* item D: the Agents roster on the Agents page */
 .agents-roster{margin-bottom:8px}
@@ -3292,14 +3323,16 @@ a.profrow-chg[data-view]:hover{border-color:var(--accent)}
 .cd-v{color:var(--text);font-size:14px;font-variant-numeric:tabular-nums}
 .cd-v.up{color:var(--up)}.cd-v.down{color:var(--down)}
 .cd-gone{font-size:13px;color:var(--text-2);margin-top:20px}
-.cd-link{margin-top:22px}
-/* a calm, compact row: one line plus the quiet tag line. The figures live in the Details window, so
-   the row keeps to about half its former height and more events fit on a screen. */
+/* the full sentence on an agent action's details page, shown in full where the timeline shortened it */
+.cd-say{font-size:14px;line-height:1.55;color:var(--text-2);margin:16px 0 0}
+.cd-link{margin-top:22px;display:flex;flex-wrap:wrap;gap:10px}
+/* a calm, compact row: one line plus the quiet tag line. The figures live on the row's own details
+   page, so the row keeps to about half its former height and more events fit on a screen. */
 .ap-item{position:relative;display:flex;align-items:flex-start;gap:14px;padding:6px 0 6px 38px}
 .ap-item::before{content:"";position:absolute;left:12px;top:0;bottom:0;width:2px;background:var(--line)}
 .ap-item:last-child::before{bottom:auto;height:14px}
-/* a plain signal/fill row opens its figures on click or Enter/Space, so it reads as clickable */
-.ap-item.ap-click{cursor:pointer;border-radius:8px}
+/* every Activity row opens its own details page: the whole row is a button */
+.ap-item.ap-click{cursor:pointer;border-radius:8px;padding-right:12px}
 .ap-item.ap-click:hover{background:var(--bg-sub)}
 .ap-item.ap-click:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:8px}
 .ap-ic{position:absolute;left:1px;top:3px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--surface-2);color:var(--text-3);box-shadow:0 0 0 3px var(--bg)}
@@ -4145,7 +4178,7 @@ body[data-motion=off] .app,body[data-motion=off] .side{transition:none}
 .topstrip .ts-mask:has(> .ts-track.rm){-webkit-mask-image:none;mask-image:none}
 .topstrip.narrow{flex:0 1 auto}
 .topstrip.narrow .ts-row{display:flex;align-items:center;min-width:0;overflow:visible}
-.ts-item.short{gap:0;margin-right:0;min-width:0;flex:none}
+.ts-item.short{gap:5px;margin-right:0;min-width:0;flex:none}
 .ts-item.short .ts-f{white-space:nowrap}
 .ts-track{display:inline-flex;align-items:center;white-space:nowrap;will-change:transform;animation:tsscroll 46s linear infinite}
 .ts-track.rm{animation:none;white-space:nowrap;flex-wrap:nowrap;gap:0}
@@ -4160,7 +4193,7 @@ body[data-motion=off] .app,body[data-motion=off] .side{transition:none}
 .ts-item:hover{color:var(--text)}
 .ts-lab{font-size:9px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
 .ts-item.u-warn .ts-lab{color:var(--warn)}
-.ts-f{color:var(--text-2)}
+.ts-f{color:var(--text-2);white-space:nowrap}
 .ts-f.up{color:var(--up)}.ts-f.down{color:var(--down)}.ts-f.warn{color:var(--warn)}
 .ts-item.ts-new{animation:tsflash 1.4s ease}
 @keyframes tsscroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}

@@ -5,6 +5,7 @@
  *  "where it runs" reuses the paper and deployment data the Desk already loaded and the live
  *  state the page already holds, so this page never calls a venue either. */
 import {$, DASH, esc, fmtPct, friendlyError, isNum, orderWords, PART_SEP, pct1, setHTML} from "./util.js";
+import {assetMark} from "./assetmark.js";
 import {getJSON, post} from "./app.js";
 import {SCHEM_LABELS, artSections, inline, mdHTML, schematic, schematicKey, sectionChips, sectionTakeaway} from "./library.js";
 import {BT_STATS, D, PRACTICE_USD, deskLoad, statStrip} from "./desk.js";
@@ -144,7 +145,7 @@ function marketRow(name, sym, dep, paper){
   }
   const live = (dep && dep.live) || [];
   const liveHTML = live.map(l => liveLine(name, sym, l)).join("");
-  return `<div class="wrunrow${hl}"><div class="wsym">${esc(sym)}</div>
+  return `<div class="wrunrow${hl}"><div class="wsym">${assetMark(sym)}${esc(sym)}</div>
     <div class="wbody">${paperHTML}${liveHTML}</div></div>`;
 }
 function liveLine(name, sym, l){
@@ -194,7 +195,7 @@ function backtestCard(it){
 function recentStrat(it){
   const rc = it.last_days;
   if (!rc) return "";
-  const sym = rc.symbol ? ` <span class="rc-hsym">${esc(rc.symbol)}</span>` : "";
+  const sym = rc.symbol ? ` <span class="rc-hsym">${assetMark(rc.symbol)}${esc(rc.symbol)}</span>` : "";
   if (rc.kind_available !== "real"){
     if (!rc.paper_on_detail || !rc.symbol) return "";
     return `<div class="rc-strat"><div class="rc-head">Last 7 and 30 days${sym}</div>
