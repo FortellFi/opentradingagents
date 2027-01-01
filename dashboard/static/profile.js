@@ -7,16 +7,16 @@ import {connect} from "./live.js";
 import {S, fmtUsd, hereOnly, info, now, remoteCan, remoteWhy} from "./state.js";
 import {bcPaint} from "./bookcheck.js";
 import {askConfirm, conns} from "./trading.js";
+import {amMount} from "./agentmodels.js";
 
 /* ── your profile ───────────────────────────────────────────────────────────
    The same six questions the chat asks, defined once in the backend and served
    to both. A user who answered in the chat sees their own answers here; a user
    who answers here has told Claude, and it will not ask again.
 
-   Not a wizard. The first run is a wizard because there is an order to it; this
-   is where somebody comes back to change one thing, and making them click
-   through six steps to do that would be the wrong shape.                     */
-export const P = {data: null, plan: null, late: null, news: null, scept: null, loading: false, err: null, msg: ""};
+   The first run asks only the goal and the venue; everything else is answered
+   here, or where it takes effect.                                            */
+export const P = {data: null, plan: null, late: null, news: null, scept: null, loading: false, err: null, msg: "", goalAcct: null, goalText: null};
 // An answered question shows as one row; "Change" opens its control in place. OPEN holds the keys
 // the user has opened to change. Unanswered applicable questions are always open.
 const OPEN = new Set();
@@ -30,12 +30,16 @@ export async function profLoad(){
   catch (e){ P.err = e.message; }
   P.loading = false; paintProfile(true);
 }
-export async function profAnswer(key, value){
+export async function profAnswer(key, value, opts){
+  // quiet: the first screens save these same answers and show the result in their own window, so
+  // nothing is said here, and an error goes back to them so they stay open with what was typed.
+  const quiet = opts && opts.quiet;
   try {
     // the answer comes back as the whole interview, so there is nothing to re-fetch
     P.data = await post("/api/profile", {answers: {[key]: value}});
-    P.msg = "Saved. Your agent sees this on its next turn.";
-  } catch (e){ P.msg = `Not saved: ${e.message}`; }
+    if (key === "goal" && P.goalText === value.text) P.goalText = null;   // saved, unless more was typed meanwhile
+    if (!quiet) P.msg = "Saved. Your agent sees this on its next turn.";
+  } catch (e){ if (quiet) throw e; P.msg = `Not saved: ${e.message}`; }
   paintProfile(true);
   // the first-run screen asks these same questions and listens for this
   document.dispatchEvent(new CustomEvent("profile-saved"));
@@ -138,8 +142,45 @@ async function scepticSave(change){
 // data, never markup and never an instruction), capped to match state.GOAL_MAX_LEN, and the
 // example chips fill the box. A kind must be picked for the goal to count as answered.
 export const GOAL_MAX = 280;
+// How much to make on each account, under the words of the goal. The accounts and their numbers come from
+// the server ({connection, label, make_usd, lose_usd}); the loss shown is that account's own limit and is
+// never typed here. Without an account there is nothing to show.
+export function goalTargets(){
+  const list = (P.data || {}).goal_targets;
+  return Array.isArray(list) ? list : [];
+}
+// How much to make, said before there is an account (goal_make_usd): the first account connected takes it over.
+export function goalAmountBlock(){
+  const a = (P.data || {}).answers || {}, kind = (a.goal || {}).kind;
+  if (conns().length || (kind !== "trade" && a.goal_make_usd == null)) return "";
+  return `<div class="goaltgt"><div class="profgrp2">How much to make</div>
+    ${hereOnly(`<div class="goaltgt-row"><label class="goaltgt-make"><span class="goaltgt-l">Make $</span>
+      <input class="goaltgt-num" type="number" min="0" step="any" inputmode="decimal" data-goalamount
+        value="${a.goal_make_usd == null ? "" : esc(String(a.goal_make_usd))}" aria-label="How much to make"></label></div>`)}
+    <p class="dnote" style="margin-top:7px">Auto ideas aims at this. The first account you connect takes it over. Press Enter to save; empty means just grow.</p></div>`;
+}
+export function goalTargetBlock(){
+  const list = goalTargets();
+  if (!list.length) return goalAmountBlock();
+  const sel = list.find(a => a.connection === P.goalAcct) || list[0];
+  const seg = list.length > 1
+    ? `<div class="goaltgt-seg" role="group">${list.map(a => `<button type="button" class="goaltgt-segb${a.connection === sel.connection ? " on" : ""}" data-look data-goalacct="${esc(a.connection)}" aria-pressed="${a.connection === sel.connection}">${esc(a.label || a.connection)}</button>`).join("")}</div>`
+    : `<span class="goaltgt-seg"><span class="goaltgt-segb on">${esc(sel.label || sel.connection)}</span></span>`;
+  const loss = sel.lose_usd == null ? "" : `<div class="goaltgt-limit">
+    <span>Most I can lose: <b>$${esc(String(sel.lose_usd))}</b>, from your limits</span>
+    <a class="goaltgt-link" data-view="connections" data-at="your-limits" role="button" tabindex="0">See your limits</a></div>`;
+  return `<div class="goaltgt"><div class="profgrp2">Target per account</div>
+    ${hereOnly(`<div class="goaltgt-row"><span class="goaltgt-l">Account</span>${seg}
+      <label class="goaltgt-make"><span class="goaltgt-l">Make $</span>
+      <input class="goaltgt-num" type="number" min="0" step="any" inputmode="decimal"
+        data-goalmake data-goalconn="${esc(sel.connection)}" value="${sel.make_usd == null ? "" : esc(String(sel.make_usd))}"
+        aria-label="Target for ${esc(sel.label || sel.connection)}"></label></div>`)}
+    ${loss}
+    <p class="dnote" style="margin-top:7px">Auto ideas aims at this. Press Enter to save; empty means just grow.</p></div>`;
+}
 export function goalControl(q, answer){
-  const a = answer || {}, kind = a.kind || "", text = a.text || "";
+  // P.goalText: what is typed and not saved yet, so a repaint keeps it
+  const a = answer || {}, kind = a.kind || "", text = P.goalText == null ? a.text || "" : P.goalText;
   const kinds = (q.kinds || []).map(([v, label, note]) => `
     <button class="opt goalkind" data-goalkind="${esc(v)}" aria-pressed="${kind === v}">
       <b>${esc(label)}</b><small>${esc(note)}</small></button>`).join("");
@@ -160,6 +201,7 @@ export function goalControl(q, answer){
       ${chips || venueChips ? `<div class="goalchips">${chips}${venueChips}</div>` : ""}
       <div class="opts goalkinds">${kinds}</div>
       <p class="dnote" style="margin-top:7px">Pick the closest fit to save. Your agent reads your goal before it builds anything.</p>
+      ${goalTargetBlock()}
     </div>`;
 }
 export function profControl(q, answer){
@@ -236,7 +278,7 @@ export function paintProfile(force){
     const applies = q => q.applies !== false;
     const byKey = {}; d.questions.forEach(q => { byKey[q.key] = q; });
     const tagFor = q => !applies(q) ? `<span class="dnote profwhen">asked when you trade</span>`
-      : missing.includes(q.key) ? `<span class="unset">not answered</span>` : "";
+      : (d.unanswered || missing).includes(q.key) ? `<span class="unset">not answered</span>` : "";
     // Whether a question has an answer at all (independent of whether it currently applies).
     const answered = (q, a) => q.kind === "goal" ? !!(a && a.kind)
       : q.kind === "many" ? Array.isArray(a) && a.length > 0
@@ -244,7 +286,7 @@ export function paintProfile(force){
       : a != null && a !== "";
     // One escaped line for a collapsed, answered row.
     const shownAnswer = (q, a) => q.kind === "goal"
-        ? `${esc(a.text || GOAL_WORD[a.kind] || "")}${a.kind ? ` <span class="goalkindtag">${esc(GOAL_WORD[a.kind] || a.kind)}</span>` : ""}`
+        ? `${esc(a.text || GOAL_WORD[a.kind] || "")}${a.kind && a.text && a.text !== GOAL_WORD[a.kind] ? ` <span class="goalkindtag">${esc(GOAL_WORD[a.kind] || a.kind)}</span>` : ""}`
         : q.kind === "one" ? optLabel(q, a)
         : q.kind === "money" ? `$${esc(String(a))}` : esc(String(a));
     // Each item reads as a short label with the answer as the main thing; the full question lives in
@@ -351,6 +393,7 @@ export function paintProfile(force){
       <div class="prof-full">${lateSetting(P.late)}</div>
       <div class="prof-full">${newsSetting(P.news)}</div>
       <div class="prof-full">${scepticSetting(P.scept)}</div>
+      ${preferredModelsCard()}
       ${appearanceCard}
       <div class="prof-full prof-foot">${ver ? `<span>${ver}</span>` : ""}
         <span>Nothing here is sent anywhere; it lives on this computer, and only your agent on this machine can read it.</span></div>`;
@@ -359,6 +402,21 @@ export function paintProfile(force){
   setHTML(el, html);
   bcPaint();   // the order book check paints its own card into its holder
   epPaint();   // the event pause paints its own card into its holder
+  // The preferred-model card paints itself (agentmodels.js) into #set-models, after the profile
+  // markup above is in the DOM. Mounting after setHTML keeps it a clean add: nothing else on the
+  // profile moves, and the shared picker's body-level panel is unaffected by this repaint.
+  const mm = document.getElementById("set-models");
+  if (mm) amMount(mm);
+}
+
+/* Preferred model per kind of work (agentmodels.js), a card on the profile beside Test plan: both
+   are preferences your agent reads, not the app doing the work. The card's own body is painted into
+   #set-models; this is only its frame and the one-line "what it is". */
+function preferredModelsCard(){
+  return `<div class="dcard prof-full"><div class="profgrp">Preferred models</div>
+    <div class="profq"><p class="help">Which model your agent uses for which kind of work, if it can
+      choose. This app runs no model itself; your agent does.</p>
+    <div id="set-models"><p class="help">Loading your model preferences…</p></div></div></div>`;
 }
 
 document.addEventListener("click", e => {
@@ -389,7 +447,7 @@ export function readRuleInputs(scope){
 document.addEventListener("click", e => {
   const chip = e.target.closest("[data-goalex]");
   if (chip){ const box = chip.closest(".goalbox"), ta = box && box.querySelector("[data-goaltext]");
-    if (ta){ ta.value = chip.dataset.goalex; ta.focus(); }
+    if (ta){ P.goalText = ta.value = chip.dataset.goalex; ta.focus(); }
     const k = chip.dataset.goalexkind;
     if (k){ OPEN.delete("goal"); goalSave(box, k); }   // a chip carries its kind: fill the box and pick the kind in one tap
     return; }
@@ -404,6 +462,7 @@ document.addEventListener("click", e => {
   const rr = e.target.closest("[data-rulesrecommend]");
   if (rr){ profAnswer("rules", readRuleInputs(rr.closest(".profq") || document)); return; }
 });
+document.addEventListener("input", e => { if (e.target.matches && e.target.matches("[data-goaltext]")) P.goalText = e.target.value; });
 document.addEventListener("change", e => {
   const ta = e.target.closest && e.target.closest("[data-goaltext]");
   if (!ta) return;
@@ -487,4 +546,41 @@ document.addEventListener("click", e => {
   if (mode ? at(mode) > at(P.scept.mode) : change.before.length > 1) return scepticSave(change);
   askConfirm({title: "Hold less than now?", ok: mode ? `Set to ${SCEPT_MODES[at(mode)][1]}` : "Hold only before going live",
     body: `<p>From the next start on, a strategy can ${mode ? "start" : "go on paper"} without a pass from a different reviewer.</p>`, onOk: () => scepticSave(change)});
+});
+/* The target per account: saved on its own as soon as it is entered (POST /api/goal), like the money fields above. */
+export async function saveTarget(connection, raw){
+  const make = String(raw == null ? "" : raw).trim() === "" ? null : Number(raw);
+  try {
+    if (make != null && !isFinite(make)) throw new Error("the target must be an amount, or empty to just grow");
+    const got = await post("/api/goal", {connection, make_usd: make});
+    const a = goalTargets().find(x => x.connection === connection); if (a) a.make_usd = got.make_usd;
+    P.msg = make == null ? "Saved. The goal is to grow." : "Saved. Auto ideas aims at it from the next idea on.";
+  } catch (e){ P.msg = `Not saved: ${e.message}`; }
+  paintProfile(true);
+}
+// "See your limits" leaves the page. A goal typed without a kind is not saved by itself, so ask first.
+let goalLeave = false;
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest(".goaltgt-link");
+  const saved = ((P.data || {}).answers || {}).goal || {};
+  if (!a || goalLeave || saved.kind || P.goalText == null || P.goalText === (saved.text || "")) return;
+  e.stopPropagation(); e.preventDefault();
+  askConfirm({title: "Leave without saving?", ok: "Leave", body: `<p>Your goal is not saved yet. Pick the closest fit to save it.</p>`,
+    onOk: () => { const l = document.querySelector(".goaltgt-link"); goalLeave = true; if (l) l.click(); goalLeave = false; }});
+}, true);
+document.addEventListener("click", e => {
+  const acc = e.target.closest && e.target.closest("[data-goalacct]");
+  if (acc){ P.goalAcct = acc.dataset.goalacct; paintProfile(true); }
+});
+document.addEventListener("change", e => {
+  const m = e.target.closest && e.target.closest("input[data-goalmake]");
+  if (m) saveTarget(m.dataset.goalconn, m.value);
+  const amt = e.target.closest && e.target.closest("input[data-goalamount]");
+  if (amt) profAnswer("goal_make_usd", amt.value.trim() === "" ? null : amt.value.trim());
+});
+// "Set an amount" in the settings of Auto ideas: this page, with the goal open
+document.addEventListener("ai-open-goal", () => {
+  OPEN.add("goal");
+  if (S.view !== "profile") location.hash = "#profile";
+  paintProfile(true);
 });

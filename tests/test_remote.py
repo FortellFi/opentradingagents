@@ -2225,3 +2225,12 @@ def test_the_code_page_does_not_promise_a_right_the_link_may_not_have():
     page = remote.login_page().decode()
     assert "Stop all trading" not in page and "read only" not in page
     assert "Full control also needs your passphrase" in page
+
+
+def test_how_much_to_make_is_not_set_over_the_link(runner):
+    approve("keys")
+    s = Session(runner.port, cookie_of(login(runner.port)))
+    s.unlock()
+    r = s.post("/api/profile", {"answers": {"notes": "x", "goal_make_usd": 500}})
+    assert r.status == 403 and b"on the computer" in r.body and not {"goal_make_usd", "notes"} & set(state.profile())
+    assert s.post("/api/profile", {"answers": {"notes": "x"}}).status == 200

@@ -120,6 +120,10 @@ const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) >
 __OPENSTOP__
 // the account view (accounts.js), without its click listeners: the harness has no real document
 __ACCOUNTS__
+// Auto ideas (autoideas.js), imported by desk-v3.js; a sentinel card and an empty tile line, so the
+// Describe stage and the pipeline render here. The real module is exercised in test_autoideas_render.py
+const AI = {data: {recent: [{name: "auto-one", trial: {trades: 13, need: 90}}]}};
+const aiCard = () => "AUTO_IDEAS_CARD", aiTileLine = () => "", aiCodeNotice = () => "";
 __DESKV3__
 const out = {};
 // Items 2/4: with paper tracks present, the default "all" scope shows a card per account (venue +
@@ -258,6 +262,7 @@ S.data.next = {...S.data.next, trading: true, step: "live", actor: "agent", says
   journeys: [{connection: "demo", steps: [{id: "pass", name: "Pass <it>", state: "now", says: "halfway there"}]}]};
 try { out.ovlive = renderDeskV3(); } catch (e){ out.ovlive = "THREW: " + e.message; }
 DV.deskTab = undefined;
+Object.assign(S.data.next, (__PAGE__).goal_numbers || {});
 try { out.describe_goal = describeStage(); } catch (e){ out.describe_goal = "THREW: " + e.message; }
 console.log(JSON.stringify(out));
 """
@@ -1608,6 +1613,14 @@ def test_the_describe_goal_header_quotes_the_goal_as_data(page, d, tmp_path):
     assert "Change" in dg and 'data-view="profile"' in dg
 
 
+@pytest.mark.parametrize("numbers, line", [
+    ({"goal_make_usd": 500, "floor_usd": 5.5}, "make $500, stop if I lose $5.50"), ({"floor_usd": 5.5}, "stop if I lose $5.50"),
+    ({"goal_make_usd": 1250}, "make $1,250"), ({}, None)])
+def test_the_goal_line_is_made_from_the_two_numbers(page, d, tmp_path, numbers, line):
+    dg = render({**page, "goal_numbers": numbers}, d, tmp_path)["describe_goal"]
+    assert (f'<span class="ds-goalgn">{line}</span>' in dg) if line else "ds-goalgn" not in dg
+
+
 def test_overview_prefers_the_live_venue_balance_with_estimate_fallback(page, d, tmp_path):
     """Live accounts (PR #79) wired into Desk v3: the Overview account value prefers the venue's own
     live balance (trading.live_accounts) when present, computes room to the user's floor from it, shows
@@ -1750,6 +1763,23 @@ def test_paper_stage_compares_live_to_the_backtest_expectation(page, d, tmp_path
     assert 'class="htip"' in html and "Slower gate" in html           # the progress hover grid
     assert "still early in its proving run" in html                   # the Early pill explains itself
     assert "Win +3.4%" in html                                        # a W/L dot names its result
+
+
+def test_one_auto_idea_on_many_markets_is_one_paper_card(page, d, tmp_path):
+    """Its markets stay in reach, each opening its own paper page. Any other strategy keeps a card for each market."""
+    track = d["paper"][1]
+    many = {**d, "paper": [*d["paper"], *({**track, "strategy": n, "symbol": m} for n in ("auto-one", "gap-go") for m in ("NODEUSDT", "GLIDUSDT"))],
+            "deps": [*d["deps"], {"strategy": "auto-one", "symbol": "NODEUSDT", "live": [], "trading_on": [], "auto_code": {"versions": []}}]}
+    html = render(page, many, tmp_path)["paper"]
+    assert html.count("pc-trial") == 1 and html.count('class="d3-gcard pc') == 5      # two as before, one for the idea, two for gap-go
+    card = html[html.index("pc-trial"):]
+    card = card[:card.index("pc-mkts-row") + 900]
+    assert "2 markets" in card and "13 of 90 trades" in card
+    # a click on a button inside a card counts only for .rowopen (desk.js)
+    for m in ("NODEUSDT", "GLIDUSDT"):
+        assert f'class="pc-mkt rowopen" data-detopen="paper|auto-one|{m}"' in card
+        assert f'data-detopen="paper|gap-go|{m}"' in html
+    assert "button:not(.rowopen)" in (STATIC / "desk.js").read_text()
 
 
 def test_backtest_stage_shows_the_saved_return_and_verdict(page, d, tmp_path):

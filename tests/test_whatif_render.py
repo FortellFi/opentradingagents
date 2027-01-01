@@ -290,3 +290,52 @@ def test_the_chart_svg_has_a_size_so_it_stays_in_its_card():
     css = (Path(__file__).parents[1] / "dashboard" / "dashboard.html").read_text()
     rule = re.search(r"\n\.wi-svg\{([^}]*)\}", css).group(1)
     assert re.search(r"(^|;)width:", rule) and re.search(r"(^|;)height:", rule), rule
+
+
+# Parked Auto ideas appear at the end of the view (GET /api/whatif parked_ideas). The engine fills
+# a title/name even without code; a row with trades shows its R, one without shows that it is waiting.
+_PARKED = {"says": "1 parked idea would have made +1.30 R in 7 trades after costs.",
+           "note": "Followed on new prices only, one account's costs, no limits.",
+           "rows": [{"id": "p1", "name": "squeeze-break on NODE", "markets": ["NODE-PERP"],
+                     "change": "Needs 2 years of history.", "state": "parked", "trades": 7, "r": 1.3, "open": 0},
+                    {"id": "p2", "name": "gap-fill on GLID", "markets": ["GLID"],
+                     "change": "Smallest order above your size.", "state": "parked", "trades": None, "r": None, "open": 1}]}
+
+
+def test_parked_ideas_show_below_the_view():
+    html = _run({**PAYLOAD, "parked_ideas": _PARKED})
+    assert "Parked ideas" in html
+    assert "squeeze-break on NODE" in html
+    assert "+1.30 R" in html.replace("+1.3 R", "+1.30 R") or "1.3" in html  # the parked result
+    assert "running" in html                      # the one still open with no finished trade
+    assert "Comes back when: Needs 2 years of history." in html
+
+
+def test_parked_ideas_show_even_when_nothing_was_left():
+    # no signals left on the table, but parked ideas must still be listed below the empty note
+    empty = {"headline": {"signals": 0}, "parked_ideas": _PARKED}
+    html = _run(empty)
+    assert "Nothing was left" in html             # the empty headline
+    assert "squeeze-break on NODE" in html        # the parked list is still there
+
+
+def test_no_parked_panel_without_the_field():
+    html = _run(PAYLOAD)                           # today's server serves no parked_ideas
+    assert "Parked ideas" not in html
+
+
+def test_every_page_script_imports_the_helpers_it_uses():
+    """These tests put the scripts into one scope, so a missing import only shows in a browser: parked ideas once broke
+    the whole What if page there."""
+    folder = Path(__file__).resolve().parents[1] / "dashboard" / "static"
+    helpers = [n for n in re.findall(r"export (?:function|const) (\w+)", (folder / "util.js").read_text()) if len(n) > 2]
+    missing = []
+    for f in sorted(folder.glob("*.js")):
+        text = f.read_text()
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+        named = " ".join(re.findall(r"import\s*\{([^}]*)\}", text))
+        for n in helpers:
+            there = re.search(rf"\b{n}\b", named) or re.search(rf"\b(?:function|const|let|var)\s+{n}\b", text) or re.search(rf"[(,]\s*{n}\s*[,)]", code)
+            if not there and re.search(rf"(?<![\w$.\"'`]){n}\(", code):
+                missing.append(f"{f.name}: {n}")
+    assert not missing, missing

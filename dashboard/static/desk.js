@@ -304,6 +304,13 @@ export function claudeLine(e){
     const q = e.text ? `: “${esc(trim(String(e.text), 80))}”` : "";
     return caIcon(tone) + caKw(verb, tone) + q;
   }
+  if (e.event === "goal_set")
+    return caIcon("accent") + (e.make_usd == null ? `Set the goal to ${caKw("grow", "accent")}` : `Set the goal: make ${caKw("$" + esc(String(e.make_usd)), "accent")}`);
+  if (e.event === "auto_idea_trial"){
+    const tone = e.state === "proven" ? "up" : e.state === "retired" ? "down" : "mut";
+    return caIcon(tone) + `Paper trial ${caKw(e.state === "proven" ? "proven" : e.state === "retired" ? "retired" : "ended", tone)}` + strat
+      + (e.says ? `: ${esc(trim(String(e.says), 90))}` : "");
+  }
   if (e.event === "data_source"){
     // item 8: say what changed, from what the journal row holds. The source id maps to a plain name;
     // when it is one we do not know, the line still says a data source changed, never a bare "data source".
@@ -338,6 +345,23 @@ export function claudeLine(e){
     if (k === "stopped") return caIcon("mut") + `${caKw("Stopped watching", "mut")}${sym}` + strat;
     if (k === "removed" || k === "discarded") return caIcon("mut") + `${caKw(k === "removed" ? "Removed" : "Discarded", "mut")}${sym}` + strat;
     return caIcon("mut") + `Deployment change${sym}` + strat;
+  }
+  if (e.event === "auto_idea"){
+    // one tested idea: its name, a Pass/Fail tag and the one-line reason the test gave
+    const r = e.result;
+    const tone = r === "pass" ? "up" : r === "fail" ? "down" : "mut";
+    const tag = caKw(r === "pass" ? "Pass" : r === "fail" ? "Fail" : "Unfinished", tone);
+    const why = e.says ? `: ${esc(trim(String(e.says), 90))}` : "";
+    return caIcon(tone) + "Auto idea" + strat + " " + tag + why;
+  }
+  if (e.event === "auto_idea_read")
+    return caIcon("accent") + `${caKw("Read the code", "accent")}` + (e.strategy ? ` of${strat}` : " of an auto idea");
+  if (e.event === "auto_ideas_set"){
+    const c = e.changed || {};
+    if (c.run === "now") return caIcon("accent") + `Auto ideas: ${caKw("ran one now", "accent")}`;
+    if ("on" in c) return c.on ? caIcon("up") + caKw("Auto ideas on", "up") : caIcon("mut") + caKw("Auto ideas off", "mut");
+    if ("paused" in c) return c.paused ? caIcon("warn") + caKw("Auto ideas paused", "warn") : caIcon("up") + caKw("Auto ideas resumed", "up");
+    return caIcon("accent") + `Auto ideas ${caKw("settings changed", "accent")}`;
   }
   return caIcon("mut") + esc(String(e.event || "Made a change").replace(/_/g, " ")) + sym + strat;
 }
