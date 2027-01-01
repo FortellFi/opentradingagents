@@ -58,7 +58,7 @@ const AC_MAX_INLINE = 12000;     // per-line inline cap
 /* the only in-page targets a [label](#name) link may jump to: an exact list of known pages.
    Anything else is shown as plain text, never a navigating control. */
 const AC_PAGES = new Set(["overview", "desk", "positions", "activity", "whatif", "agents",
-  "library", "connections", "data", "profile"]);
+  "library", "connections", "data", "profile", "settings"]);
 /* zero-width, bidi-control and default-ignorable characters: stripped ONCE at the entry point,
    before any block parsing, so code blocks, table cells, quotes and link labels are all covered
    and can never hide or reorder what the text appears to say. Covers the Unicode bidi controls

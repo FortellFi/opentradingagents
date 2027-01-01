@@ -10,7 +10,7 @@
  *    {strategy, symbol, step, ok, state, says, decide, check}
  *  where state is one of off | needed | clear | go | wait | rejected | waiting_user, and check is
  *  null or {at, result, decision, by, reason, found, sources, recheck_at, source, id}. */
-import {esc, isNum} from "./util.js";
+import {esc, isNum, PART_SEP} from "./util.js";
 import {getJSON, post, setPane, writeHash} from "./app.js";
 import {D, agentOf, deskLoad} from "./desk.js";
 import {S, ago, idOf, paint} from "./state.js";
@@ -56,7 +56,7 @@ export function newsCardLine(s){
   const r = picked.top, tone = CARD_TONE[r.state] || "mut";
   const word = r.state === "wait" ? `Waiting on news, looks again ${whenAgain(r.check)}` : CARD_WORD[r.state];
   const more = picked.n > 1 ? ` <span class="nc-n">+${picked.n - 1}</span>` : "";
-  const tip = `${r.symbol} · ${r.step === "live" ? "before live" : "before paper"}: ${r.says || word}`;
+  const tip = `${r.symbol}, ${r.step === "live" ? "before live" : "before paper"}: ${r.says || word}`;
   // Only the one that needs the user's answer keeps a filled box. The rest are one quiet line, so a
   // desk of cards does not read as a wall of coloured boxes.
   const cls = r.state === "waiting_user" ? `nc-card nc-${tone} nc-strong` : `nc-line nc-${tone}`;
@@ -95,7 +95,7 @@ function hostOf(url){ try { return new URL(url).hostname.replace(/^www\./, ""); 
 function sourceHTML(src){
   const url = webURL(src && src.url), title = esc((src && src.title) || "source");
   const date = src && src.published ? esc(src.published) : "";
-  const meta = [url ? esc(hostOf(url)) : "", date].filter(Boolean).join(" · ");
+  const meta = [url ? esc(hostOf(url)) : "", date].filter(Boolean).join(PART_SEP);
   const metaHTML = meta ? `<span class="nc-srcm">${meta}</span>` : "";
   return url
     ? `<li class="nc-src"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${title}</a>${metaHTML}</li>`
@@ -120,7 +120,8 @@ function whoLine(check){
   const dec = {go: "chose to go on", wait: "chose to wait", reject: "held it back",
                recheck: "asked for a fresh check"}[check.decision] || esc(check.decision || "");
   const when = isNum(check.at) ? ago(check.at * 1000) : "";
-  return `<p class="nc-who">${who} ${dec}${when ? ` · ${esc(when)}` : ""}</p>`;
+  const via = check.by === "user" && check.via ? ` passed on by ${esc(agentOf(check.via).name)}` : "";
+  return `<p class="nc-who">${who} ${dec}${via}${when ? `${PART_SEP}${esc(when)}` : ""}</p>`;
 }
 
 /* One market and step, with its plain-words state, the agent's reason, the headlines, who decided,
@@ -201,12 +202,12 @@ function filToggle(symbol, key){
   if (row.on === false || row.ready === false || row.matched === false || !(row.filings || []).length)
     return `<div class="nc-held dnote">${esc(row.says || "No filings to show.")}</div>`;
   const items = row.filings.slice(0, 6).map(f => {
-    const url = webURL(f.url), title = esc(f.form) + " · " + esc(f.meaning || "");
+    const url = webURL(f.url), title = esc(f.form) + PART_SEP + esc(f.meaning || "");
     const when = filingWhen(f);
     const head = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${title}</a>` : `<span class="nc-noln">${title}</span>`;
     return `<li class="nc-src">${head}<span class="nc-srcm">${when}</span></li>`;
   }).join("");
-  return `<div class="nc-filings"><p class="nc-fil-h">Recent SEC filings${row.company ? " · " + esc(row.company) : ""}
+  return `<div class="nc-filings"><p class="nc-fil-h">Recent SEC filings${row.company ? PART_SEP + esc(row.company) : ""}
       <span class="dnote">your agent decides; nothing is blocked by a filing</span></p>
     <ul class="nc-srcs">${items}</ul></div>`;
 }
@@ -218,7 +219,7 @@ function heldToggle(strategy, symbol, step, key){
   if (row.error) return `<div class="nc-held nc-err">Could not read it: ${esc(row.error)}</div>`;
   if (row.none) return `<div class="nc-held dnote">Nothing to compare yet.</div>`;
   const nums = isNum(row.return_pct)
-    ? ` · ${row.trades} trade${row.trades === 1 ? "" : "s"} over ${row.days} day${row.days === 1 ? "" : "s"}` : "";
+    ? `, ${row.trades} trade${row.trades === 1 ? "" : "s"} over ${row.days} day${row.days === 1 ? "" : "s"}` : "";
   return `<div class="nc-held">${esc(nums ? String(row.says || "").replace(/\.$/, "") : row.says || "")}${esc(nums)}</div>`;
 }
 
@@ -251,7 +252,8 @@ export function newsActivityLine(e){
   // the strategy and market are shown in the row's own sub-line, so the sentence leaves them out
   if (e.event === "news_answer"){
     const d = {go: "go on", reject: "hold it back", recheck: "look again"}[e.decision] || esc(e.decision || "");
-    return `You answered the news check: ${d}`;
+    const by = e.said ? ` (passed on by ${esc(agentOf(e.source).name)})` : "";
+    return `You answered the news check: ${d}${by}`;
   }
   const who = esc(agentOf(e.source).name), where = e.step === "live" ? "before live" : "before paper";
   const what = e.result === "clear" ? "nothing in the way"
@@ -284,7 +286,7 @@ export function newsAlerts(){
     for (const r of newsRows(s)){
       if (r.state !== "waiting_user" || !r.check) continue;
       const key = `news|${r.strategy}|${r.symbol}|${r.step}|${r.check.id || r.check.at || ""}`;
-      alertOnce(key, `News check · ${r.symbol}`,
+      alertOnce(key, `News check, ${r.symbol}`,
         `${r.strategy} needs your answer before ${r.step === "live" ? "going live" : "paper"}.`,
         key, idOf(r.strategy, r.symbol));
     }

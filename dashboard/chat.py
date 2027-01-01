@@ -360,7 +360,7 @@ def _safe_label(value: Any) -> Optional[str]:
 
 #: the dashboard's own page names, the only context a message may carry besides a strategy name
 _PAGES = frozenset(("Overview", "Desk", "Positions", "Activity", "What if", "Agents", "Library",
-                    "Trading", "Connections", "Data", "Your profile"))
+                    "Trading", "Connections", "Data", "Screener", "Settings", "Your profile"))
 #: a strategy name (kebab): the other thing the page context may be
 _STRAT = re.compile(r"[a-z0-9][a-z0-9-]{0,48}$")
 

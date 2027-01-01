@@ -334,7 +334,7 @@ body.ac-open .app{width:calc(100vw - 400px)}
   .main .shell::after{content:"";display:block;height:60px}   /* the last row of a page scrolls clear of the button */
   body.ac-open{overflow-x:hidden}
   body.ac-open .app{width:100vw}
-  .askpanel{left:0;right:0;width:100vw;max-width:100vw;top:48px;bottom:calc(57px + env(safe-area-inset-bottom,0));
+  .askpanel{left:0;right:0;width:100vw;max-width:100vw;top:var(--ac-top,48px);bottom:calc(57px + env(safe-area-inset-bottom,0));
     border-left:0;box-shadow:0 -14px 40px rgba(0,0,0,.5)}
   .askpanel .ask-grab{display:block;width:38px;height:4px;border-radius:2px;background:var(--line-strong);margin:9px auto 2px}
 }

@@ -6,6 +6,7 @@ import {S, active, byId, idOf, render, sigKey, sigLog} from "./state.js";
 import {T, onApproval, onPositions, onTrade} from "./trading.js";
 import {newsOnState} from "./newscheck.js";
 import {motionPing} from "./motion.js";
+import {aiOnEvent} from "./autoideas.js";
 import {acOnState} from "./chat.js";
 
 /* ── data in ────────────────────────────── */
@@ -96,4 +97,5 @@ export function connect(){
   es.addEventListener("trade", J(onTrade));
   es.addEventListener("positions", J(onPositions));
   es.addEventListener("ws", J(w => { if (S.data){ S.data.ws = {...(S.data.ws || {}), ...w}; paintClock(); } }));
+  es.addEventListener("auto_ideas", J(aiOnEvent));
 }

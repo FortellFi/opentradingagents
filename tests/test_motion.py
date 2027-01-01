@@ -19,7 +19,7 @@ DASHBOARD_HTML = STATIC.parent / "dashboard.html"
 # ── 19. the tint / enter / accent keyframes end on the element's own style ─────────
 def test_keyframes_do_not_wipe_the_elements_own_style():
     css = DASHBOARD_HTML.read_text()
-    block = css[css.index("live motion (motion.js)"):css.index("the live price ring")]
+    block = css[css.index("live motion (motion.js)"):css.index("the live end of the account curve")]
     # the meaning-tint and card-accent keyframes must not have a 100% step that forces the
     # background/box-shadow to transparent: that would wipe a selected row or a card's own fill
     # before snapping back. Each keyframe set ends on the element's resting style instead.
@@ -329,6 +329,65 @@ def test_many_at_once_is_a_group_not_a_parade(tmp_path):
     """, tmp_path)
     assert out["group"] is True
     assert out["perRowEnter"] == 0
+
+
+# ── 6b. two day-lists on one page do not tint each other's rows ───────────────────
+def test_two_day_lists_do_not_cross_tint(tmp_path):
+    # The Activity page draws one <section class="ap-day"> per day. When every day shares the
+    # same list name, each day's snapshot overwrites the other's and, on the next paint, the other
+    # day's rows all look new and get tinted. Each section carries its own data-m-list, so a
+    # repaint with no change tints nothing.
+    out = run(HERO + r"""
+    const out = {};
+    setClock(0); __motion.reset(); setSwitch("on"); tab(false); document.body.setAttribute("data-page","activity");
+    function apRow(section, key, i){ const r = mk("div", {className:"ap-item"}); r.setAttribute("data-m-key", key);
+      r.setAttribute("data-m-tone","blue"); r._rect = {top:i*20,left:0,width:200,height:20}; section.append(r); return r; }
+    function paintDays(){ body.children = [conn]; const wrap = mk("div", {className:"ap-timeline"}); body.append(wrap);
+      const d1 = mk("section", {className:"ap-day"}); d1.setAttribute("data-m-list","day:Today"); wrap.append(d1);
+      apRow(d1, "t1", 0); apRow(d1, "t2", 1);
+      const d2 = mk("section", {className:"ap-day"}); d2.setAttribute("data-m-list","day:Yesterday"); wrap.append(d2);
+      apRow(d2, "y1", 0); apRow(d2, "y2", 1);
+      return wrap; }
+    paintDays(); scanLists(body,false,false);           // first paint
+    const wrap = paintDays(); scanLists(body,false,false);  // identical repaint: nothing new
+    const rows = [...wrap.children].flatMap(sec => sec.children);
+    out.anyEntered = rows.some(r => /m-enter-/.test(r.className));
+    out.anyGroup = [...wrap.children].some(sec => sec.classList.contains("m-group"));
+    out.rowCount = rows.length;
+    console.log(JSON.stringify(out));
+    """, tmp_path)
+    assert out["rowCount"] == 4
+    assert out["anyEntered"] is False     # an unchanged repaint tints no row
+    assert out["anyGroup"] is False
+
+
+# ── 6c. the safety net: same list twice with NO data-m-list still does not cross-tint ──
+def test_same_list_without_an_attribute_does_not_cross_tint(tmp_path):
+    # If a page ever draws the same list class twice and forgets data-m-list, the names must still
+    # be told apart by position, so a forgotten attribute can never bring the cross-tint fault back:
+    # an unchanged repaint tints nothing.
+    out = run(HERO + r"""
+    const out = {};
+    setClock(0); __motion.reset(); setSwitch("on"); tab(false); document.body.setAttribute("data-page","activity");
+    function apRow(section, key, i){ const r = mk("div", {className:"ap-item"}); r.setAttribute("data-m-key", key);
+      r.setAttribute("data-m-tone","blue"); r._rect = {top:i*20,left:0,width:200,height:20}; section.append(r); return r; }
+    function paintDays(){ body.children = [conn]; const wrap = mk("div", {className:"ap-timeline"}); body.append(wrap);
+      const d1 = mk("section", {className:"ap-day"}); wrap.append(d1);       // no data-m-list on purpose
+      apRow(d1, "t1", 0); apRow(d1, "t2", 1);
+      const d2 = mk("section", {className:"ap-day"}); wrap.append(d2);       // same class, no data-m-list
+      apRow(d2, "y1", 0); apRow(d2, "y2", 1);
+      return wrap; }
+    paintDays(); scanLists(body,false,false);           // first paint
+    const wrap = paintDays(); scanLists(body,false,false);  // identical repaint: nothing new
+    const rows = [...wrap.children].flatMap(sec => sec.children);
+    out.anyEntered = rows.some(r => /m-enter-/.test(r.className));
+    out.anyGroup = [...wrap.children].some(sec => sec.classList.contains("m-group"));
+    out.rowCount = rows.length;
+    console.log(JSON.stringify(out));
+    """, tmp_path)
+    assert out["rowCount"] == 4
+    assert out["anyEntered"] is False     # the position suffix keeps the two days' snapshots apart
+    assert out["anyGroup"] is False
 
 
 # ── 7. hover freezes the list (no slide under the pointer) ────────────────────────

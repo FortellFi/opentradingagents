@@ -1,4 +1,4 @@
-"""Where a strategy is running: on pretend money, on real money, or both at once.
+"""Where a strategy is running: on paper, on real money, or both at once.
 
 A deployment is one strategy on one market at one venue, in one of two modes::
 
@@ -22,7 +22,7 @@ alongside. So there is no "stop paper": the way out of a strategy is to discard 
 
 **This file is the only record of what is being watched.** A paper deployment IS the watch:
 there is no separate active set, because switching a strategy on to watch it and running it
-on pretend money were always the same act described twice. ``watched()`` projects these rows
+on paper were always the same act described twice. ``watched()`` projects these rows
 into what the live loop reads.
 
 Three different things a user means by "stop", kept distinct because they are:
@@ -38,7 +38,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional
 
-from . import newsgate, sceptic, state, versions
+from . import locked_code, newsgate, sceptic, state, versions
 
 FILE = "deployments.json"
 MODES = ("paper", "live")
@@ -105,11 +105,11 @@ Still = Callable[[Optional[str]], None]
 
 
 def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None, still: Optional[Still] = None) -> Dict:
-    """Start forward-testing on live prices with pretend money. Nothing to connect, nothing
+    """Start forward-testing on live prices, on paper. Nothing to connect, nothing
     at risk, so this asks the user for nothing.
 
     This is also what starts the strategy being watched: watching a strategy and running it
-    on pretend money are the same act, so there is nothing else to switch on.
+    on paper are the same act, so there is nothing else to switch on.
 
     Its rules are copied first (``versions.save``) and the row stores their id, so an edit to
     the files later does not reach this row until it is switched. A copy that cannot be saved (a
@@ -133,6 +133,7 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None, still
             if still:   # already running: fine when it is the version that was agreed to
                 still(found.get("fingerprint"))
             return found
+        spec.refuse_unclear_names(s.path, strategy)
         newsgate.hold(s.news_check, strategy, symbol, "paper")
         try:
             fp = versions.save(s)
@@ -191,6 +192,14 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
     if cfg["limits"].get("max_total_loss_usd") is None:
         raise ValueError("decide how much you are willing to lose on this account in total before "
                          "trading. Everything stops and positions close once it is reached.")
+    # The per-trade loss is never invented: the shipped number is a safe guess for sizing a backtest,
+    # not a decision to risk real money with. Live cannot start until the user has chosen it on the
+    # dashboard (Settings, or the connect window). This is the one door every switch-on shares (CLI,
+    # HTTP, the connect flow), so it covers them all; closing and the engine re-arming an
+    # already-live strategy never come through here, so neither is affected.
+    if not state.per_trade_chosen():
+        raise ValueError("Choose how much you are willing to lose on a single trade before going "
+                         "live: on the dashboard, under Connections, Limits.")
     want = {"strategy": strategy, "symbol": symbol, "mode": "live", "venue": venue,
             "account": account}
     now = int(time.time())
@@ -261,7 +270,7 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
         _save(items)
     state.journal("deployment", event_kind="live", strategy=strategy, symbol=symbol,
                   venue=venue, account=account, approval=approval, fingerprint=found.get("fingerprint"),
-                  testnet=conns[venue].get("testnet"),
+                  testnet=conns[venue].get("testnet"), **auto_code(strategy),
                   **({"switch_off": rule} if rule else {}),
                   **({"switch_off_rearmed": True} if rearmed else {}), **(tags or {}))
     return found
@@ -417,7 +426,9 @@ def stages() -> List[Dict]:
     # One definition of what step a strategy is on, taken from summary(), so a venue
     # switched off cannot read as live here and as paper there.
     running = {r["strategy"]: r["stage"] for r in summary()}
-    deps, checks = load(), newsgate.read()
+    from . import example
+    deps, checks, now = load(), newsgate.read(), versions.in_play()
+    examples = example.names(deps)
     out = []
     for name, path in sorted(spec.discover().items()):
         s = spec.load_strategy(path)
@@ -438,8 +449,17 @@ def stages() -> List[Dict]:
                            "metrics": latest.get("metrics"), "symbols": latest.get("symbols"),
                            "timeframe": latest.get("timeframe"),
                            "costs": latest.get("costs")} if latest else None,
+            **auto_code(name, now=now), **({"example": True} if name in examples else {}),
         })
     return out
+
+
+def auto_code(name: str, symbol: Optional[str] = None, now: Optional[Dict] = None) -> Dict:
+    """``{"auto_code": ...}`` (``locked_code.notice``) for a strategy Auto ideas wrote: said wherever it is
+    shown, live too, until the user has read every version of it that can run. Else nothing. ``now``:
+    ``versions.in_play()``, read once by a caller that asks for many."""
+    got = locked_code.notice(name, symbol, now)
+    return {"auto_code": got} if got else {}
 
 
 def summary() -> List[Dict]:
@@ -454,11 +474,16 @@ def summary() -> List[Dict]:
             row["paper"] = d
         else:
             row["live"].append(d)
+    from . import example
+    now, examples = versions.in_play() if out else None, example.names() if out else set()
     for row in out.values():
         trading = [d for d in row["live"] if d.get("approval") != "off"]
         row["trading_on"] = [d["venue"] for d in trading]
         # A venue switched off is still on record -- the strategy is not live there.
         row["stage"] = "live" if trading else ("paper" if row["paper"] else "describe")
+        row.update(auto_code(row["strategy"], row["symbol"], now))
+        if row["strategy"] in examples:
+            row["example"] = True
     return [out[k] for k in sorted(out)]
 
 

@@ -1,0 +1,1101 @@
+[
+ {
+  "id": "slow-news-trend",
+  "kind": "reason",
+  "name": "News is priced in slowly",
+  "line": "A price that has risen for months tends to go on for a while, and the same for a fall.",
+  "detail": "Large buyers and sellers need weeks to change their positions, and many people react late to news. Hedgers, who only want to be rid of a risk, are often on the other side.",
+  "families": [
+   "trend",
+   "momentum"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "strong",
+  "proof_for": "In 58 futures markets the last 1 to 12 months pointed the way for the next month (Moskowitz, Ooi and Pedersen 2012). A mix of many markets made money on average in every decade since 1880 (Hurst, Ooi and Pedersen 2017).",
+  "proof_against": "Market by market the proof is thin, and part of the profit comes from simply holding what rises over the long run (Huang, Li, Wang and Zhou 2020). A newer paper says that this doubt comes from the test they used (Capera Romero and Pitkäjärvi 2026). Its worst months came in fast rebounds after a crash (Daniel and Moskowitz 2014). It needs many markets; on one alone a result says little.",
+  "stops_when": "Markets that go sideways for months, and sharp turns after a crash: many small losses in a row.",
+  "links": [
+   {
+    "name": "Moskowitz, Ooi and Pedersen 2012, Time series momentum",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v104y2012i2p228-250.html"
+   },
+   {
+    "name": "Hurst, Ooi and Pedersen 2017, A century of evidence on trend following",
+    "url": "https://doi.org/10.3905/jpm.2017.44.1.015"
+   },
+   {
+    "name": "Huang, Li, Wang and Zhou 2020, Time series momentum: is it there?",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v135y2020i3p774-794.html"
+   },
+   {
+    "name": "Capera Romero and Pitkäjärvi 2026, answer to Huang and others (code and description)",
+    "url": "https://doi.org/10.5281/zenodo.23568910"
+   },
+   {
+    "name": "Daniel and Moskowitz 2014, Momentum crashes",
+    "url": "https://www.nber.org/papers/w20439"
+   }
+  ],
+  "helpers": [
+   "sma",
+   "ema",
+   "highest",
+   "lowest",
+   "atr_active"
+  ],
+  "words": [
+   "trend following",
+   "momentum",
+   "slow reaction",
+   "underreaction",
+   "ride the trend"
+  ]
+ },
+ {
+  "id": "crypto-new-money",
+  "kind": "reason",
+  "name": "New money chases rising coins",
+  "line": "In large coins a rise draws in new buyers, so strong weeks tend to be followed by more.",
+  "detail": "Small buyers come in late because of attention and rising prices, often with borrowed money. There are few large players who bet against them.",
+  "families": [
+   "trend",
+   "momentum"
+  ],
+  "kinds": [
+   "crypto"
+  ],
+  "hold": [
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Past returns and signs of attention predicted crypto returns in the early years (Liu and Tsyvinski 2018). Large, liquid coins went on in the same direction from week to week, small ones did not (Ficura 2023).",
+  "proof_against": "The profit from ranking coins by momentum fell sharply after 2023 (Dong 2026, not reviewed). Most tests sit in years in which crypto rose a lot.",
+  "stops_when": "Long quiet or falling years, and small coins, where the opposite holds.",
+  "links": [
+   {
+    "name": "Liu and Tsyvinski 2018, Risks and returns of cryptocurrency",
+    "url": "https://www.nber.org/papers/w24877"
+   },
+   {
+    "name": "Ficura 2023, Size, volume, momentum and reversal in crypto",
+    "url": "https://ideas.repec.org/p/prg/jnlwps/v5y2023id5.003.html"
+   },
+   {
+    "name": "Dong 2026, Carry and momentum in crypto perpetuals (preprint, not reviewed)",
+    "url": "https://doi.org/10.5281/zenodo.25529039"
+   }
+  ],
+  "helpers": [
+   "ema",
+   "highest",
+   "atr_active"
+  ],
+  "words": [
+   "crypto trend",
+   "momentum",
+   "attention",
+   "hype",
+   "altcoin run"
+  ]
+ },
+ {
+  "id": "calm-pays",
+  "kind": "reason",
+  "name": "Calm rises are held, wild ones are sold",
+  "line": "Funds that keep their risk level must sell when prices swing more, and may buy again when it gets calm.",
+  "detail": "Many funds hold less when prices swing a lot. They must sell into wild markets and come back slowly in calm ones, whatever the news is.",
+  "families": [
+   "volatility",
+   "trend"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Holding less when prices swing a lot raised the result for each unit of risk in stocks and currencies (Moreira and Muir 2016). It also took most of the worst crashes out of momentum (Barroso and Santa-Clara 2015).",
+  "proof_against": "Over 103 stock strategies it did not beat plain holding in a way that could have been traded at the time (Cederburg and others 2020). The papers cover stocks and currencies; for crypto and commodities it is unproven.",
+  "stops_when": "A sudden crash out of a calm market, and fast recoveries that begin while prices still swing.",
+  "links": [
+   {
+    "name": "Moreira and Muir 2016, Volatility managed portfolios",
+    "url": "https://www.nber.org/papers/w22208"
+   },
+   {
+    "name": "Barroso and Santa-Clara 2015, Momentum has its moments",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v116y2015i1p111-120.html"
+   },
+   {
+    "name": "Cederburg and others 2020, On the performance of volatility-managed portfolios",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v138y2020i1p95-117.html"
+   }
+  ],
+  "helpers": [
+   "atr_active",
+   "sma",
+   "ema"
+  ],
+  "words": [
+   "low volatility",
+   "calm market",
+   "risk parity",
+   "volatility targeting",
+   "steady"
+  ]
+ },
+ {
+  "id": "yearly-high-anchor",
+  "kind": "reason",
+  "name": "People do not dare to buy near the yearly high",
+  "line": "Good news is priced in too slowly when the price is close to its highest point of the year.",
+  "detail": "Many holders see the yearly high as a ceiling and sell there. Buyers with better information get filled slowly, so the rise goes on after the high is passed.",
+  "families": [
+   "momentum",
+   "breakout"
+  ],
+  "kinds": [
+   "stocks",
+   "crypto"
+  ],
+  "hold": [
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Among stocks, being near the yearly high told more about later returns than past returns did, and it did not turn around later (George and Hwang 2004). In large coins being near a recent high also helped (Ficura 2023).",
+  "proof_against": "It was shown by ranking many stocks against each other, not by trading one market. Known stock effects lose more than half of their return after they are published (McLean and Pontiff 2016).",
+  "stops_when": "The first strong rebound after a market crash, when the weakest stocks rise most.",
+  "links": [
+   {
+    "name": "George and Hwang 2004, The 52-week high and momentum investing",
+    "url": "https://doi.org/10.1111/j.1540-6261.2004.00695.x"
+   },
+   {
+    "name": "Ficura 2023, Size, volume, momentum and reversal in crypto",
+    "url": "https://ideas.repec.org/p/prg/jnlwps/v5y2023id5.003.html"
+   },
+   {
+    "name": "McLean and Pontiff 2016, Does academic research destroy stock return predictability?",
+    "url": "https://doi.org/10.1111/jofi.12365"
+   }
+  ],
+  "helpers": [
+   "highest",
+   "closes",
+   "atr_active"
+  ],
+  "words": [
+   "52 week high",
+   "all time high",
+   "new high",
+   "anchoring",
+   "near the high"
+  ]
+ },
+ {
+  "id": "results-day-drift",
+  "kind": "reason",
+  "name": "A big results day is not fully priced in",
+  "line": "After a large jump on heavy volume, a stock may drift on in the same direction for days.",
+  "detail": "Many holders only read company results days later, and large funds need days to buy or sell. A large gap on heavy volume stands in for the results day, because the date is not in the candles.",
+  "families": [
+   "momentum"
+  ],
+  "kinds": [
+   "stocks"
+  ],
+  "hold": [
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "weak",
+  "proof_for": "Results published on a Friday, when fewer people look, were priced in more slowly than on other days (DellaVigna and Pollet 2005).",
+  "proof_against": "In large US stocks the drift has been gone since 2006, and lately in small ones too (Martineau 2022).",
+  "stops_when": "Large, closely watched stocks, which is most of what can be traded here.",
+  "links": [
+   {
+    "name": "DellaVigna and Pollet 2005, Investor inattention and Friday earnings announcements",
+    "url": "https://www.nber.org/papers/w11683"
+   },
+   {
+    "name": "Martineau 2022, Rest in peace post-earnings announcement drift",
+    "url": "https://doi.org/10.1561/104.00000122"
+   }
+  ],
+  "helpers": [
+   "atr_active",
+   "closes",
+   "sma"
+  ],
+  "words": [
+   "earnings",
+   "results",
+   "drift",
+   "gap and go",
+   "post earnings",
+   "pead"
+  ]
+ },
+ {
+  "id": "stop-order-cascade",
+  "kind": "reason",
+  "name": "Stop orders push a break further",
+  "line": "When a known level breaks, the stop orders behind it must be filled at once and push the price on.",
+  "detail": "Traders on the wrong side have their stop just behind a recent high, a recent low or a round number. When it is hit they must buy or sell at any price, which can set off the next stops.",
+  "families": [
+   "breakout"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "In currencies prices moved unusually fast after reaching levels where stop orders sit, and longer than after other orders (Osler 2002). Rules on breaks of a range made money on the Dow Jones index from 1897 to 1986 (Brock, Lakonishok and LeBaron 1992).",
+  "proof_against": "The push lasted hours, not days (Osler 2002). In the ten years after the first study the index rules no longer beat luck (Sullivan, Timmermann and White 1999). For crypto and commodities the cause is unproven.",
+  "stops_when": "Quiet ranges without a crowd behind the level: the price breaks out and falls straight back.",
+  "links": [
+   {
+    "name": "Osler 2002, Stop-loss orders and price cascades in currency markets",
+    "url": "https://ideas.repec.org/p/fip/fednsr/150.html"
+   },
+   {
+    "name": "Brock, Lakonishok and LeBaron 1992, Simple technical trading rules",
+    "url": "https://ideas.repec.org/a/bla/jfinan/v47y1992i5p1731-64.html"
+   },
+   {
+    "name": "Sullivan, Timmermann and White 1999, Data-snooping and technical trading rules",
+    "url": "https://www.fmg.ac.uk/sites/default/files/2020-11/dp303.pdf"
+   }
+  ],
+  "helpers": [
+   "highest",
+   "lowest",
+   "liquidity_levels",
+   "swings",
+   "atr_active"
+  ],
+  "words": [
+   "breakout",
+   "stop run",
+   "stop hunt",
+   "donchian",
+   "range break",
+   "cascade",
+   "channel"
+  ]
+ },
+ {
+  "id": "quiet-then-move",
+  "kind": "reason",
+  "name": "A quiet market does not stay quiet",
+  "line": "Very small candles are followed sooner or later by large ones, and the first large one may show the way.",
+  "detail": "Swings come in groups. In a quiet market people take larger positions with near stops, and all must react when the price starts to move.",
+  "families": [
+   "volatility",
+   "breakout"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "weak",
+  "proof_for": "It is well shown that quiet and wild times come in groups (Cont 2001). That makes the size of moves easier to guess, not their direction.",
+  "proof_against": "Trading the break of a narrow band stopped working in stock indexes after 2001 (Fang, Jacobsen and Qin 2014). On the largest US stock fund the way of the break said almost nothing about the days after it (CXO Advisory 2010).",
+  "stops_when": "Always when the direction of the break is a coin flip. False starts out of a narrow range cost the stop each time.",
+  "links": [
+   {
+    "name": "Cont 2001, Empirical properties of asset returns",
+    "url": "https://ideas.repec.org/a/taf/quantf/v1y2001i2p223-236.html"
+   },
+   {
+    "name": "CXO Advisory on Fang, Jacobsen and Qin 2014, Popularity versus profitability",
+    "url": "https://www.cxoadvisory.com/big-ideas/when-bollinger-bands-snapped/"
+   },
+   {
+    "name": "CXO Advisory 2010, Testing a complex breakout indicator",
+    "url": "https://www.cxoadvisory.com/volatility-effects/testing-a-complex-breakout-indicator/"
+   }
+  ],
+  "helpers": [
+   "atr_active",
+   "highest",
+   "lowest",
+   "sma"
+  ],
+  "words": [
+   "squeeze",
+   "compression",
+   "narrow range",
+   "volatility breakout",
+   "inside bar",
+   "bollinger"
+  ]
+ },
+ {
+  "id": "winners-sold-early",
+  "kind": "reason",
+  "name": "Holders sell winners too early",
+  "line": "People like to take a gain, so a rising price is held back for a while and then catches up.",
+  "detail": "Holders with a gain sell on the way up, which gives buyers a chance at a pullback. When those sellers are done the rise goes on.",
+  "families": [
+   "pullback",
+   "trend"
+  ],
+  "kinds": [
+   "stocks"
+  ],
+  "hold": [
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Stocks whose holders sat on large gains did better later, and this explained most of the profit from momentum (Grinblatt and Han 2005).",
+  "proof_against": "The study ranks many stocks by what holders paid. Buying a pullback in one market because of it is a reading of this project, and unproven.",
+  "stops_when": "When the rise was only a rumour or the whole market falls: then the pullback is the start of the drop.",
+  "links": [
+   {
+    "name": "Grinblatt and Han 2005, Prospect theory, mental accounting and momentum",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v78y2005i2p311-339.html"
+   }
+  ],
+  "helpers": [
+   "volume_profile",
+   "vwap",
+   "ema",
+   "swings",
+   "atr_active"
+  ],
+  "words": [
+   "pullback",
+   "disposition effect",
+   "profit taking",
+   "buy the retest",
+   "anchored vwap",
+   "cost basis"
+  ]
+ },
+ {
+  "id": "dip-in-a-rise",
+  "kind": "reason",
+  "name": "Hurried sellers in a rising market",
+  "line": "In a rising market a sharp fall of a few days often comes from sellers who need cash, not from bad news.",
+  "detail": "Funds that must pay out money sell what they can sell quickly. Who buys from them wants a lower price for the service and earns it when the price comes back.",
+  "families": [
+   "pullback",
+   "mean_reversion"
+  ],
+  "kinds": [
+   "stocks"
+  ],
+  "hold": [
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Buying what fell and selling what rose over a few days paid those who gave quick cash, most of all in nervous markets (Nagel 2011). In large US stocks something was left after costs (De Groot, Huij and Zhou 2012).",
+  "proof_against": "These studies compare many stocks and do not ask for a rising market. That part is common practice and unproven here.",
+  "stops_when": "The first weeks of a real bear market, when every dip is followed by a deeper one.",
+  "links": [
+   {
+    "name": "Nagel 2011, Evaporating liquidity",
+    "url": "https://www.nber.org/papers/w17653"
+   },
+   {
+    "name": "De Groot, Huij and Zhou 2012, Another look at trading costs and short-term reversal profits",
+    "url": "https://ideas.repec.org/a/eee/jbfina/v36y2012i2p371-382.html"
+   }
+  ],
+  "helpers": [
+   "rsi",
+   "sma",
+   "lowest",
+   "atr_active"
+  ],
+  "words": [
+   "buy the dip",
+   "oversold",
+   "pullback",
+   "rsi",
+   "uptrend dip"
+  ]
+ },
+ {
+  "id": "pay-for-fast-cash",
+  "kind": "reason",
+  "name": "Fast sellers pay for quick cash",
+  "line": "After a fall of some days without news the price often comes part of the way back.",
+  "detail": "A seller in a hurry has to give way to find a buyer. The buyer takes the risk for some days and is paid by the way back. The same holds for buyers in a hurry.",
+  "families": [
+   "mean_reversion"
+  ],
+  "kinds": [
+   "stocks"
+  ],
+  "hold": [
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Stocks that did worst in one month did better in the next one, over more than 50 years (Jegadeesh 1990). The reward was largest when markets were nervous (Nagel 2011).",
+  "proof_against": "Costs eat most of it unless only large stocks are traded and trades are few (De Groot, Huij and Zhou 2012). It was shown for many stocks at once, not for one market.",
+  "stops_when": "A fall with real news behind it. The loss is then larger than many small gains.",
+  "links": [
+   {
+    "name": "Jegadeesh 1990, Evidence of predictable behavior of security returns",
+    "url": "https://ideas.repec.org/a/bla/jfinan/v45y1990i3p881-98.html"
+   },
+   {
+    "name": "Nagel 2011, Evaporating liquidity",
+    "url": "https://www.nber.org/papers/w17653"
+   },
+   {
+    "name": "De Groot, Huij and Zhou 2012, Another look at trading costs and short-term reversal profits",
+    "url": "https://ideas.repec.org/a/eee/jbfina/v36y2012i2p371-382.html"
+   }
+  ],
+  "helpers": [
+   "rsi",
+   "sma",
+   "lowest",
+   "highest",
+   "atr_active"
+  ],
+  "words": [
+   "mean reversion",
+   "short term reversal",
+   "overreaction",
+   "snap back",
+   "fade",
+   "range"
+  ]
+ },
+ {
+  "id": "forced-closing-bounce",
+  "kind": "reason",
+  "name": "Forced closing overshoots",
+  "line": "When positions on borrowed money are closed by the venue, the price may fall too far and come back.",
+  "detail": "Below a set margin the venue sends the whole position to the market, at any price. Nobody chose that price, so buyers with cash may get a bargain.",
+  "families": [
+   "mean_reversion"
+  ],
+  "kinds": [
+   "crypto"
+  ],
+  "hold": [
+   "hours"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "unproven",
+  "proof_for": "How it happens is clear: a position below its margin is closed with market orders (Hyperliquid docs, Liquidations). Whether buying after it pays is unproven: we found no study that tests it.",
+  "proof_against": "In the largest crash on record most forced sales were done within half an hour, much of them outside the order book (Measuring the engine of a liquidation cascade 2026, not reviewed). A 4 hour candle sees that too late.",
+  "stops_when": "A crash with a real cause, such as a failed coin or exchange. Then there is no way back.",
+  "links": [
+   {
+    "name": "Hyperliquid docs, Liquidations",
+    "url": "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/liquidations"
+   },
+   {
+    "name": "Measuring the engine of a liquidation cascade 2026 (preprint, not reviewed)",
+    "url": "https://arxiv.org/abs/2608.03616"
+   }
+  ],
+  "helpers": [
+   "atr_active",
+   "lowest",
+   "closes"
+  ],
+  "words": [
+   "liquidation",
+   "crash",
+   "cascade",
+   "capitulation",
+   "flush",
+   "panic"
+  ]
+ },
+ {
+  "id": "thin-coin-overshoot",
+  "kind": "reason",
+  "name": "Thin coins move too far in a day",
+  "line": "In small, little traded coins a strong day is often partly undone the next day.",
+  "detail": "In a thin market one hurried buyer moves the price a lot. Those who sell to him want to be paid for the risk.",
+  "families": [
+   "mean_reversion"
+  ],
+  "kinds": [
+   "crypto"
+  ],
+  "hold": [
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Over more than 3,600 coins, those with a weak day did better the next day than those with a strong one (Up or down? 2021). The effect sits in small, wild and little traded pairs (Bianchi, Babiak and Dickerson 2022).",
+  "proof_against": "The largest coins do the opposite and go on (Up or down? 2021, Ficura 2023). Where it is strong, trading costs are also highest, so little may be left.",
+  "stops_when": "Large coins, and small ones with real news.",
+  "links": [
+   {
+    "name": "Up or down? 2021, Short-term reversal, momentum and liquidity in crypto",
+    "url": "https://ideas.repec.org/a/eee/finana/v78y2021ics1057521921002349.html"
+   },
+   {
+    "name": "Bianchi, Babiak and Dickerson 2022, Trading volume and liquidity provision in crypto",
+    "url": "https://www.riksbank.se/globalassets/media/rapporter/working-papers/2022/no.-413-trading-volume-and-liquidity-provision-in-cryptocurreny-markets.pdf"
+   },
+   {
+    "name": "Ficura 2023, Size, volume, momentum and reversal in crypto",
+    "url": "https://ideas.repec.org/p/prg/jnlwps/v5y2023id5.003.html"
+   }
+  ],
+  "helpers": [
+   "rsi",
+   "atr_active",
+   "sma"
+  ],
+  "words": [
+   "altcoin",
+   "small coin",
+   "overreaction",
+   "reversal",
+   "fade the pump",
+   "illiquid"
+  ]
+ },
+ {
+  "id": "failed-break-trap",
+  "kind": "reason",
+  "name": "A failed break traps its buyers",
+  "line": "When a price breaks a level and falls straight back, those who just bought are wrong and must sell.",
+  "detail": "Buyers of a break set near stops. If the price is back inside the range, their stops lie just below and may push it to the other side.",
+  "families": [
+   "mean_reversion"
+  ],
+  "kinds": [
+   "crypto",
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours",
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "unproven",
+  "proof_for": "Known levels did stop or turn currency moves within the day more often than chance (Osler 2000), because orders to take a gain sit there (Osler 2001). That a failed break on 4 hour or daily candles pays is unproven.",
+  "proof_against": "We found no careful study of failed breaks. Once a level is truly broken the move gets faster (Osler 2001), so a trap must be told from a pause.",
+  "stops_when": "Strong trends: each failed break is only a pause before the next try.",
+  "links": [
+   {
+    "name": "Osler 2000, Support for resistance",
+    "url": "https://ideas.repec.org/a/fip/fednep/y2000ijulp53-68nv.6no.2.html"
+   },
+   {
+    "name": "Osler 2001, Currency orders and exchange-rate dynamics",
+    "url": "https://ideas.repec.org/p/fip/fednsr/125.html"
+   }
+  ],
+  "helpers": [
+   "swings",
+   "highest",
+   "lowest",
+   "liquidity_levels",
+   "atr_active"
+  ],
+  "words": [
+   "false breakout",
+   "fakeout",
+   "liquidity sweep",
+   "trap",
+   "stop hunt",
+   "spring",
+   "upthrust"
+  ]
+ },
+ {
+  "id": "lottery-buyers-overpay",
+  "kind": "reason",
+  "name": "Buyers pay too much for a lottery ticket",
+  "line": "After a huge one-day jump many people buy the stock hoping for another, and it tends to do worse later.",
+  "detail": "Small investors buy what caught their eye. Few hold the stock and can sell it, and going short is dear, so the price stays too high for a while.",
+  "families": [
+   "mean_reversion"
+  ],
+  "kinds": [
+   "stocks"
+  ],
+  "hold": [
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "US stocks with the largest one-day jumps did clearly worse in the month after (Bali, Cakici and Whitelaw 2009). Private investors do buy stocks that are in the news or made a big move (Barber and Odean 2008).",
+  "proof_against": "The jumps that fade are mostly in small, wild stocks. In crypto it is the other way round: coins with a big jump went on rising (Li, Urquhart, Wang and Zhang 2021).",
+  "stops_when": "Jumps with real news, and squeezes of those who are short.",
+  "links": [
+   {
+    "name": "Bali, Cakici and Whitelaw 2009, Maxing out: stocks as lotteries",
+    "url": "https://www.nber.org/papers/w14804"
+   },
+   {
+    "name": "Barber and Odean 2008, All that glitters",
+    "url": "https://ideas.repec.org/a/oup/rfinst/v21y2008i2p785-818.html"
+   },
+   {
+    "name": "Li, Urquhart, Wang and Zhang 2021, MAX momentum in cryptocurrency markets",
+    "url": "https://ideas.repec.org/a/eee/finana/v77y2021ics1057521921001630.html"
+   }
+  ],
+  "helpers": [
+   "highest",
+   "atr_active",
+   "closes"
+  ],
+  "words": [
+   "lottery",
+   "meme stock",
+   "spike",
+   "hype",
+   "fade the jump",
+   "attention"
+  ]
+ },
+ {
+  "id": "noticed-by-volume",
+  "kind": "reason",
+  "name": "Unusual volume gets a stock noticed",
+  "line": "A day with far more trading than normal brings new buyers in the weeks after.",
+  "detail": "People can only buy what they have seen. A burst of trading puts a stock on many lists, while only those who hold it can sell.",
+  "families": [
+   "volume"
+  ],
+  "kinds": [
+   "stocks"
+  ],
+  "hold": [
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "Stocks with unusually high volume on a day or in a week tended to rise in the month after (Gervais, Kaniel and Mingelgrin 2001). The same was found over 41 countries (Kaniel, Ozoguz and Starks 2012).",
+  "proof_against": "It is a difference between many stocks, small for one. Known effects shrink after they are published (McLean and Pontiff 2016).",
+  "stops_when": "Volume from an index change, a share sale or an option date, which draws no new buyers.",
+  "links": [
+   {
+    "name": "Gervais, Kaniel and Mingelgrin 2001, The high-volume return premium",
+    "url": "https://ideas.repec.org/a/bla/jfinan/v56y2001i3p877-919.html"
+   },
+   {
+    "name": "Kaniel, Ozoguz and Starks 2012, The high volume return premium: cross-country evidence",
+    "url": "https://ideas.repec.org/a/eee/jfinec/v103y2012i2p255-279.html"
+   },
+   {
+    "name": "McLean and Pontiff 2016, Does academic research destroy stock return predictability?",
+    "url": "https://doi.org/10.1111/jofi.12365"
+   }
+  ],
+  "helpers": [
+   "sma",
+   "highest",
+   "closes"
+  ],
+  "words": [
+   "volume spike",
+   "attention",
+   "accumulation",
+   "unusual volume",
+   "relative volume"
+  ]
+ },
+ {
+  "id": "heavy-selling-paid-back",
+  "kind": "reason",
+  "name": "Heavy selling is paid back",
+  "line": "A fall on very heavy volume is more often undone than a fall on light volume.",
+  "detail": "Heavy volume without news shows that many had to sell at once. Those who bought from them expect to be paid by a rise.",
+  "families": [
+   "volume",
+   "mean_reversion"
+  ],
+  "kinds": [
+   "stocks"
+  ],
+  "hold": [
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "In US stocks price moves on heavy volume were followed less by more of the same, as if the buyers of a heavy fall get a higher return later (Campbell, Grossman and Wang 1992).",
+  "proof_against": "The effect is a small shift in the average day, before costs. In crypto it is seen mostly in little traded pairs (Bianchi, Babiak and Dickerson 2022).",
+  "stops_when": "Heavy volume because of real news: the fall then goes on.",
+  "links": [
+   {
+    "name": "Campbell, Grossman and Wang 1992, Trading volume and serial correlation in stock returns",
+    "url": "https://www.nber.org/papers/w4193"
+   },
+   {
+    "name": "Bianchi, Babiak and Dickerson 2022, Trading volume and liquidity provision in crypto",
+    "url": "https://www.riksbank.se/globalassets/media/rapporter/working-papers/2022/no.-413-trading-volume-and-liquidity-provision-in-cryptocurreny-markets.pdf"
+   }
+  ],
+  "helpers": [
+   "sma",
+   "atr_active",
+   "lowest",
+   "rsi"
+  ],
+  "words": [
+   "climax",
+   "capitulation volume",
+   "selling climax",
+   "absorption",
+   "volume"
+  ]
+ },
+ {
+  "id": "month-end-cash",
+  "kind": "reason",
+  "name": "Funds need cash at the end of the month",
+  "line": "Funds sell before the month ends to pay wages and pensions, and the money comes back in the first days.",
+  "detail": "Payments fall on fixed days. Funds must sell shares some days before, and new savings are put to work just after the turn of the month.",
+  "families": [
+   "seasonality"
+  ],
+  "kinds": [
+   "stocks"
+  ],
+  "hold": [
+   "days"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "mixed",
+  "proof_for": "The yearly gain of US stocks from 1926 to 2005 came almost all in four days around the turn of the month, and 31 of 35 countries showed it (McConnell and Xu 2008). Payment dates of large investors explain part of it (Etula, Rinne, Suominen and Vaittinen 2020).",
+  "proof_against": "The cause is disputed: one study found no extra buying on those days (McConnell and Xu 2008). In S&P 500 futures the effect was gone after 1990 (Maberly and Waggoner 2000).",
+  "stops_when": "A crisis in the last week of a month, and once enough people buy a day earlier.",
+  "links": [
+   {
+    "name": "McConnell and Xu 2008, Equity returns at the turn of the month",
+    "url": "https://ideas.repec.org/a/taf/ufajxx/v64y2008i2p49-64.html"
+   },
+   {
+    "name": "Etula, Rinne, Suominen and Vaittinen 2020, Dash for cash",
+    "url": "https://ideas.repec.org/a/oup/rfinst/v33y2020i1p75-111..html"
+   },
+   {
+    "name": "Maberly and Waggoner 2000, Turn-of-the-month effects in S&P 500 futures",
+    "url": "https://ideas.repec.org/p/fip/fedawp/2000-11.html"
+   }
+  ],
+  "helpers": [
+   "closes",
+   "atr_active"
+  ],
+  "words": [
+   "turn of the month",
+   "month end",
+   "calendar",
+   "payday",
+   "rebalancing"
+  ]
+ },
+ {
+  "id": "yearly-season",
+  "kind": "reason",
+  "name": "Harvest and heating come back each year",
+  "line": "Some raw materials are scarce at the same time each year, and prices may lean the same way.",
+  "detail": "Farmers must sell after the harvest because storage costs money. Heating and driving seasons raise demand on known dates.",
+  "families": [
+   "seasonality"
+  ],
+  "kinds": [
+   "commodities"
+  ],
+  "hold": [
+   "weeks"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "weak",
+  "proof_for": "Commodities, like stocks, tended to repeat their good and bad calendar months (Keloharju, Linnainmaa and Nyberg 2014). Corn, soybean and wheat prices hold a clear yearly pattern (Sorensen 2002).",
+  "proof_against": "A pattern everybody knows is already in the futures price. Over 26 commodities it was seen in few and has got weaker (Li, Liu, Miao and Tse 2024). A test on 2016 to 2024 found no season rule that beat simple holding (Seasonal trading in commodity futures 2026, not reviewed).",
+  "stops_when": "Years with odd weather, a war or full stores. One trade a year in one market can never be proven.",
+  "links": [
+   {
+    "name": "Keloharju, Linnainmaa and Nyberg 2014, Common factors in return seasonalities",
+    "url": "https://www.nber.org/papers/w20815"
+   },
+   {
+    "name": "Sorensen 2002, Seasonality in agricultural commodity futures",
+    "url": "https://ideas.repec.org/a/wly/jfutmk/v22y2002i5p393-426.html"
+   },
+   {
+    "name": "Li, Liu, Miao and Tse 2024, Seasonality in commodity futures",
+    "url": "https://ideas.repec.org/a/eee/reveco/v93y2024ipbp448-462.html"
+   },
+   {
+    "name": "Seasonal trading in commodity futures 2026 (preprint, not reviewed)",
+    "url": "https://arxiv.org/abs/2609.12227"
+   }
+  ],
+  "helpers": [
+   "closes",
+   "sma",
+   "atr_active"
+  ],
+  "words": [
+   "seasonal",
+   "harvest",
+   "winter",
+   "heating",
+   "same month",
+   "calendar"
+  ]
+ },
+ {
+  "id": "quiet-hours-crypto",
+  "kind": "reason",
+  "name": "Bitcoin rises when other markets sleep",
+  "line": "Late in the evening in London time, when the big stock markets are closed, Bitcoin did better than in other hours.",
+  "detail": "Why is not known. Fewer sellers may be active, and buyers in Asia start their day.",
+  "families": [
+   "seasonality"
+  ],
+  "kinds": [
+   "crypto"
+  ],
+  "hold": [
+   "hours"
+  ],
+  "needs": [
+   "candles"
+  ],
+  "strength": "weak",
+  "proof_for": "From hourly prices up to 2022 the hours from 21:00 to 23:00 UTC were the best ones for Bitcoin (Quantpedia 2022).",
+  "proof_against": "It is one short study that says nothing about costs, and the hours were picked after looking at the results (Quantpedia 2022). A 4 hour candle also holds other hours.",
+  "stops_when": "As soon as costs are counted: it needs a trade every day for a very small gain.",
+  "links": [
+   {
+    "name": "Quantpedia 2022, Seasonal intraday or overnight anomalies in Bitcoin",
+    "url": "https://quantpedia.com/are-there-seasonal-intraday-or-overnight-anomalies-in-bitcoin/"
+   }
+  ],
+  "helpers": [
+   "closes",
+   "atr_active"
+  ],
+  "words": [
+   "time of day",
+   "session",
+   "hours",
+   "asia",
+   "overnight",
+   "night"
+  ]
+ },
+ {
+  "id": "closed-market-drift",
+  "kind": "reason",
+  "name": "The price moves while the real market sleeps",
+  "line": "At night and in weekends a stock on a 24/7 venue moves on little trading, and part of it may be undone.",
+  "detail": "With the real market closed few can check the price. A single hurried trader moves it, and those who know the stock come back when it opens.",
+  "families": [
+   "mean_reversion",
+   "seasonality"
+  ],
+  "kinds": [
+   "stocks",
+   "commodities"
+  ],
+  "hold": [
+   "hours"
+  ],
+  "needs": [
+   "candles",
+   "market_open"
+  ],
+  "strength": "unproven",
+  "proof_for": "An exchange's own report says that oil perpetuals moved too far in weekends and came back at the open (Crypto.com 2026). That it pays after costs is unproven.",
+  "proof_against": "The same report found that falling weekends in metals did foretell Monday, and that costs were left out (Crypto.com 2026). There are only some months of prices to test on.",
+  "stops_when": "Real news in the weekend. The first jump at the open is often larger than a normal stop.",
+  "links": [
+   {
+    "name": "Crypto.com 2026, Real-world asset perpetuals (an exchange's own report)",
+    "url": "https://crypto.com/research/rwa-perps-find-predictive-edge-apr-2026"
+   }
+  ],
+  "helpers": [
+   "atr_active",
+   "closes"
+  ],
+  "words": [
+   "weekend",
+   "monday gap",
+   "overnight",
+   "24/7",
+   "gap fill",
+   "after hours"
+  ]
+ },
+ {
+  "id": "crowded-longs",
+  "kind": "reason",
+  "name": "Crowded buyers on borrowed money",
+  "line": "When buyers pay a lot each day to hold their position, many must sell once the price turns.",
+  "detail": "A high funding rate shows that buyers with borrowed money outnumber sellers. They pay every few hours, and a small fall can close them by force.",
+  "families": [
+   "funding_positioning"
+  ],
+  "kinds": [
+   "crypto"
+  ],
+  "hold": [
+   "days"
+  ],
+  "needs": [
+   "candles",
+   "funding"
+  ],
+  "strength": "mixed",
+  "proof_for": "A large gap between futures and spot prices came before crashes, and it grew when small buyers chased a rise (Schmeling, Schrimpf and Todorov 2023).",
+  "proof_against": "It says that a crash is more likely, not when: funding can stay high for weeks while the price rises. A small positive rate is normal, not a crowd (Hyperliquid docs, Funding).",
+  "stops_when": "The strongest part of a bull market, where whoever is short pays with every new high.",
+  "links": [
+   {
+    "name": "Schmeling, Schrimpf and Todorov 2023, Crypto carry",
+    "url": "https://www.bis.org/publ/work1087.htm"
+   },
+   {
+    "name": "Hyperliquid docs, Funding",
+    "url": "https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding"
+   }
+  ],
+  "helpers": [
+   "sma",
+   "ema",
+   "highest",
+   "atr_active"
+  ],
+  "words": [
+   "funding",
+   "overcrowded",
+   "leverage",
+   "long squeeze",
+   "perp premium",
+   "carry"
+  ]
+ },
+ {
+  "id": "shorts-pay-to-stay",
+  "kind": "reason",
+  "name": "Short sellers pay and must buy back",
+  "line": "When short sellers pay to stay in, a rise can force them to buy.",
+  "detail": "A negative funding rate means that sellers pay buyers. A buyer gets paid to wait, and each short seller who gives up has to buy.",
+  "families": [
+   "funding_positioning"
+  ],
+  "kinds": [
+   "crypto"
+  ],
+  "hold": [
+   "days",
+   "weeks"
+  ],
+  "needs": [
+   "candles",
+   "funding"
+  ],
+  "strength": "weak",
+  "proof_for": "One broker found that buying Bitcoin while the 30-day average rate was negative did better than buying on random days since 2018 (The Block 2026). In a wide set of coins, holding those with low funding against those with high funding made money (Dong 2026, not reviewed).",
+  "proof_against": "There were only a handful of such times, and in January 2022 a bear market followed (Cointelegraph 2026). Sellers who only protect another position are not trapped.",
+  "stops_when": "A real bear market, and coins about to fail: the rate is then negative for a good reason.",
+  "links": [
+   {
+    "name": "The Block 2026, on K33's study of negative funding",
+    "url": "https://www.theblock.co/news/markets/2026-05-06-bitcoin-longest-negative-funding-streak-this-decade-k33-flags-short-squeeze-risk-400182"
+   },
+   {
+    "name": "Dong 2026, Carry and momentum in crypto perpetuals (preprint, not reviewed)",
+    "url": "https://doi.org/10.5281/zenodo.25529039"
+   },
+   {
+    "name": "Cointelegraph 2026, Multi-day negative funding",
+    "url": "https://cointelegraph.com/news/multi-day-negative-bitcoin-funding-signals-overcrowded-short-trade-time-for-a-reversal"
+   }
+  ],
+  "helpers": [
+   "sma",
+   "ema",
+   "atr_active"
+  ],
+  "words": [
+   "negative funding",
+   "short squeeze",
+   "paid to hold",
+   "carry",
+   "funding"
+  ]
+ }
+]
