@@ -100,3 +100,84 @@ def test_over_the_link_it_is_two_screens_without_what_the_link_refuses():
     assert "Step 1 of 2" in got["card"] and 'data-obin="stop"' in got["card"] and 'data-obin="make"' not in got["card"]
     got = run('await choose("trade"); await ob("next"); await venue("later"); await ob("next");', s=link)
     assert not got["open"] and [p for p, _ in got["sent"]] == ["goal", "venues", "onboarding_seen"]
+
+
+LINK = '{remote: {access: "full"}}'
+
+
+def _foot(card):
+    return card.split('<div class="ob-foot"')[1]
+
+
+def _head(card):
+    return card.split('<div class="ob-foot"')[0]
+
+
+def test_go_to_dashboard_is_the_only_header_button_on_every_screen():
+    # "Go to dashboard" is the quiet top-right header button on every screen; Skip is not in the header
+    for then, s, where in [
+        ('await nap();', "{}", "Step 1 of 3"),
+        ('await ob("skip");', "{}", "Step 2 of 3"),
+        ('await ob("skip"); await ob("skip");', "{}", "Find ideas for you?"),
+        ('await nap();', LINK, "Step 1 of 2"),
+        ('await choose("learn"); await ob("next");', LINK, "Step 2 of 2"),
+    ]:
+        got = run(then, s=s)
+        assert where in got["card"]
+        assert 'class="ob-skip" data-ob="godash"' in _head(got["card"])
+        assert "Skip this step" not in _head(got["card"])
+
+
+def test_skip_this_step_is_a_footer_button_except_on_the_last_screen():
+    # goal and venue (local) are not the last screen: Skip this step is a ghost footer button, left of Next
+    for then in ['await nap();', 'await ob("skip");']:
+        foot = _foot(run(then)["card"])
+        assert "Skip this step" in foot and 'dbtn ghost" data-ob="skip"' in foot
+        assert foot.index('data-ob="skip"') < foot.index('data-ob="next"')
+    # remote goal is not the last screen either
+    assert "Skip this step" in _foot(run('await nap();', s=LINK)["card"])
+    # the last screen (local start, remote venue) has no Skip this step anywhere
+    assert "Skip this step" not in run('await ob("skip"); await ob("skip");')["card"]
+    assert "Skip this step" not in run('await choose("learn"); await ob("next");', s=LINK)["card"]
+
+
+def test_skip_this_step_moves_one_screen():
+    got = run('await ob("skip");')
+    assert "Step 2 of 3" in got["card"] and got["open"]
+    got = run('await ob("skip"); await ob("skip");')
+    assert "Find ideas for you?" in got["card"] and got["open"]
+    # over the link, skip from the goal lands on the venue (last) screen
+    got = run('await ob("skip");', s=LINK)
+    assert "Step 2 of 2" in got["card"] and got["open"]
+
+
+def test_go_to_dashboard_leaves_setup_locally_from_every_screen():
+    tail = [["/api/auto-ideas/first-run", {"action": "not_now"}], ["onboarding_seen", True]]
+    # from the goal screen, with something typed but not submitted (which is not saved)
+    got = run('await choose("trade"); type("make", "$500"); await ob("godash");')
+    assert not got["open"] and got["sent"] == tail
+    # from the venue screen
+    got = run('await ob("skip"); await ob("godash");')
+    assert not got["open"] and got["sent"][-2:] == tail and "goal" not in [p for p, _ in got["sent"]]
+    # from the last screen (Auto ideas offer)
+    got = run('await ob("skip"); await ob("skip"); await ob("godash");')
+    assert not got["open"] and got["sent"][-2:] == tail
+
+
+def test_go_to_dashboard_over_the_link_only_closes():
+    # over a remote link starting ideas is refused, so Go to dashboard only closes setup
+    got = run('await choose("trade"); await ob("godash");', s=LINK)
+    assert not got["open"] and [p for p, _ in got["sent"]] == ["onboarding_seen"]
+    got = run('await ob("skip"); await ob("godash");', s=LINK)
+    assert not got["open"] and [p for p, _ in got["sent"]] == ["onboarding_seen"]
+
+
+def test_go_to_dashboard_lets_the_person_out_even_if_not_now_fails():
+    got = run('await ob("godash");', refuse="true")
+    assert not got["open"] and got["sent"][-1] == ["onboarding_seen", True]
+
+
+def test_a_second_go_to_dashboard_press_while_busy_does_nothing():
+    got = run('await Promise.all([ob("godash"), ob("godash")]);')
+    assert [b for p, b in got["sent"] if p == "/api/auto-ideas/first-run"] == [{"action": "not_now"}]
+    assert not got["open"]

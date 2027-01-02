@@ -46,15 +46,22 @@ const VENUES = [
 // venue slugs already on the main row, so "More" only adds the rest the app knows
 const MAIN_IDS = new Set(["binance", "bybit", "okx", "fortell", "more", "later"]);
 
+// "Go to dashboard" leaves setup and sits top-right on every screen, where "Skip" used to be.
 const head = () => `<div class="ob-hd">
   <div class="ob-brand"><span class="ob-dot">OTA</span>Open Trading Agents</div>
   <span class="ob-sub">Runs on your computer</span>
-  <button type="button" class="ob-skip" data-ob="skip">Skip</button></div>`;
+  <button type="button" class="ob-skip" data-ob="godash">Go to dashboard</button></div>`;
 const total = () => onRemote() ? 2 : 3;
+// The last screen is the third locally (start) and the second over a remote link (venue). There
+// moving one screen and leaving setup are the same thing, so "Skip this step" is not offered.
+const isLast = () => FR.screen === (onRemote() ? "venue" : "start");
 const prog = n => `<div class="prog" aria-hidden="true">${[0, 1, 2].slice(0, total()).map(i => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</div>`;
 const note = () => FR.msg ? `<p class="ob-note" role="alert">${esc(FR.msg)}</p>` : "";
 const footBtn = (act, label, primary, dis) =>
   `<button type="button" class="dbtn ${primary ? "primary" : "ghost"}" data-ob="${act}"${dis ? " disabled" : ""}>${esc(label)}</button>`;
+// "Skip this step" moves one screen; it joins the right group just left of Next, on every screen
+// but the last (where it would be the same as leaving).
+const footSkip = () => isLast() ? "" : footBtn("skip", "Skip this step", false, FR.busy);
 
 function goalScreen(){
   const k = FR.goalKind;
@@ -78,7 +85,7 @@ function goalScreen(){
         ${tile("test", IC.flask, "Test an idea", "You have one in mind.", testSub)}
         ${tile("trade", IC.trend, "Trade an account", "With your own limits.", tradeSub)}
       </div></div>${note()}
-    <div class="ob-foot"><div class="right">${footBtn("next", "Next", true, FR.busy)}</div></div>`;
+    <div class="ob-foot"><div class="right">${footSkip()}${footBtn("next", "Next", true, FR.busy)}</div></div>`;
 }
 
 function venueScreen(){
@@ -110,7 +117,7 @@ function venueScreen(){
       <div class="vnote">${costNote}</div>
     </div>${note()}
     <div class="ob-foot">${footBtn("back", "Back", false, FR.busy)}
-      <div class="right">${footBtn("next", "Next", true, FR.busy)}</div></div>`;
+      <div class="right">${footSkip()}${footBtn("next", "Next", true, FR.busy)}</div></div>`;
 }
 
 function startScreen(){
@@ -281,12 +288,23 @@ document.addEventListener("click", async e => {
     FR.screen = FR.screen === "start" ? "venue" : "goal"; FR.msg = ""; paintFirstRun(); focusFirst(); return;
   }
   if (act === "skip"){
-    // Skip goes to the next screen without an answer. On the last screen it is the same as Not now:
-    // it tells the engine not_now so the later offer can still come, then closes.
+    // "Skip this step" (footer, never shown on the last screen) goes to the next screen without an
+    // answer. The last-screen branches below stay as a safety net, matching "Go to dashboard".
     captureInputs();
     if (FR.screen === "goal"){ FR.screen = "venue"; FR.msg = ""; paintFirstRun(); focusFirst(); return; }
     if (FR.screen === "venue" && onRemote()){ await dismiss(); return; }
     if (FR.screen === "venue"){ FR.screen = "start"; FR.msg = ""; paintFirstRun(); focusFirst(); loadOffer().then(() => { if (FR.open && FR.screen === "start") paintFirstRun(); }); return; }
+    FR.busy = true; paintFirstRun();
+    try { await firstRun("not_now"); } finally { FR.busy = false; }
+    await dismiss(); return;
+  }
+  if (act === "godash"){
+    // "Go to dashboard" leaves setup from any screen. Locally it does what Not now does on the last
+    // screen: tell the engine not_now so the later offer can still come, then close. Over a remote
+    // link starting ideas is refused, so it only closes, as Skip does on the last remote screen.
+    // Either way the person gets out, even if the not_now call fails; nothing typed is saved.
+    captureInputs();
+    if (onRemote()){ await dismiss(); return; }
     FR.busy = true; paintFirstRun();
     try { await firstRun("not_now"); } finally { FR.busy = false; }
     await dismiss(); return;
