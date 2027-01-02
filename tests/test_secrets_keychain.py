@@ -201,3 +201,13 @@ def test_a_symlink_to_the_usual_folder_is_the_usual_folder(mac, monkeypatch, tmp
     (tmp_path / "link").symlink_to(tmp_path / "me" / ".opentradingagents")
     monkeypatch.setenv("OPENTRADINGAGENTS_HOME", str(tmp_path / "link"))
     assert secrets.load("demo-exchange") == FAKE
+
+
+@pytest.mark.parametrize("system, says, never", [
+    ("Darwin", "macOS Keychain", "unencrypted"),
+    ("Linux", "unencrypted file only your user can open", "Keychain"),
+    ("Windows", "unencrypted file in your user folder", "only your user"),   # no owner-only claim there
+])
+def test_the_place_keys_are_kept_is_named_for_each_system(monkeypatch, system, says, never):
+    monkeypatch.setattr(secrets.platform, "system", lambda: system)
+    assert says in secrets.backend() and never not in secrets.backend()

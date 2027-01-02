@@ -1,9 +1,10 @@
-"""Exchange API keys: stored in the OS keychain, never in files the repo or Claude can see.
+"""Exchange API keys: kept on this computer, never in the repo and never given to the agent.
 
 macOS: the login Keychain (``security`` command, service "opentradingagents"), apart for each data
 folder (``_account``).
-Elsewhere: ``~/.opentradingagents/secrets/<name>.json`` with owner-only permissions (0600), and
-the dashboard says so.
+Elsewhere: ``~/.opentradingagents/secrets/<name>.json``, not encrypted. On Linux only the owner can
+open it (0600). On Windows that mode does nothing, so the file is as private as the user folder it
+is in. The dashboard names the place it uses (``backend``).
 
 No key ever goes into an exception message, a log, the journal or a dashboard reply. On macOS
 the key is never a command-line argument either: other programs on the Mac can read those.
@@ -55,7 +56,12 @@ def _account(name: str) -> str:
 
 
 def backend() -> str:
-    return "macOS Keychain" if platform.system() == "Darwin" else "private file (~/.opentradingagents/secrets, owner-only)"
+    system = platform.system()
+    if system == "Darwin":
+        return "macOS Keychain"
+    if system == "Windows":   # the owner-only mode below does nothing there, so it is not claimed
+        return "an unencrypted file in your user folder (~/.opentradingagents/secrets)"
+    return "an unencrypted file only your user can open (~/.opentradingagents/secrets)"
 
 
 #: Goes up whenever this process stores or removes a key, so a copy kept to hide key values in

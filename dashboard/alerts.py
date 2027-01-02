@@ -9,7 +9,7 @@ With nothing set up, nothing here runs: no thread, no network call.
 
 How it works
 * The user adds a channel on the dashboard page only (Connections > Away alerts). The address or
-  bot token is a secret: it goes into ``secrets.py`` (the OS keychain or an owner-only file) and
+  bot token is a secret: it goes into ``secrets.py`` (the macOS Keychain, or a file in the user folder) and
   never into ``alerts.json``, a log, the journal, an error text, an API answer or the CLI. Only a
   masked form (the host and the last 4 characters) is shown anywhere.
 * A background worker in the dashboard process reads the NEW lines of the trade journal
