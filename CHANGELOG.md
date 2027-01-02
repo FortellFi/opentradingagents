@@ -681,6 +681,12 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- **Setup says where each button goes.** The top-right header button now reads "Go to dashboard"
+  instead of "Skip", and it leaves setup from any screen: on a local session it does what "Not now"
+  does on the last screen, and over a remote link it only closes setup. The step-by-step move is now a
+  "Skip this step" button in the footer, just left of Next, on every screen but the last (where it
+  would be the same as leaving). "Not now", Start, Back and Next are unchanged, and neither new button
+  saves anything typed but not submitted.
 - The Overview activity feed shows the short form of a signal, skip and refusal as well as a fill and a
   close, so each reads as one whole sentence; the figures are on the row's details page. The Agents card
   grows with its content instead of scrolling inside a fixed height. A backtest run made only to look
