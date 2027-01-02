@@ -68,8 +68,8 @@ in full in every call: not stored in a shell variable, which zsh does not split 
 - If the user pastes a key into the chat: do not use it. Tell them plainly that it has
   now been exposed, that they should **delete that key at the exchange and create a new
   one**, and enter the new one only in the dashboard.
-- Keys entered in the dashboard go to the macOS Keychain (or an owner-only private file on
-  other systems) on their own computer. opentradingagents and Claude never see them.
+- Keys entered in the dashboard go to the macOS Keychain (or an unencrypted file in
+  their user folder on Windows and Linux) on their own computer. opentradingagents and Claude never see them.
 
 ## Connecting an exchange: walk them through it, step by step
 

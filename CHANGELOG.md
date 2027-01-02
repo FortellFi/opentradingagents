@@ -786,6 +786,11 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   runs free. Results already saved are not changed.
 
 ### Fixed
+- **Where keys are kept is now said correctly.** The README said "your computer's keychain", which is
+  true on macOS only. On Windows and Linux keys are in an unencrypted file in your user folder, and the
+  README, the contributor guide, the adapter template and the dashboard now say so. The dashboard no longer
+  says "owner-only" on Windows, where the file's own mode does nothing. Nothing about how keys are stored
+  has changed.
 - The "Finish setting up" window no longer looks stuck. It read the history of your test runs once for
   every strategy, so on a long history it could sit on "Reading your account" for a long time. It now reads the
   history once. While it loads it shows a small spinner (still, if you ask for less motion), no money line

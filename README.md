@@ -69,8 +69,9 @@ Everything runs on your own computer. Watching is free and always will be.
 
 That part is deliberately slow.
 
-- **Your exchange keys never go into the chat.** You enter them in the dashboard; they are
-  stored in your computer's keychain. Your agent never sees them.
+- **Your exchange keys never go into the chat.** You enter them in the dashboard and they
+  stay on your computer: in the Keychain on macOS, in an unencrypted file in your user folder on
+  Windows and Linux. Your agent is never given them. Use a trade-only key with withdrawals off.
 - **Nothing trades until you say so**, on a strategy you chose, on an exchange you connected.
 - **You set the most you are willing to lose** before anything can place an order. There is
   no default: it will not let you skip the question.

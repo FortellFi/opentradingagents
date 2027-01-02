@@ -55,7 +55,8 @@ submitter code) if preferred.
 
 1. **No keys, ever.** Never commit, print, request or accept API keys, secret keys, seed
    phrases or private keys. If one appears in a diff the checks fail and the PR is blocked.
-   Keys are entered by the user in the dashboard and stored in the OS keychain — never in code.
+   Keys are entered by the user in the dashboard and stored on their computer (the macOS Keychain,
+   or a file in their user folder on Windows and Linux), never in code.
 2. **Tests are offline.** No test or check may hit a live venue, network API or wallet. Use
    the bundled CSV fixture (`community/fixtures/`) or synthetic candles.
 3. **Every signed order is vetted.** Trading is switched on only by the user, in the
